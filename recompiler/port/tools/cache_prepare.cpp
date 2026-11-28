@@ -771,8 +771,7 @@ public:
         canon_to_body_.emplace(keys.canon_key, body_id);
         key_to_body_.try_emplace(keys.canon_key, body_id);
 
-        const uint64_t warm_dedup = bytes_hash(&keys.canon_key, 8) ^ (uint64_t(rect) << 1) ^ points;
-        if (warm_dedup_.insert(warm_dedup).second) {
+        if (warm_dedup_.insert(keys.canon_key).second) {
             warm_programs_.push_back(WarmProgramRecord{keys.canon_key, rect, points});
         }
         return true;
@@ -792,10 +791,8 @@ public:
         if (zeroed.size() >= 16) std::memset(zeroed.data() + 8, 0, 8);
         const uint32_t body_id = intern_body(std::move(zeroed));
         if (key_to_body_.try_emplace(key, body_id).second) ++stats_.migrated_v2;
-        if (record_warm) {
-            const uint64_t warm_dedup = key ^ (uint64_t(rect) << 1) ^ points;
-            if (warm_dedup_.insert(warm_dedup).second) warm_programs_.push_back(WarmProgramRecord{key, rect, points});
-        }
+        if (record_warm && warm_dedup_.insert(key).second)
+            warm_programs_.push_back(WarmProgramRecord{key, rect, points});
     }
 
     void import_v1_glsl_for_spirv(std::span<const uint8_t> blob) {
