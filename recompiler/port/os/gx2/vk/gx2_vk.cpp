@@ -47,6 +47,7 @@ uint32_t s_queue_family = 0;
 VkSurfaceKHR s_surface = VK_NULL_HANDLE;
 VkPhysicalDeviceMemoryProperties s_memory{};
 Caps s_caps;
+PipelineBinaryFunctions s_binary_functions;
 std::unordered_map<VkFormat, VkFormatProperties> s_format_properties;
 uint64_t s_image_generation = 0;
 uint64_t s_image_serial = 0;
@@ -1574,6 +1575,18 @@ bool init(SDL_Window* window, bool native_depth) {
     s_caps.pipeline_library = e_gpl.graphicsPipelineLibrary != 0;
     s_caps.pipeline_cache_control = e13.pipelineCreationCacheControl != 0;
     s_caps.pipeline_binary = e_binary.pipelineBinaries != 0;
+    s_binary_functions = {};
+    if (s_caps.pipeline_binary) {
+        auto load = [](const char* name) { return vkGetDeviceProcAddr(s_device, name); };
+        auto& f = s_binary_functions;
+        f.get_key = reinterpret_cast<PFN_vkGetPipelineKeyKHR>(load("vkGetPipelineKeyKHR"));
+        f.create = reinterpret_cast<PFN_vkCreatePipelineBinariesKHR>(load("vkCreatePipelineBinariesKHR"));
+        f.get_data = reinterpret_cast<PFN_vkGetPipelineBinaryDataKHR>(load("vkGetPipelineBinaryDataKHR"));
+        f.destroy = reinterpret_cast<PFN_vkDestroyPipelineBinaryKHR>(load("vkDestroyPipelineBinaryKHR"));
+        f.release_captured =
+            reinterpret_cast<PFN_vkReleaseCapturedPipelineDataKHR>(load("vkReleaseCapturedPipelineDataKHR"));
+        s_caps.pipeline_binary = f.get_key && f.create && f.get_data && f.destroy && f.release_captured;
+    }
     RBREW_LOG_INFO("vk", "graphics pipeline libraries: %s, pipeline binaries: %s\n",
                    s_caps.pipeline_library ? "on (fast linking)"
                    : gpl_ext               ? "off (no fast linking)"
@@ -1724,6 +1737,9 @@ VkInstance instance() {
 }
 VkPhysicalDevice physical_device() {
     return s_physical;
+}
+const PipelineBinaryFunctions& pipeline_binary_functions() {
+    return s_binary_functions;
 }
 VkDevice device() {
     return s_device;

@@ -3325,7 +3325,7 @@ std::string driver_key(const VkGraphicsPipelineCreateInfo* info) {
     VkPipelineCreateInfoKHR create{VK_STRUCTURE_TYPE_PIPELINE_CREATE_INFO_KHR};
     create.pNext = const_cast<VkGraphicsPipelineCreateInfo*>(info);
     VkPipelineBinaryKeyKHR key{VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR};
-    if (vkGetPipelineKeyKHR(gx2vk::device(), info ? &create : nullptr, &key) != VK_SUCCESS ||
+    if (gx2vk::pipeline_binary_functions().get_key(gx2vk::device(), info ? &create : nullptr, &key) != VK_SUCCESS ||
         key.keySize > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR)
         return {};
     return std::string(reinterpret_cast<const char*>(key.key), key.keySize);
@@ -3347,12 +3347,12 @@ VkPipeline compile_and_store_library(const ShaderLibraryState& state, const std:
     VkPipelineBinaryHandlesInfoKHR handles{VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR};
     std::vector<VkPipelineBinaryKHR> binaries;
     bool complete = false;
-    if (vkCreatePipelineBinariesKHR(gx2vk::device(), &create, nullptr, &handles) == VK_SUCCESS &&
+    if (gx2vk::pipeline_binary_functions().create(gx2vk::device(), &create, nullptr, &handles) == VK_SUCCESS &&
         handles.pipelineBinaryCount) {
         binaries.resize(handles.pipelineBinaryCount, VK_NULL_HANDLE);
         handles.pPipelineBinaries = binaries.data();
         // On failure, handles already created stay in place and are destroyed below.
-        complete = vkCreatePipelineBinariesKHR(gx2vk::device(), &create, nullptr, &handles) == VK_SUCCESS;
+        complete = gx2vk::pipeline_binary_functions().create(gx2vk::device(), &create, nullptr, &handles) == VK_SUCCESS;
     }
     std::vector<StoredBinary> stored;
     for (const auto binary : binaries) {
@@ -3365,22 +3365,22 @@ VkPipeline compile_and_store_library(const ShaderLibraryState& state, const std:
         VkPipelineBinaryKeyKHR binary_key{VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR};
         size_t size = 0;
         StoredBinary& entry = stored.emplace_back();
-        if (complete &&
-            vkGetPipelineBinaryDataKHR(gx2vk::device(), &data_info, &binary_key, &size, nullptr) == VK_SUCCESS) {
+        if (complete && gx2vk::pipeline_binary_functions().get_data(gx2vk::device(), &data_info, &binary_key, &size,
+                                                                    nullptr) == VK_SUCCESS) {
             entry.data.resize(size);
-            complete = vkGetPipelineBinaryDataKHR(gx2vk::device(), &data_info, &binary_key, &size, entry.data.data()) ==
-                           VK_SUCCESS &&
+            complete = gx2vk::pipeline_binary_functions().get_data(gx2vk::device(), &data_info, &binary_key, &size,
+                                                                   entry.data.data()) == VK_SUCCESS &&
                        binary_key.keySize <= VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR;
             if (complete) entry.key.assign(reinterpret_cast<const char*>(binary_key.key), binary_key.keySize);
         } else {
             complete = false;
         }
-        vkDestroyPipelineBinaryKHR(gx2vk::device(), binary, nullptr);
+        gx2vk::pipeline_binary_functions().destroy(gx2vk::device(), binary, nullptr);
     }
     if (complete) s_library_binaries.add(key, stored, replace);
     VkReleaseCapturedPipelineDataInfoKHR release{VK_STRUCTURE_TYPE_RELEASE_CAPTURED_PIPELINE_DATA_INFO_KHR};
     release.pipeline = library;
-    vkReleaseCapturedPipelineDataKHR(gx2vk::device(), &release, nullptr);
+    gx2vk::pipeline_binary_functions().release_captured(gx2vk::device(), &release, nullptr);
     return library;
 }
 
@@ -3402,7 +3402,7 @@ VkPipeline library_from_binaries(const ShaderLibraryState& state, const std::vec
     handles.pipelineBinaryCount = uint32_t(binaries.size());
     handles.pPipelineBinaries = binaries.data();
     VkPipeline library = VK_NULL_HANDLE;
-    if (vkCreatePipelineBinariesKHR(gx2vk::device(), &create, nullptr, &handles) == VK_SUCCESS) {
+    if (gx2vk::pipeline_binary_functions().create(gx2vk::device(), &create, nullptr, &handles) == VK_SUCCESS) {
         VkPipelineBinaryInfoKHR binary_info{VK_STRUCTURE_TYPE_PIPELINE_BINARY_INFO_KHR};
         binary_info.pNext = state.info.pNext;
         binary_info.binaryCount = uint32_t(binaries.size());
@@ -3414,7 +3414,7 @@ VkPipeline library_from_binaries(const ShaderLibraryState& state, const std::vec
             library = VK_NULL_HANDLE;
     }
     for (const auto binary : binaries)
-        if (binary) vkDestroyPipelineBinaryKHR(gx2vk::device(), binary, nullptr);
+        if (binary) gx2vk::pipeline_binary_functions().destroy(gx2vk::device(), binary, nullptr);
     if (library) ++s_library_binary_loads;
     return library;
 }
