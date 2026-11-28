@@ -1,4 +1,6 @@
-// Included beside the production program and pipeline preparation state.
+// Included beside the production program and pipeline preparation state, whose
+// types have internal linkage: keep these helpers internal too.
+namespace {
 namespace startup_preparation {
 using render_stress::require;
 constexpr const char* kVertex = "#version 450\nvoid main(){gl_Position=vec4(0.0,0.0,0.0,1.0);}\n";
@@ -189,6 +191,7 @@ void drops_unusable_records() {
     require_finished_progress();
 }
 } // namespace startup_preparation
+} // namespace
 
 void gx2_render_vk_test_startup_preparation() {
     startup_preparation::waits_for_programs_and_pipelines();
