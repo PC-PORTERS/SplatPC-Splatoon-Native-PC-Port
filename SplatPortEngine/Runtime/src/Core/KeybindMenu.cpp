@@ -13,8 +13,6 @@
 
 namespace SplatPortEngine::Runtime::Detail {
 
-namespace {
-
 enum class CaptureMode { None, Key, Pad };
 
 struct KeybindUiState {
@@ -240,8 +238,6 @@ void DrawBindingsTable(KeybindUiState& State, Settings::Values& Values, bool Con
 
     ImGui::EndTable();
 }
-
-} // namespace
 
 const std::array<KeybindActionInfo, Settings::ActionCount>& KeybindActionOrder() {
     static constexpr std::array<KeybindActionInfo, Settings::ActionCount> Order{{
