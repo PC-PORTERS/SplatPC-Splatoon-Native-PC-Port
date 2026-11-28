@@ -809,6 +809,10 @@ public:
 
     void add_mask(uint64_t base, const ExactReads& reads) { masks_.try_emplace(base, reads); }
 
+    void preserve_warm_record(uint32_t tag, std::vector<uint8_t> data) {
+        preserved_warm_records_.emplace_back(tag, std::move(data));
+    }
+
     bool compile_all_spirv() {
         stats_.unique_spirv_stages = spirv_stages_.size();
         const uint64_t initial_hits = gx2vk::shader_disk_hits();
@@ -943,6 +947,7 @@ public:
                 write_rec(kWarmMasks, &m, sizeof(m));
             }
             for (const auto& wp : warm_programs_) write_rec(kWarmProgram, &wp, sizeof(wp));
+            for (const auto& [tag, data] : preserved_warm_records_) write_rec(tag, data.data(), uint32_t(data.size()));
             ok = std::fclose(f) == 0 && ok;
             if (ok) fs::rename(warm_tmp, warm_path, ec);
             if (!ok || ec) {
@@ -983,6 +988,7 @@ private:
     std::unordered_map<uint64_t, uint32_t> canon_to_body_;
     std::unordered_map<uint64_t, ExactReads> masks_;
     std::vector<WarmProgramRecord> warm_programs_;
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> preserved_warm_records_;
     std::unordered_set<uint64_t> warm_dedup_;
     std::vector<std::pair<VkShaderStageFlagBits, std::string>> spirv_stages_;
     std::unordered_map<uint64_t, std::vector<size_t>> spirv_seen_;
@@ -1800,6 +1806,8 @@ void process_rom_blob(std::string_view name, std::span<const uint8_t> data, AotC
 void harvest_existing_cache(const fs::path& translated_dir, AotCollector& collector) {
     if (!fs::exists(translated_dir)) return;
 
+    std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> existing_warm;
+
     auto read_pack = [&](const fs::path& pack_path, bool is_v2) {
         std::vector<uint8_t> bytes;
         if (!read_file_bytes(pack_path, bytes) || bytes.size() < 16) return;
@@ -1828,16 +1836,20 @@ void harvest_existing_cache(const fs::path& translated_dir, AotCollector& collec
             const auto blob = std::span<const uint8_t>(bytes.data() + pos, sizes[b]);
             pos += sizes[b];
             if (is_v2) {
-                for (uint64_t k : users[b]) collector.import_existing_v2_blob(k, blob, 0, 0, false);
+                for (uint64_t k : users[b]) {
+                    const auto warm = existing_warm.find(k);
+                    const bool record_warm = warm != existing_warm.end();
+                    collector.import_existing_v2_blob(k, blob, record_warm ? warm->second.first : 0u,
+                                                      record_warm ? warm->second.second : 0u, record_warm);
+                }
             } else {
                 collector.import_v1_glsl_for_spirv(blob);
             }
         }
     };
 
-    // Preserve any existing v2_c1_warm.bin records (rects/points/masks).
+    // Keep draw-specific program metadata and opaque pipeline records from the runtime.
     const fs::path warm_path = translated_dir / (std::string(kCachePrefix) + "warm.bin");
-    std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> existing_warm;
     if (std::FILE* wf = std::fopen(warm_path.string().c_str(), "rb")) {
         uint32_t hdr[2]{};
         if (std::fread(hdr, 4, 2, wf) == 2 && hdr[0] == kWarmMagic && hdr[1] == kWarmVersion) {
@@ -1853,6 +1865,8 @@ void harvest_existing_cache(const fs::path& translated_dir, AotCollector& collec
                     WarmMasksRecord m;
                     std::memcpy(&m, d.data(), sizeof(m));
                     collector.add_mask(m.base, m.reads);
+                } else if (rec[0] != kWarmProgram && rec[0] != kWarmMasks) {
+                    collector.preserve_warm_record(rec[0], std::move(d));
                 }
             }
         }
