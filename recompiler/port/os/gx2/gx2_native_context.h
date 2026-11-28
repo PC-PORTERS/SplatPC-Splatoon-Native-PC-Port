@@ -18,6 +18,9 @@ void gx2_native_set_context(void* window, void* context); // current on the call
 void* gx2_native_window();                                // window given to gx2_native_set_context
 void gx2_native_start_render_thread();
 void gx2_native_stop_render_thread(); // the context returns to the caller
+// While the startup splash prepares shaders, a call that would wait for the
+// render thread first runs this hook, which keeps the window responsive.
+void gx2_native_set_startup_wait(void (*wait)());
 void gx2_native_enter(bool gpu = true);
 void gx2_native_leave();
 void gx2_native_gpu_flush();

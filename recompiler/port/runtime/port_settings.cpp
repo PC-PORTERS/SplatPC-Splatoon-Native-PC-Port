@@ -75,6 +75,7 @@ const char* const kActionKeys[kActionCount] = {
 std::mutex s_lock;
 Values s_values;
 int s_active_resolution = k720p;
+int s_active_shader_preload = kShaderPreloadAuto;
 const char* const kResolutionNames[kResolutionCount] = {"720p", "1080p", "1440p", "native"};
 
 std::filesystem::path file_path() {
@@ -119,6 +120,8 @@ void publish(const Values& v) {
     }
 }
 } // namespace
+
+const char* const kShaderPreloadNames[kShaderPreloadCount] = {"auto", "all", "seen"};
 void normalize(Values& v) {
     v.shader_quality = std::clamp(v.shader_quality, 0, kShaderQualityCount - 1);
     v.weather = std::clamp(v.weather, 0, kWeatherCount - 1);
@@ -150,6 +153,7 @@ void normalize(Values& v) {
         v.plaza_60fps = true;
     }
     v.resolution = std::clamp(v.resolution, 0, kResolutionCount - 1);
+    v.shader_preload = std::clamp(v.shader_preload, 0, kShaderPreloadCount - 1);
     v.gyro_sensitivity = std::clamp(v.gyro_sensitivity, 25, 300);
     v.mouse_sensitivity = std::clamp(v.mouse_sensitivity, 25, 400);
     v.volume = std::clamp(v.volume, 0, 100);
@@ -223,6 +227,7 @@ std::string foreign_lines() {
         if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
         const std::string key = line.substr(0, eq);
         static const char* const kOwned[] = {"resolution",
+                                             "shader_preload",
                                              "plaza_60fps",
                                              "frame_rate",
                                              "gsync",
@@ -290,6 +295,7 @@ void write(const Values& v) {
     if (!out) return;
     out << "# Splatoon PC port settings (ESC menu)\n"
         << "resolution=" << kResolutionNames[v.resolution] << "\n"
+        << "shader_preload=" << kShaderPreloadNames[v.shader_preload] << "\n"
         << "plaza_60fps=" << v.plaza_60fps << "\n"
         << "frame_rate=" << v.frame_rate << "\n"
         << "gsync=" << v.gsync << "\n"
@@ -365,6 +371,9 @@ void load() {
         if (key == "resolution") {
             for (int i = 0; i < kResolutionCount; ++i)
                 if (value == kResolutionNames[i]) v.resolution = i;
+        } else if (key == "shader_preload") {
+            for (int i = 0; i < kShaderPreloadCount; ++i)
+                if (value == kShaderPreloadNames[i]) v.shader_preload = i;
         } else if (key == "plaza_60fps")
             v.plaza_60fps = number != 0;
         else if (key == "fps120")
@@ -529,6 +538,8 @@ void load() {
     if (const char* m = std::getenv("RBREW_VK_PRESENT_MODE"); m && *m) v.gsync = !std::strcmp(m, "immediate");
     if (env_set("RBREW_FPS_OVERLAY")) v.fps_overlay = !env_off("RBREW_FPS_OVERLAY");
     if (env_set("RBREW_SIMPLE_OVERLAY")) v.simple_overlay = !env_off("RBREW_SIMPLE_OVERLAY");
+    // RBREW_SHADER_PRELOAD is read by the renderer only: folded in here, any
+    // later set() (F3, F11, the menu) would save it to settings.ini.
     if (env_set("RBREW_GYRO")) v.gyro = !env_off("RBREW_GYRO");
     if (env_set("RBREW_GYRO_INVERT_PITCH")) v.gyro_invert_pitch = env_on("RBREW_GYRO_INVERT_PITCH");
     if (const char* r = std::getenv("RBREW_RENDER_RESOLUTION"); r && *r) {
@@ -546,6 +557,8 @@ void load() {
         if (v.resolution != k720p) _putenv_s("RBREW_RENDER_RESOLUTION", kResolutionNames[v.resolution]);
 #endif
     }
+    const int forced_preload = shader_preload_override();
+    s_active_shader_preload = forced_preload >= 0 ? forced_preload : v.shader_preload;
     s_values = v;
     publish(v);
 }
@@ -560,6 +573,17 @@ void set(const Values& values) {
     s_values = v;
     publish(v);
     write(v);
+}
+int shader_preload_override() {
+    const char* v = std::getenv("RBREW_SHADER_PRELOAD");
+    if (!v) return -1;
+    for (int i = 0; i < kShaderPreloadCount; ++i)
+        if (!std::strcmp(v, kShaderPreloadNames[i])) return i;
+    return -1;
+}
+int active_shader_preload() {
+    std::lock_guard lock(s_lock);
+    return s_active_shader_preload;
 }
 int active_resolution() {
     std::lock_guard lock(s_lock);

@@ -15,6 +15,8 @@ void gx2_render_init();
 bool gx2_render_set_display_resolution(uint32_t width, uint32_t height);
 // Show the loading splash and warm shader caches on the render thread.
 void gx2_render_startup();
+// True while the startup splash prepares shaders on the render thread.
+bool gx2_render_startup_running();
 // Vulkan back-end: waits for the GPU and releases the device (GX2Shutdown).
 void gx2_render_shutdown();
 

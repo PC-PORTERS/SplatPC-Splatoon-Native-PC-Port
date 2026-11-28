@@ -149,4 +149,4 @@ jobs:
         shell: pwsh
         run: |
           # native_queries needs a real GPU for reliable occlusion-query timing; GitHub runners do not have one.
-          ctest --test-dir build/port -C Release --output-on-failure -E "guest_paired_equivalence|native_queries|streaming_textures|streaming_edgecases|shader_gpu|shader_gpu_memory|advanced_pipeline_gpu|memory_allocator|memory_transfers|efficiency_shader"
+          ctest --test-dir build/port -C Release --output-on-failure -E "guest_paired_equivalence|native_queries|streaming_textures|streaming_edgecases|shader_gpu|shader_gpu_memory|advanced_pipeline_gpu|advanced_startup_preparation|advanced_pipeline_library|advanced_pipeline_gpu_monolithic|advanced_startup_preparation_monolithic|memory_allocator|memory_transfers|efficiency_shader"

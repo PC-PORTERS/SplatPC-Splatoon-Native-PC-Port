@@ -495,3 +495,7 @@ void gx2_render_vk_test_binding_contracts() {
 }
 
 #include "heavy_render_stress.inl"
+
+#include "shader_preparation.inl"
+
+#include "pipeline_library.inl"

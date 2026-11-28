@@ -25,6 +25,8 @@
 
 void coreinit_sync_register(CPUState*);
 bool gx2_render_vk_test_pipeline_cache();
+void gx2_render_vk_test_startup_preparation();
+void gx2_render_vk_test_pipeline_library();
 namespace {
 using Clock = std::chrono::steady_clock;
 void require(bool ok, const char* message) {
@@ -455,6 +457,28 @@ void pipeline_gpu() {
     std::puts("actual graphics pipelines: repeated handles, changed blend/topology, warmed job reuse and return to "
               "prior state passed");
 }
+void startup_preparation() {
+    struct Renderer {
+        Renderer() { gx2_render_init(); }
+        ~Renderer() { gx2_render_shutdown(); }
+    } renderer;
+    require(gx2vk::ready(), "Vulkan renderer unavailable");
+    gx2_render_vk_test_startup_preparation();
+    if (gx2vk::validation_error_count() != 0)
+        std::fprintf(stderr, "last validation error: %s\n", gx2vk::last_validation_error().c_str());
+    require(gx2vk::validation_error_count() == 0, "startup preparation reported Vulkan validation errors");
+}
+void pipeline_library() {
+    struct Renderer {
+        Renderer() { gx2_render_init(); }
+        ~Renderer() { gx2_render_shutdown(); }
+    } renderer;
+    require(gx2vk::ready(), "Vulkan renderer unavailable");
+    gx2_render_vk_test_pipeline_library();
+    if (gx2vk::validation_error_count() != 0)
+        std::fprintf(stderr, "last validation error: %s\n", gx2vk::last_validation_error().c_str());
+    require(gx2vk::validation_error_count() == 0, "pipeline libraries reported Vulkan validation errors");
+}
 } // namespace
 int main(int argc, char** argv) {
     try {
@@ -468,6 +492,10 @@ int main(int argc, char** argv) {
             pipeline_lookup(bench);
         else if (std::string_view(argv[1]) == "pipeline_gpu")
             pipeline_gpu();
+        else if (std::string_view(argv[1]) == "startup_preparation")
+            startup_preparation();
+        else if (std::string_view(argv[1]) == "pipeline_library")
+            pipeline_library();
         else
             throw std::runtime_error("unknown test");
         return 0;

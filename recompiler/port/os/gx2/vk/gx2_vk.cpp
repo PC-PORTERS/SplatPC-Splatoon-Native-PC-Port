@@ -47,6 +47,7 @@ uint32_t s_queue_family = 0;
 VkSurfaceKHR s_surface = VK_NULL_HANDLE;
 VkPhysicalDeviceMemoryProperties s_memory{};
 Caps s_caps;
+PipelineBinaryFunctions s_binary_functions;
 std::unordered_map<VkFormat, VkFormatProperties> s_format_properties;
 uint64_t s_image_generation = 0;
 uint64_t s_image_serial = 0;
@@ -1351,6 +1352,18 @@ bool init(SDL_Window* window, bool native_depth) {
     const bool clip_enable_ext = want(VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME);
     const bool divisor_khr = want(VK_KHR_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
     const bool divisor_ext = !divisor_khr && want(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
+    // Graphics pipeline libraries: compile each program's shaders once, ahead of
+    // its draws, and fast-link per draw state. Only with fast linking.
+    const char* gpl_env = std::getenv("RBREW_VK_GPL");
+    const bool gpl_ext = !(gpl_env && gpl_env[0] == '0') &&
+                         has_extension(device_extensions, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) &&
+                         has_extension(device_extensions, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
+    // Pipeline binaries let the renderer store compiled libraries itself:
+    // drivers need not keep libraries in their own disk cache.
+    const char* binary_env = std::getenv("RBREW_VK_BINARIES");
+    const bool binary_ext = gpl_ext && !(binary_env && binary_env[0] == '0') &&
+                            has_extension(device_extensions, VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
+                            has_extension(device_extensions, VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
 
     // Feature query chain.
     VkPhysicalDeviceCustomBorderColorFeaturesEXT border{
@@ -1366,6 +1379,10 @@ bool init(SDL_Window* window, bool native_depth) {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT};
     VkPhysicalDeviceDepthClipEnableFeaturesEXT clip_enable{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT};
+    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gpl{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+    VkPhysicalDeviceMaintenance5FeaturesKHR maintenance5{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
+    VkPhysicalDevicePipelineBinaryFeaturesKHR binary{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR};
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
@@ -1402,7 +1419,25 @@ bool init(SDL_Window* window, bool native_depth) {
         *tail = &clip_enable;
         tail = &clip_enable.pNext;
     }
+    if (gpl_ext) {
+        *tail = &gpl;
+        tail = &gpl.pNext;
+    }
+    if (binary_ext) {
+        *tail = &maintenance5;
+        maintenance5.pNext = &binary;
+        tail = &binary.pNext;
+    }
     vkGetPhysicalDeviceFeatures2(s_physical, &f2);
+    bool gpl_fast_link = false;
+    if (gpl_ext && gpl.graphicsPipelineLibrary) {
+        VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT gpl_props{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT};
+        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        p2.pNext = &gpl_props;
+        vkGetPhysicalDeviceProperties2(s_physical, &p2);
+        gpl_fast_link = gpl_props.graphicsPipelineLibraryFastLinking != 0;
+    }
 
     if (const char* missing = device_detail::missing_feature(f2.features, f12, f13)) {
         RBREW_LOG_FATAL("vk", "FATAL: required device feature %s is not supported by %s\n", missing, props.deviceName);
@@ -1419,6 +1454,7 @@ bool init(SDL_Window* window, bool native_depth) {
     e13.dynamicRendering = VK_TRUE;
     e13.synchronization2 = VK_TRUE;
     e13.shaderDemoteToHelperInvocation = VK_TRUE;
+    e13.pipelineCreationCacheControl = f13.pipelineCreationCacheControl;
     e12.timelineSemaphore = VK_TRUE;
     e12.hostQueryReset = VK_TRUE;
     e12.samplerMirrorClampToEdge = f12.samplerMirrorClampToEdge;
@@ -1453,6 +1489,11 @@ bool init(SDL_Window* window, bool native_depth) {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT};
     VkPhysicalDeviceDepthClipEnableFeaturesEXT e_clip_enable{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT};
+    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT e_gpl{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+    VkPhysicalDeviceMaintenance5FeaturesKHR e_maintenance5{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR};
+    VkPhysicalDevicePipelineBinaryFeaturesKHR e_binary{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_BINARY_FEATURES_KHR};
     if (border_ext && border.customBorderColors) {
         e_border.customBorderColors = VK_TRUE;
         e_border.customBorderColorWithoutFormat = border.customBorderColorWithoutFormat;
@@ -1490,6 +1531,22 @@ bool init(SDL_Window* window, bool native_depth) {
         *tail = &e_clip_enable;
         tail = &e_clip_enable.pNext;
     }
+    if (gpl_fast_link) {
+        enable.push_back(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+        enable.push_back(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
+        e_gpl.graphicsPipelineLibrary = VK_TRUE;
+        *tail = &e_gpl;
+        tail = &e_gpl.pNext;
+    }
+    if (gpl_fast_link && binary_ext && maintenance5.maintenance5 && binary.pipelineBinaries) {
+        enable.push_back(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+        enable.push_back(VK_KHR_PIPELINE_BINARY_EXTENSION_NAME);
+        e_maintenance5.maintenance5 = VK_TRUE;
+        e_binary.pipelineBinaries = VK_TRUE;
+        *tail = &e_maintenance5;
+        e_maintenance5.pNext = &e_binary;
+        tail = &e_binary.pNext;
+    }
     float priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     queue_info.queueFamilyIndex = s_queue_family;
@@ -1515,6 +1572,26 @@ bool init(SDL_Window* window, bool native_depth) {
     s_caps.provoking_vertex_last = e_provoking.provokingVertexLast != 0;
     s_caps.depth_clamp = e2.features.depthClamp != 0;
     s_caps.depth_clip_enable = e_clip_enable.depthClipEnable != 0;
+    s_caps.pipeline_library = e_gpl.graphicsPipelineLibrary != 0;
+    s_caps.pipeline_cache_control = e13.pipelineCreationCacheControl != 0;
+    s_caps.pipeline_binary = e_binary.pipelineBinaries != 0;
+    s_binary_functions = {};
+    if (s_caps.pipeline_binary) {
+        auto load = [](const char* name) { return vkGetDeviceProcAddr(s_device, name); };
+        auto& f = s_binary_functions;
+        f.get_key = reinterpret_cast<PFN_vkGetPipelineKeyKHR>(load("vkGetPipelineKeyKHR"));
+        f.create = reinterpret_cast<PFN_vkCreatePipelineBinariesKHR>(load("vkCreatePipelineBinariesKHR"));
+        f.get_data = reinterpret_cast<PFN_vkGetPipelineBinaryDataKHR>(load("vkGetPipelineBinaryDataKHR"));
+        f.destroy = reinterpret_cast<PFN_vkDestroyPipelineBinaryKHR>(load("vkDestroyPipelineBinaryKHR"));
+        f.release_captured =
+            reinterpret_cast<PFN_vkReleaseCapturedPipelineDataKHR>(load("vkReleaseCapturedPipelineDataKHR"));
+        s_caps.pipeline_binary = f.get_key && f.create && f.get_data && f.destroy && f.release_captured;
+    }
+    RBREW_LOG_INFO("vk", "graphics pipeline libraries: %s, pipeline binaries: %s\n",
+                   s_caps.pipeline_library ? "on (fast linking)"
+                   : gpl_ext               ? "off (no fast linking)"
+                                           : "off (unsupported or RBREW_VK_GPL=0)",
+                   s_caps.pipeline_binary ? "on" : "off");
     if (push_ext) {
         VkPhysicalDevicePushDescriptorPropertiesKHR push{
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR};
@@ -1660,6 +1737,9 @@ VkInstance instance() {
 }
 VkPhysicalDevice physical_device() {
     return s_physical;
+}
+const PipelineBinaryFunctions& pipeline_binary_functions() {
+    return s_binary_functions;
 }
 VkDevice device() {
     return s_device;
