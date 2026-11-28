@@ -52,6 +52,10 @@ struct Caps {
     bool validation = false;            // VK_LAYER_KHRONOS_validation enabled
     bool sync_validation = false;
     float max_anisotropy = 1.0f;
+    // Pipelines without draw-time shader compilation (gx2_render_vk_draw.cpp).
+    bool pipeline_library = false;       // VK_EXT_graphics_pipeline_library, fast linking (RBREW_VK_GPL=0: off)
+    bool pipeline_binary = false;        // VK_KHR_pipeline_binary for those libraries (RBREW_VK_BINARIES=0: off)
+    bool pipeline_cache_control = false; // pipelineCreationCacheControl (FAIL_ON_PIPELINE_COMPILE_REQUIRED)
 };
 
 bool init(SDL_Window* window, bool native_depth = true); // null: headless; false selects shader depth fallback

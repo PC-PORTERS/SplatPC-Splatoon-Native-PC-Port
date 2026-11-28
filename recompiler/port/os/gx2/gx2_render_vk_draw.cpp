@@ -2894,8 +2894,615 @@ VkPipeline get_pipeline(const PipelineRequest& r) {
 
 // Thread-safe for non-xfb requests: Vulkan objects only (the boot warm-up
 // creates pipelines on worker threads).
+const VkDynamicState kDynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT,
+                                         VK_DYNAMIC_STATE_SCISSOR,
+                                         VK_DYNAMIC_STATE_CULL_MODE,
+                                         VK_DYNAMIC_STATE_FRONT_FACE,
+                                         VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
+                                         VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
+                                         VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
+                                         VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE,
+                                         VK_DYNAMIC_STATE_STENCIL_OP,
+                                         VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
+                                         VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
+                                         VK_DYNAMIC_STATE_STENCIL_REFERENCE,
+                                         VK_DYNAMIC_STATE_DEPTH_BIAS,
+                                         VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
+                                         VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE,
+                                         VK_DYNAMIC_STATE_BLEND_CONSTANTS};
+const VkDynamicState kDiscardDynamicStates[] = {VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE};
+
+// Vertex input and input assembly. The structures point into each other:
+// build in place and never copy.
+struct PipelineVertexState {
+    VkVertexInputBindingDescription bindings[kMaxVertexInputs];
+    VkVertexInputAttributeDescription attrs[kMaxVertexInputs];
+    VkVertexInputBindingDivisorDescriptionKHR divisors[kMaxVertexInputs];
+    VkPipelineVertexInputDivisorStateCreateInfoKHR divisor_state{
+        VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_KHR};
+    VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    PipelineVertexState(const VertexInput& input, VkPrimitiveTopology topology) {
+        uint32_t divisor_count = 0;
+        for (uint32_t i = 0; i < input.count; ++i) {
+            const auto& a = input.attrs[i];
+            bindings[i] = {i, a.stride, a.rate ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
+            attrs[i] = {a.location, i, a.format, 0};
+            if (a.rate && a.divisor != 1 && gx2vk::caps().vertex_divisor) divisors[divisor_count++] = {i, a.divisor};
+        }
+        divisor_state.vertexBindingDivisorCount = divisor_count;
+        divisor_state.pVertexBindingDivisors = divisors;
+        vertex.vertexBindingDescriptionCount = input.count;
+        vertex.pVertexBindingDescriptions = bindings;
+        vertex.vertexAttributeDescriptionCount = input.count;
+        vertex.pVertexAttributeDescriptions = attrs;
+        if (divisor_count) vertex.pNext = &divisor_state;
+        assembly.topology = topology;
+    }
+    PipelineVertexState(const PipelineVertexState&) = delete;
+    PipelineVertexState& operator=(const PipelineVertexState&) = delete;
+};
+
+// Viewport, rasterization, multisample and depth/stencil state (the depth and
+// stencil tests themselves are dynamic). Built in place like PipelineVertexState.
+struct PipelineRasterState {
+    VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    VkPipelineViewportDepthClipControlCreateInfoEXT depth_clip{
+        VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT};
+    VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    VkPipelineRasterizationDepthClipStateCreateInfoEXT clip_state{
+        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_DEPTH_CLIP_STATE_CREATE_INFO_EXT};
+    VkPipelineRasterizationProvokingVertexStateCreateInfoEXT provoking{
+        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT};
+    VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    PipelineRasterState(bool half_z, bool z_clip, bool discard) {
+        viewport.viewportCount = 1;
+        viewport.scissorCount = 1;
+        depth_clip.negativeOneToOne = half_z ? VK_FALSE : VK_TRUE;
+        if (gx2vk::caps().negative_one_to_one) viewport.pNext = &depth_clip;
+        raster.polygonMode = VK_POLYGON_MODE_FILL;
+        raster.lineWidth = 1.0f;
+        // Latte always clamps window depth to the viewport range; Z clipping is
+        // controlled separately (Cemu: depthClampEnable = TRUE, depthClipEnable =
+        // !ZCLIP_FAR_DISABLE). Without VK_EXT_depth_clip_enable, Vulkan ties
+        // clipping to !depthClampEnable, so clamp only where clipping is off.
+        clip_state.depthClipEnable = z_clip;
+        const void* raster_tail = nullptr;
+        if (gx2vk::caps().depth_clamp) {
+            if (gx2vk::caps().depth_clip_enable) {
+                raster.depthClampEnable = VK_TRUE;
+                raster_tail = &clip_state;
+            } else {
+                raster.depthClampEnable = z_clip ? VK_FALSE : VK_TRUE;
+            }
+        }
+        // gx2.rpl GX2GetPolygonControlReg initializes PA_SU_SC_MODE_CNTL bit 19
+        // (PROVOKING_VTX_LAST): flat interpolation takes the last vertex.
+        provoking.provokingVertexMode = VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT;
+        provoking.pNext = raster_tail;
+        raster.pNext = gx2vk::caps().provoking_vertex_last ? &provoking : raster_tail;
+        // The replay position pass rasterizes with every write masked (see
+        // issue_draw): rasterizer discard would drop the fragment and attachment
+        // state that must match the open rendering instance.
+        raster.rasterizerDiscardEnable = discard;
+        multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    }
+    PipelineRasterState(const PipelineRasterState&) = delete;
+    PipelineRasterState& operator=(const PipelineRasterState&) = delete;
+};
+
+// ---------------------------------------------------------------------------
+// Graphics pipeline libraries (VK_EXT_graphics_pipeline_library, only with
+// fast linking). A program's shaders compile once into a library that does
+// not depend on vertex layout, render targets or blending; each draw state
+// then fast-links that library with small vertex-input and fragment-output
+// libraries without compiling shader code again. Startup preparation builds
+// the shader libraries of every cached program, so draw states that were
+// never recorded still start without a shader compile. Stream-out replay and
+// discard pipelines stay monolithic.
+// ---------------------------------------------------------------------------
+struct LibraryCache {
+    std::mutex mutex;
+    std::unordered_map<std::string, std::shared_future<VkPipeline>> entries;
+};
+LibraryCache s_shader_libraries, s_input_libraries, s_output_libraries;
+std::atomic<uint64_t> s_shader_library_builds{0}, s_library_links{0};
+
+// Compiler-thread safe: concurrent requests for one key share one build.
+template <class Build> VkPipeline find_or_build_library(LibraryCache& cache, std::string key, Build&& build) {
+    std::promise<VkPipeline> promise;
+    std::shared_future<VkPipeline> existing;
+    {
+        std::lock_guard lock(cache.mutex);
+        auto [entry, added] = cache.entries.try_emplace(std::move(key));
+        if (added)
+            entry->second = promise.get_future().share();
+        else
+            existing = entry->second;
+    }
+    if (existing.valid()) return existing.get();
+    VkPipeline library = VK_NULL_HANDLE;
+    try {
+        library = build();
+    } catch (...) {
+        promise.set_value(VK_NULL_HANDLE);
+        throw;
+    }
+    promise.set_value(library);
+    return library;
+}
+
+VkPipeline create_library(VkGraphicsPipelineCreateInfo info, VkGraphicsPipelineLibraryFlagsEXT subsets,
+                          const void* next, VkPipelineCache cache) {
+    VkGraphicsPipelineLibraryCreateInfoEXT library{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT};
+    library.pNext = next;
+    library.flags = subsets;
+    info.pNext = &library;
+    info.flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(gx2vk::device(), cache, 1, &info, nullptr, &pipeline) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+    return pipeline;
+}
+
+template <class... T> std::string library_key(const T&... parts) {
+    std::string key;
+    key.reserve((sizeof(T) + ...));
+    (key.append(reinterpret_cast<const char*>(&parts), sizeof(T)), ...);
+    return key;
+}
+
+// Pre-rasterization and fragment shader state: everything that changes the
+// program's compiled code. Vertex layout and render targets do not. The
+// structures point into each other: build in place and never copy.
+struct ShaderLibraryState {
+    VkPipelineShaderStageCreateInfo stages[3]{};
+    PipelineRasterState raster;
+    VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    // View mask only: attachment formats belong to the output library.
+    VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    VkGraphicsPipelineLibraryCreateInfoEXT library{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT};
+    VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    bool valid = false;
+    ShaderLibraryState(const Program& p, uint32_t uint_mask, uint32_t sint_mask, bool half_z, bool z_clip)
+        : raster(half_z, z_clip, false) {
+        const auto ps = gx2vk::shader_module(VK_SHADER_STAGE_FRAGMENT_BIT,
+                                             r700_vulkan_integer_outputs(p.ps_source, uint_mask, sint_mask));
+        if (!p.vs || (p.rect && !p.gs) || !ps) return;
+        uint32_t stage_count = 0;
+        auto stage = [&](VkShaderStageFlagBits s, VkShaderModule m) {
+            stages[stage_count] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+            stages[stage_count].stage = s;
+            stages[stage_count].module = m;
+            stages[stage_count].pName = "main";
+            ++stage_count;
+        };
+        stage(VK_SHADER_STAGE_VERTEX_BIT, p.vs);
+        if (p.rect) stage(VK_SHADER_STAGE_GEOMETRY_BIT, p.gs);
+        stage(VK_SHADER_STAGE_FRAGMENT_BIT, ps);
+        dynamic.dynamicStateCount = uint32_t(std::size(kDynamicStates));
+        dynamic.pDynamicStates = kDynamicStates;
+        library.pNext = &rendering;
+        library.flags = VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+                        VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT;
+        info.pNext = &library;
+        info.flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+        info.stageCount = stage_count;
+        info.pStages = stages;
+        info.pViewportState = &raster.viewport;
+        info.pRasterizationState = &raster.raster;
+        info.pMultisampleState = &raster.multisample;
+        info.pDepthStencilState = &raster.depth;
+        info.pDynamicState = &dynamic;
+        info.layout = p.layout;
+        valid = true;
+    }
+    ShaderLibraryState(const ShaderLibraryState&) = delete;
+    ShaderLibraryState& operator=(const ShaderLibraryState&) = delete;
+};
+
+// ---------------------------------------------------------------------------
+// Shader library binaries (VK_KHR_pipeline_binary). Drivers need not keep
+// pipeline libraries in their own disk cache (RADV does not), so the renderer
+// stores each compiled shader library's driver binaries itself, in one
+// append-only file beside the translation cache. Records are keyed by the
+// driver's pipeline key, which is stable across runs; the driver's global key
+// in the header discards the file after a driver or GPU change. A library
+// created from its binaries needs no shader compilation.
+// ---------------------------------------------------------------------------
+struct StoredBinary {
+    std::string key;
+    std::vector<uint8_t> data;
+};
+class LibraryBinaryStore {
+public:
+    // Opens the store for this driver, discarding a file written by another
+    // driver and a torn tail. False: binaries are not stored this session.
+    bool open(const std::string& path, const std::string& global_key) {
+        std::lock_guard lock(mutex_);
+        close_locked();
+        if (global_key.empty() || global_key.size() > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR) return false;
+        std::error_code error;
+        const uint64_t file_size = std::filesystem::exists(path, error) ? std::filesystem::file_size(path, error) : 0;
+        uint64_t good = 0;
+        if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+            Header header{};
+            if (!error && std::fread(&header, sizeof(header), 1, f) == 1 && header.magic == kMagic &&
+                header.version == kVersion && header.key_size == global_key.size() &&
+                std::memcmp(header.key, global_key.data(), global_key.size()) == 0) {
+                good = sizeof(header);
+                for (Record record{}; std::fread(&record, sizeof(record), 1, f) == 1;) {
+                    const uint64_t payload = good + sizeof(record);
+                    if (record.key_size > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR || record.payload_size > kMaxPayload ||
+                        payload + record.payload_size > file_size || !seek(f, payload + record.payload_size))
+                        break;
+                    index_[std::string(reinterpret_cast<const char*>(record.key), record.key_size)] = {
+                        payload, record.payload_size};
+                    good = payload + record.payload_size;
+                }
+            }
+            std::fclose(f);
+        }
+        if (good == 0) {
+            index_.clear();
+            if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+                Header header{};
+                header.magic = kMagic;
+                header.version = kVersion;
+                header.key_size = uint32_t(global_key.size());
+                std::memcpy(header.key, global_key.data(), global_key.size());
+                good = std::fwrite(&header, sizeof(header), 1, f) == 1 ? sizeof(header) : 0;
+                if (std::fclose(f) != 0) good = 0;
+            }
+            if (good == 0) return false;
+        } else if (good < file_size) {
+            std::filesystem::resize_file(path, good, error); // torn tail of an interrupted write
+            if (error) return false;
+        }
+        file_ = std::fopen(path.c_str(), "r+b");
+        end_ = good;
+        return file_ != nullptr;
+    }
+    bool ready() {
+        std::lock_guard lock(mutex_);
+        return file_ != nullptr;
+    }
+    bool contains(const std::string& key) {
+        std::lock_guard lock(mutex_);
+        return index_.count(key) != 0;
+    }
+    size_t size() {
+        std::lock_guard lock(mutex_);
+        return index_.size();
+    }
+    // The binaries stored under `key`; empty when absent or unreadable.
+    std::vector<StoredBinary> load(const std::string& key) {
+        std::vector<uint8_t> payload;
+        {
+            std::lock_guard lock(mutex_);
+            const auto found = index_.find(key);
+            if (!file_ || found == index_.end()) return {};
+            payload.resize(found->second.second);
+            if (!seek(file_, found->second.first) ||
+                std::fread(payload.data(), 1, payload.size(), file_) != payload.size())
+                return {};
+        }
+        std::vector<StoredBinary> binaries;
+        size_t at = 0;
+        auto take = [&](void* out, size_t bytes) {
+            if (payload.size() - at < bytes) return false;
+            std::memcpy(out, payload.data() + at, bytes);
+            at += bytes;
+            return true;
+        };
+        uint32_t count = 0;
+        if (!take(&count, 4) || count == 0 || count > 16) return {};
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t key_size = 0, data_size = 0;
+            uint8_t binary_key[VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR];
+            if (!take(&key_size, 4) || key_size > sizeof(binary_key) || !take(binary_key, sizeof(binary_key)) ||
+                !take(&data_size, 4) || payload.size() - at < data_size)
+                return {};
+            StoredBinary& binary = binaries.emplace_back();
+            binary.key.assign(reinterpret_cast<const char*>(binary_key), key_size);
+            binary.data.assign(payload.begin() + ptrdiff_t(at), payload.begin() + ptrdiff_t(at + data_size));
+            at += data_size;
+        }
+        return binaries;
+    }
+    // Appends the binaries of `key`. `replace`: supersede a stored record the
+    // driver rejected (reopening keeps the newest record of each key).
+    void add(const std::string& key, const std::vector<StoredBinary>& binaries, bool replace = false) {
+        if (key.empty() || key.size() > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR || binaries.empty()) return;
+        std::vector<uint8_t> payload;
+        auto put = [&](const void* data, size_t bytes) {
+            payload.insert(payload.end(), static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + bytes);
+        };
+        const uint32_t count = uint32_t(binaries.size());
+        put(&count, 4);
+        for (const auto& binary : binaries) {
+            if (binary.key.size() > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR) return;
+            uint8_t binary_key[VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR]{};
+            std::memcpy(binary_key, binary.key.data(), binary.key.size());
+            const uint32_t key_size = uint32_t(binary.key.size()), data_size = uint32_t(binary.data.size());
+            put(&key_size, 4);
+            put(binary_key, sizeof(binary_key));
+            put(&data_size, 4);
+            put(binary.data.data(), binary.data.size());
+        }
+        if (payload.size() > kMaxPayload) return;
+        Record record{};
+        record.key_size = uint32_t(key.size());
+        std::memcpy(record.key, key.data(), key.size());
+        record.payload_size = uint32_t(payload.size());
+        std::lock_guard lock(mutex_);
+        if (!file_ || (!replace && index_.count(key)) || !seek(file_, end_)) return;
+        const bool written = std::fwrite(&record, sizeof(record), 1, file_) == 1 &&
+                             std::fwrite(payload.data(), 1, payload.size(), file_) == payload.size() &&
+                             std::fflush(file_) == 0;
+        if (!written) { // keep the file readable: later records would follow a torn one
+            std::fclose(file_);
+            file_ = nullptr;
+            return;
+        }
+        index_[key] = {end_ + sizeof(record), record.payload_size};
+        end_ += sizeof(record) + payload.size();
+    }
+    void close() {
+        std::lock_guard lock(mutex_);
+        close_locked();
+    }
+
+private:
+    static constexpr uint32_t kMagic = 0x42504252u, kVersion = 1; // "RBPB"
+    static constexpr uint32_t kMaxPayload = 64u << 20;
+    struct Header {
+        uint32_t magic, version, key_size;
+        uint8_t key[VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR];
+    };
+    struct Record {
+        uint32_t key_size;
+        uint8_t key[VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR];
+        uint32_t payload_size;
+    };
+    static bool seek(std::FILE* f, uint64_t offset) {
+#ifdef _WIN32
+        return ::_fseeki64(f, int64_t(offset), SEEK_SET) == 0;
+#else
+        return ::fseeko(f, off_t(offset), SEEK_SET) == 0;
+#endif
+    }
+    void close_locked() {
+        if (file_) std::fclose(file_);
+        file_ = nullptr;
+        index_.clear();
+        end_ = 0;
+    }
+    std::mutex mutex_;
+    std::FILE* file_ = nullptr;
+    uint64_t end_ = 0;
+    std::unordered_map<std::string, std::pair<uint64_t, uint32_t>> index_; // payload offset and size
+};
+LibraryBinaryStore s_library_binaries;
+std::atomic<uint64_t> s_library_binary_loads{0};
+
+std::string driver_key(const VkGraphicsPipelineCreateInfo* info) {
+    VkPipelineCreateInfoKHR create{VK_STRUCTURE_TYPE_PIPELINE_CREATE_INFO_KHR};
+    create.pNext = const_cast<VkGraphicsPipelineCreateInfo*>(info);
+    VkPipelineBinaryKeyKHR key{VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR};
+    if (vkGetPipelineKeyKHR(gx2vk::device(), info ? &create : nullptr, &key) != VK_SUCCESS ||
+        key.keySize > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR)
+        return {};
+    return std::string(reinterpret_cast<const char*>(key.key), key.keySize);
+}
+
+// Compiles the library with data capture and stores its driver binaries.
+VkPipeline compile_and_store_library(const ShaderLibraryState& state, const std::string& key, bool replace = false) {
+    VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
+    flags.pNext = state.info.pNext;
+    flags.flags = VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR | VK_PIPELINE_CREATE_2_CAPTURE_DATA_BIT_KHR;
+    VkGraphicsPipelineCreateInfo info = state.info;
+    info.pNext = &flags;
+    VkPipeline library = VK_NULL_HANDLE;
+    ++s_shader_library_builds;
+    if (vkCreateGraphicsPipelines(gx2vk::device(), VK_NULL_HANDLE, 1, &info, nullptr, &library) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+    VkPipelineBinaryCreateInfoKHR create{VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR};
+    create.pipeline = library;
+    VkPipelineBinaryHandlesInfoKHR handles{VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR};
+    std::vector<VkPipelineBinaryKHR> binaries;
+    bool complete = false;
+    if (vkCreatePipelineBinariesKHR(gx2vk::device(), &create, nullptr, &handles) == VK_SUCCESS &&
+        handles.pipelineBinaryCount) {
+        binaries.resize(handles.pipelineBinaryCount, VK_NULL_HANDLE);
+        handles.pPipelineBinaries = binaries.data();
+        // On failure, handles already created stay in place and are destroyed below.
+        complete = vkCreatePipelineBinariesKHR(gx2vk::device(), &create, nullptr, &handles) == VK_SUCCESS;
+    }
+    std::vector<StoredBinary> stored;
+    for (const auto binary : binaries) {
+        if (!binary) {
+            complete = false;
+            continue;
+        }
+        VkPipelineBinaryDataInfoKHR data_info{VK_STRUCTURE_TYPE_PIPELINE_BINARY_DATA_INFO_KHR};
+        data_info.pipelineBinary = binary;
+        VkPipelineBinaryKeyKHR binary_key{VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR};
+        size_t size = 0;
+        StoredBinary& entry = stored.emplace_back();
+        if (complete &&
+            vkGetPipelineBinaryDataKHR(gx2vk::device(), &data_info, &binary_key, &size, nullptr) == VK_SUCCESS) {
+            entry.data.resize(size);
+            complete = vkGetPipelineBinaryDataKHR(gx2vk::device(), &data_info, &binary_key, &size, entry.data.data()) ==
+                           VK_SUCCESS &&
+                       binary_key.keySize <= VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR;
+            if (complete) entry.key.assign(reinterpret_cast<const char*>(binary_key.key), binary_key.keySize);
+        } else {
+            complete = false;
+        }
+        vkDestroyPipelineBinaryKHR(gx2vk::device(), binary, nullptr);
+    }
+    if (complete) s_library_binaries.add(key, stored, replace);
+    VkReleaseCapturedPipelineDataInfoKHR release{VK_STRUCTURE_TYPE_RELEASE_CAPTURED_PIPELINE_DATA_INFO_KHR};
+    release.pipeline = library;
+    vkReleaseCapturedPipelineDataKHR(gx2vk::device(), &release, nullptr);
+    return library;
+}
+
+// Creates the library from stored driver binaries: no shader compilation.
+VkPipeline library_from_binaries(const ShaderLibraryState& state, const std::vector<StoredBinary>& stored) {
+    std::vector<VkPipelineBinaryKeyKHR> keys(stored.size(), {VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR});
+    std::vector<VkPipelineBinaryDataKHR> data(stored.size());
+    for (size_t i = 0; i < stored.size(); ++i) {
+        keys[i].keySize = uint32_t(stored[i].key.size());
+        std::memcpy(keys[i].key, stored[i].key.data(), stored[i].key.size());
+        data[i].dataSize = stored[i].data.size();
+        data[i].pData = const_cast<uint8_t*>(stored[i].data.data());
+    }
+    VkPipelineBinaryKeysAndDataKHR keys_and_data{uint32_t(stored.size()), keys.data(), data.data()};
+    VkPipelineBinaryCreateInfoKHR create{VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR};
+    create.pKeysAndDataInfo = &keys_and_data;
+    std::vector<VkPipelineBinaryKHR> binaries(stored.size(), VK_NULL_HANDLE);
+    VkPipelineBinaryHandlesInfoKHR handles{VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR};
+    handles.pipelineBinaryCount = uint32_t(binaries.size());
+    handles.pPipelineBinaries = binaries.data();
+    VkPipeline library = VK_NULL_HANDLE;
+    if (vkCreatePipelineBinariesKHR(gx2vk::device(), &create, nullptr, &handles) == VK_SUCCESS) {
+        VkPipelineBinaryInfoKHR binary_info{VK_STRUCTURE_TYPE_PIPELINE_BINARY_INFO_KHR};
+        binary_info.pNext = state.info.pNext;
+        binary_info.binaryCount = uint32_t(binaries.size());
+        binary_info.pPipelineBinaries = binaries.data();
+        // The full create info stays valid; the binaries replace compiling its stages.
+        VkGraphicsPipelineCreateInfo info = state.info;
+        info.pNext = &binary_info;
+        if (vkCreateGraphicsPipelines(gx2vk::device(), VK_NULL_HANDLE, 1, &info, nullptr, &library) != VK_SUCCESS)
+            library = VK_NULL_HANDLE;
+    }
+    for (const auto binary : binaries)
+        if (binary) vkDestroyPipelineBinaryKHR(gx2vk::device(), binary, nullptr);
+    if (library) ++s_library_binary_loads;
+    return library;
+}
+
+VkPipeline build_shader_library(const Program& p, uint32_t uint_mask, uint32_t sint_mask, bool half_z, bool z_clip) {
+    const ShaderLibraryState state(p, uint_mask, sint_mask, half_z, z_clip);
+    if (!state.valid) return VK_NULL_HANDLE;
+    if (gx2vk::caps().pipeline_binary && s_library_binaries.ready()) {
+        if (const auto key = driver_key(&state.info); !key.empty()) {
+            const auto stored = s_library_binaries.load(key);
+            if (!stored.empty())
+                if (const auto library = library_from_binaries(state, stored)) return library;
+            // Absent, or rejected by the driver: compile and store (again).
+            if (const auto library = compile_and_store_library(state, key, !stored.empty())) return library;
+        }
+    }
+    ++s_shader_library_builds;
+    VkPipeline library = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(gx2vk::device(), gx2vk::pipeline_cache(), 1, &state.info, nullptr, &library) !=
+        VK_SUCCESS)
+        return VK_NULL_HANDLE;
+    return library;
+}
+VkPipeline shader_library(const Program& p, uint32_t uint_mask, uint32_t sint_mask, bool half_z, bool z_clip) {
+    return find_or_build_library(s_shader_libraries, library_key(p.id, uint_mask, sint_mask, half_z, z_clip),
+                                 [&] { return build_shader_library(p, uint_mask, sint_mask, half_z, z_clip); });
+}
+// Startup preparation: make sure the program's library for the common draw
+// state is stored, compiling it once per driver. Nothing stays in memory: a
+// library per cached program would cost gigabytes, while a draw that needs it
+// creates it from the stored binaries without compiling.
+bool prepare_shader_library(const Program& p) {
+    const ShaderLibraryState state(p, 0, 0, false, true);
+    if (!state.valid) return false;
+    const auto key = driver_key(&state.info);
+    if (key.empty()) return false;
+    if (s_library_binaries.contains(key)) return true;
+    const VkPipeline library = compile_and_store_library(state, key);
+    if (library) vkDestroyPipeline(gx2vk::device(), library, nullptr);
+    return library != VK_NULL_HANDLE;
+}
+
+VkPipeline input_library(const VertexInput& input, VkPrimitiveTopology topology) {
+    std::string key = library_key(topology, input.count);
+    key.append(reinterpret_cast<const char*>(input.attrs), sizeof(VertexInput::Attr) * input.count);
+    return find_or_build_library(s_input_libraries, std::move(key), [&] {
+        const PipelineVertexState state(input, topology);
+        VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dynamic.dynamicStateCount = uint32_t(std::size(kDynamicStates));
+        dynamic.pDynamicStates = kDynamicStates;
+        VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        info.pVertexInputState = &state.vertex;
+        info.pInputAssemblyState = &state.assembly;
+        info.pDynamicState = &dynamic;
+        return create_library(info, VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT, nullptr,
+                              gx2vk::pipeline_cache());
+    });
+}
+
+VkPipeline output_library(const PipelineRequest& r) {
+    return find_or_build_library(s_output_libraries, library_key(r.colors, r.depth, r.stencil, r.blend), [&] {
+        VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        blend.attachmentCount = 8;
+        blend.pAttachments = r.blend;
+        VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dynamic.dynamicStateCount = uint32_t(std::size(kDynamicStates));
+        dynamic.pDynamicStates = kDynamicStates;
+        VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+        rendering.colorAttachmentCount = 8;
+        rendering.pColorAttachmentFormats = r.colors;
+        rendering.depthAttachmentFormat = r.depth;
+        rendering.stencilAttachmentFormat = r.stencil ? r.depth : VK_FORMAT_UNDEFINED;
+        VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        info.pMultisampleState = &multisample;
+        info.pColorBlendState = &blend;
+        info.pDynamicState = &dynamic;
+        return create_library(info, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT, &rendering,
+                              gx2vk::pipeline_cache());
+    });
+}
+
+// Fast link without link-time optimization: no shader compilation.
+VkPipeline link_pipeline(const PipelineRequest& r, const PipelineSwitches& s) {
+    const VkPipeline libraries[] = {input_library(r.input, r.topology),
+                                    shader_library(*r.program, r.ps_uint_mask, r.ps_sint_mask, s.half_z, s.z_clip),
+                                    output_library(r)};
+    for (const auto library : libraries)
+        if (!library) return VK_NULL_HANDLE;
+    VkPipelineLibraryCreateInfoKHR link{VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR};
+    link.libraryCount = uint32_t(std::size(libraries));
+    link.pLibraries = libraries;
+    VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    info.pNext = &link;
+    info.layout = r.program->layout;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(gx2vk::device(), gx2vk::pipeline_cache(), 1, &info, nullptr, &pipeline) != VK_SUCCESS)
+        return VK_NULL_HANDLE;
+    ++s_library_links;
+    return pipeline;
+}
+
+void destroy_pipeline_libraries() {
+    for (auto* cache : {&s_shader_libraries, &s_input_libraries, &s_output_libraries}) {
+        std::lock_guard lock(cache->mutex);
+        for (auto& [key, library] : cache->entries)
+            if (const auto pipeline = library.get()) vkDestroyPipeline(gx2vk::device(), pipeline, nullptr);
+        cache->entries.clear();
+    }
+    s_shader_library_builds = 0;
+    s_library_links = 0;
+    s_library_binaries.close();
+    s_library_binary_loads = 0;
+}
+
 VkPipeline create_pipeline(const PipelineRequest& r, const PipelineSwitches& s) {
     const bool discard = s.discard, half_z = s.half_z, z_clip = s.z_clip;
+    if (gx2vk::caps().pipeline_library && !discard && !r.xfb) {
+        if (const auto linked = link_pipeline(r, s)) return linked;
+        // A library this driver rejected: build the same state in one piece.
+    }
     VkPipeline pipeline = VK_NULL_HANDLE;
     auto& p = *r.program;
     VkPipelineShaderStageCreateInfo stages[3]{};
@@ -2924,93 +3531,15 @@ VkPipeline create_pipeline(const PipelineRequest& r, const PipelineSwitches& s) 
         if (!ps) return VK_NULL_HANDLE;
         stage(VK_SHADER_STAGE_FRAGMENT_BIT, ps);
     }
-    VkVertexInputBindingDescription bindings[kMaxVertexInputs];
-    VkVertexInputAttributeDescription attrs[kMaxVertexInputs];
-    VkVertexInputBindingDivisorDescriptionKHR divisors[kMaxVertexInputs];
-    uint32_t divisor_count = 0;
-    for (uint32_t i = 0; i < r.input.count; ++i) {
-        const auto& a = r.input.attrs[i];
-        bindings[i] = {i, a.stride, a.rate ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
-        attrs[i] = {a.location, i, a.format, 0};
-        if (a.rate && a.divisor != 1 && gx2vk::caps().vertex_divisor) divisors[divisor_count++] = {i, a.divisor};
-    }
-    VkPipelineVertexInputDivisorStateCreateInfoKHR divisor_state{
-        VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_KHR};
-    divisor_state.vertexBindingDivisorCount = divisor_count;
-    divisor_state.pVertexBindingDivisors = divisors;
-    VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    vertex.vertexBindingDescriptionCount = r.input.count;
-    vertex.pVertexBindingDescriptions = bindings;
-    vertex.vertexAttributeDescriptionCount = r.input.count;
-    vertex.pVertexAttributeDescriptions = attrs;
-    if (divisor_count) vertex.pNext = &divisor_state;
-    VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    assembly.topology = r.topology;
-    VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
-    viewport.viewportCount = 1;
-    viewport.scissorCount = 1;
-    VkPipelineViewportDepthClipControlCreateInfoEXT depth_clip{
-        VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT};
-    depth_clip.negativeOneToOne = half_z ? VK_FALSE : VK_TRUE;
-    if (gx2vk::caps().negative_one_to_one) viewport.pNext = &depth_clip;
-    VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-    raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.lineWidth = 1.0f;
-    // Latte always clamps window depth to the viewport range; Z clipping is
-    // controlled separately (Cemu: depthClampEnable = TRUE, depthClipEnable =
-    // !ZCLIP_FAR_DISABLE). Without VK_EXT_depth_clip_enable, Vulkan ties
-    // clipping to !depthClampEnable, so clamp only where clipping is off.
-    VkPipelineRasterizationDepthClipStateCreateInfoEXT clip_state{
-        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_DEPTH_CLIP_STATE_CREATE_INFO_EXT};
-    clip_state.depthClipEnable = z_clip;
-    const void* raster_tail = nullptr;
-    if (gx2vk::caps().depth_clamp) {
-        if (gx2vk::caps().depth_clip_enable) {
-            raster.depthClampEnable = VK_TRUE;
-            raster_tail = &clip_state;
-        } else {
-            raster.depthClampEnable = z_clip ? VK_FALSE : VK_TRUE;
-        }
-    }
-    // gx2.rpl GX2GetPolygonControlReg initializes PA_SU_SC_MODE_CNTL bit 19
-    // (PROVOKING_VTX_LAST): flat interpolation takes the last vertex.
-    VkPipelineRasterizationProvokingVertexStateCreateInfoEXT provoking{
-        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT};
-    provoking.provokingVertexMode = VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT;
-    provoking.pNext = raster_tail;
-    raster.pNext = gx2vk::caps().provoking_vertex_last ? &provoking : raster_tail;
-    // The replay position pass rasterizes with every write masked (see
-    // issue_draw): rasterizer discard would drop the fragment and attachment
-    // state that must match the open rendering instance.
-    raster.rasterizerDiscardEnable = discard;
-    VkPipelineRasterizationStateStreamCreateInfoEXT stream{
-        VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_STREAM_CREATE_INFO_EXT};
-    VkPipelineMultisampleStateCreateInfo multisample{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    const PipelineVertexState vertex(r.input, r.topology);
+    const PipelineRasterState state(half_z, z_clip, discard);
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     blend.attachmentCount = 8;
     blend.pAttachments = r.blend;
-    const VkDynamicState dynamic_states[] = {VK_DYNAMIC_STATE_VIEWPORT,
-                                             VK_DYNAMIC_STATE_SCISSOR,
-                                             VK_DYNAMIC_STATE_CULL_MODE,
-                                             VK_DYNAMIC_STATE_FRONT_FACE,
-                                             VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
-                                             VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-                                             VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
-                                             VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE,
-                                             VK_DYNAMIC_STATE_STENCIL_OP,
-                                             VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
-                                             VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
-                                             VK_DYNAMIC_STATE_STENCIL_REFERENCE,
-                                             VK_DYNAMIC_STATE_DEPTH_BIAS,
-                                             VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
-                                             VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE,
-                                             VK_DYNAMIC_STATE_BLEND_CONSTANTS};
     VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    const VkDynamicState discard_states[] = {VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE};
-    dynamic.dynamicStateCount = discard ? uint32_t(std::size(discard_states)) : uint32_t(std::size(dynamic_states));
-    dynamic.pDynamicStates = discard ? discard_states : dynamic_states;
+    dynamic.dynamicStateCount =
+        discard ? uint32_t(std::size(kDiscardDynamicStates)) : uint32_t(std::size(kDynamicStates));
+    dynamic.pDynamicStates = discard ? kDiscardDynamicStates : kDynamicStates;
     VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     rendering.colorAttachmentCount = discard ? 0 : 8;
     rendering.pColorAttachmentFormats = discard ? nullptr : r.colors;
@@ -3020,12 +3549,12 @@ VkPipeline create_pipeline(const PipelineRequest& r, const PipelineSwitches& s) 
     info.pNext = &rendering;
     info.stageCount = stage_count;
     info.pStages = stages;
-    info.pVertexInputState = &vertex;
-    info.pInputAssemblyState = &assembly;
-    info.pViewportState = &viewport;
-    info.pRasterizationState = &raster;
-    info.pMultisampleState = discard ? nullptr : &multisample;
-    info.pDepthStencilState = discard ? nullptr : &depth;
+    info.pVertexInputState = &vertex.vertex;
+    info.pInputAssemblyState = &vertex.assembly;
+    info.pViewportState = &state.viewport;
+    info.pRasterizationState = &state.raster;
+    info.pMultisampleState = discard ? nullptr : &state.multisample;
+    info.pDepthStencilState = discard ? nullptr : &state.depth;
     info.pColorBlendState = discard ? nullptr : &blend;
     info.pDynamicState = &dynamic;
     info.layout = p.layout;
@@ -3036,7 +3565,6 @@ VkPipeline create_pipeline(const PipelineRequest& r, const PipelineSwitches& s) 
         RBREW_LOG_ERROR("vk", "pipeline creation failed for program %u\n", p.id);
         pipeline = VK_NULL_HANDLE;
     }
-    (void)stream;
     return pipeline;
 }
 
@@ -6390,6 +6918,16 @@ void report_startup_progress(double fraction) {
 // pipeline the warm-up queued has compiled, so gameplay starts with them
 // ready instead of building them at their first draw. Compiler workers create
 // the Vulkan objects; this thread only publishes pipelines and polls.
+// Shader libraries startup preparation compiles: every program unless
+// RBREW_VK_PRECOMPILE=0; RBREW_VK_PRECOMPILE_LIMIT caps the count.
+size_t library_precompile_limit() {
+    static const size_t limit = [] {
+        if (const char* v = std::getenv("RBREW_VK_PRECOMPILE"); v && std::string_view(v) == "0") return size_t(0);
+        const char* cap = std::getenv("RBREW_VK_PRECOMPILE_LIMIT");
+        return cap && *cap ? size_t(std::strtoull(cap, nullptr, 10)) : SIZE_MAX;
+    }();
+    return limit;
+}
 void finish_startup_preparation() {
     if (!s_warm.started) return;
     const auto clock = std::chrono::steady_clock::now();
@@ -6401,25 +6939,51 @@ void finish_startup_preparation() {
     }
     // Recorded pipelines: those warm_start already posted plus those still waiting for their program.
     const size_t records = s_warm.posted.size() + s_warm.pending.size();
+    // With pipeline binaries, make sure each program's shader library for the
+    // common draw state (float outputs, full-range Z, clipping on: 95% of
+    // recorded pipelines) is stored, so draw states never recorded load it and
+    // fast-link instead of compiling. Only programs new since the last launch
+    // compile here; the others are a key lookup.
+    const size_t library_slots = gx2vk::caps().pipeline_binary && s_library_binaries.ready()
+                                     ? std::min(programs.size(), library_precompile_limit())
+                                     : 0;
+    const size_t stored_before = s_library_binaries.size();
+    std::vector<gx2vk::CompileQueue::Job<bool>> libraries;
+    libraries.reserve(library_slots);
+    size_t libraries_skipped = 0;
     // Jobs finish roughly in queue order: advance a cursor past ready ones.
-    size_t programs_ready = 0, pipelines_ready = 0;
+    size_t programs_ready = 0, pipelines_ready = 0, libraries_ready = 0;
     for (;;) {
         warm_poll(); // publish pipelines whose program is ready; drop unusable records
         while (programs_ready < programs.size() &&
-               (!programs[programs_ready]->compiled.pending || programs[programs_ready]->compiled.ready()))
-            ++programs_ready;
+               (!programs[programs_ready]->compiled.pending || programs[programs_ready]->compiled.ready())) {
+            const Program* program = programs[programs_ready++];
+            if (libraries.size() + libraries_skipped >= library_slots) continue;
+            if (program->compiled.pending && program->valid) // valid is published by the finished job
+                libraries.push_back(post_compile([program] { return prepare_shader_library(*program); }, true));
+            else
+                ++libraries_skipped;
+        }
         while (pipelines_ready < s_warm.posted.size() && s_warm.posted[pipelines_ready].ready()) ++pipelines_ready;
+        while (libraries_ready < libraries.size() && libraries[libraries_ready].ready()) ++libraries_ready;
         const size_t unresolved = s_warm.pending.size() + (s_warm.posted.size() - pipelines_ready);
-        const size_t total = programs.size() + records;
-        const size_t done = programs_ready + (records - std::min(records, unresolved));
+        const size_t total = programs.size() + records + library_slots;
+        const size_t done =
+            programs_ready + (records - std::min(records, unresolved)) + libraries_ready + libraries_skipped;
         report_startup_progress(kStartupLinkShare +
                                 (1.0 - kStartupLinkShare) * (total ? double(done) / double(total) : 1.0));
-        if (programs_ready == programs.size() && unresolved == 0) break;
+        if (programs_ready == programs.size() && unresolved == 0 && libraries_ready == libraries.size()) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
+    report_startup_progress(1.0);
     const size_t posted = s_warm.posted.size();
-    RBREW_LOG_INFO("warm", "startup preparation: %zu programs ready, %zu of %zu recorded pipelines built, %.2f s\n",
-                   programs.size(), posted, records,
+    const size_t libraries_ready_count =
+        size_t(std::count_if(libraries.begin(), libraries.end(), [](const auto& job) { return job.result.get(); }));
+    RBREW_LOG_INFO("warm",
+                   "startup preparation: %zu programs ready, %zu of %zu recorded pipelines built, %zu of %zu shader "
+                   "libraries stored (%zu compiled now), %.2f s\n",
+                   programs.size(), posted, records, libraries_ready_count, libraries.size(),
+                   s_library_binaries.size() - stored_before,
                    std::chrono::duration<double>(std::chrono::steady_clock::now() - clock).count());
 }
 } // namespace
@@ -6436,6 +7000,11 @@ void gx2_render_vk_startup_warmup(void (*progress)(double)) {
     s_warm.posted.clear();
     warm_start();
     s_warm_progress = nullptr;
+    if (gx2vk::caps().pipeline_binary && !s_warm.dir.empty() && !s_library_binaries.ready()) {
+        const auto path = std::filesystem::path(s_warm.dir) / (translation_cache_prefix() + "libraries.bin");
+        if (!s_library_binaries.open(path.string(), driver_key(nullptr)))
+            RBREW_LOG_WARN("warm", "shader library binaries unavailable: %s\n", path.string().c_str());
+    }
     finish_startup_preparation();
     s_warm.collect_jobs = false;
     s_warm.posted = {};
@@ -6599,6 +7168,7 @@ void gx2r::shutdown_draw_state() {
         } catch (...) {}
     }
     s_pipelines.clear();
+    destroy_pipeline_libraries();
     for (auto& [key, program] : s_prog_by_source) release_program_layouts(*program);
     s_prog_mru.fill({});
     s_prog_cache.clear();
