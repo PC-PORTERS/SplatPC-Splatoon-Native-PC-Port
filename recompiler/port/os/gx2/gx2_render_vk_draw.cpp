@@ -3197,7 +3197,7 @@ public:
             return true;
         };
         uint32_t count = 0;
-        if (!take(&count, 4) || count == 0 || count > 16) return {};
+        if (!take(&count, 4) || count == 0 || count > kMaxBinaries) return {};
         for (uint32_t i = 0; i < count; ++i) {
             uint32_t key_size = 0, data_size = 0;
             uint8_t binary_key[VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR];
@@ -3214,7 +3214,9 @@ public:
     // Appends the binaries of `key`. `replace`: supersede a stored record the
     // driver rejected (reopening keeps the newest record of each key).
     void add(const std::string& key, const std::vector<StoredBinary>& binaries, bool replace = false) {
-        if (key.empty() || key.size() > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR || binaries.empty()) return;
+        if (key.empty() || key.size() > VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR || binaries.empty() ||
+            binaries.size() > kMaxBinaries)
+            return;
         std::vector<uint8_t> payload;
         auto put = [&](const void* data, size_t bytes) {
             payload.insert(payload.end(), static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + bytes);
@@ -3241,9 +3243,8 @@ public:
         const bool written = std::fwrite(&record, sizeof(record), 1, file_) == 1 &&
                              std::fwrite(payload.data(), 1, payload.size(), file_) == payload.size() &&
                              std::fflush(file_) == 0;
-        if (!written) { // keep the file readable: later records would follow a torn one
-            std::fclose(file_);
-            file_ = nullptr;
+        if (!written) { // stop storing: later records would follow a torn one
+            close_locked();
             return;
         }
         index_[key] = {end_ + sizeof(record), record.payload_size};
@@ -3256,7 +3257,7 @@ public:
 
 private:
     static constexpr uint32_t kMagic = 0x42504252u, kVersion = 1; // "RBPB"
-    static constexpr uint32_t kMaxPayload = 64u << 20;
+    static constexpr uint32_t kMaxPayload = 64u << 20, kMaxBinaries = 64;
     struct Header {
         uint32_t magic, version, key_size;
         uint8_t key[VK_MAX_PIPELINE_BINARY_KEY_SIZE_KHR];
@@ -3305,9 +3306,9 @@ VkPipeline compile_and_store_library(const ShaderLibraryState& state, const std:
     VkGraphicsPipelineCreateInfo info = state.info;
     info.pNext = &flags;
     VkPipeline library = VK_NULL_HANDLE;
-    ++s_shader_library_builds;
     if (vkCreateGraphicsPipelines(gx2vk::device(), VK_NULL_HANDLE, 1, &info, nullptr, &library) != VK_SUCCESS)
         return VK_NULL_HANDLE;
+    ++s_shader_library_builds;
     VkPipelineBinaryCreateInfoKHR create{VK_STRUCTURE_TYPE_PIPELINE_BINARY_CREATE_INFO_KHR};
     create.pipeline = library;
     VkPipelineBinaryHandlesInfoKHR handles{VK_STRUCTURE_TYPE_PIPELINE_BINARY_HANDLES_INFO_KHR};
@@ -6960,7 +6961,15 @@ void finish_startup_preparation() {
             const Program* program = programs[programs_ready++];
             if (libraries.size() + libraries_skipped >= library_slots) continue;
             if (program->compiled.pending && program->valid) // valid is published by the finished job
-                libraries.push_back(post_compile([program] { return prepare_shader_library(*program); }, true));
+                libraries.push_back(post_compile(
+                    [program] {
+                        try {
+                            return prepare_shader_library(*program);
+                        } catch (...) { // optional: the draw compiles it instead
+                            return false;
+                        }
+                    },
+                    true));
             else
                 ++libraries_skipped;
         }
@@ -6995,17 +7004,25 @@ void gx2_render_vk_startup_warmup(void (*progress)(double)) {
     s_startup_progress = progress;
     s_startup_reported = 0;
     s_warm_progress = progress ? +[](double f) { report_startup_progress(kStartupLinkShare * f); } : nullptr;
+    // Open the library binaries before warm_start: it posts recorded pipelines
+    // whose programs are already built, and those load their shader libraries.
+    if (gx2vk::caps().pipeline_binary && warmup_enabled() && !s_library_binaries.ready()) {
+        if (const std::string dir = translation_cache_dir(); !dir.empty()) {
+            const auto path = std::filesystem::path(dir) / (translation_cache_prefix() + "libraries.bin");
+            if (!s_library_binaries.open(path.string(), driver_key(nullptr)))
+                RBREW_LOG_WARN("warm", "shader library binaries unavailable: %s\n", path.string().c_str());
+        }
+    }
+    const uint64_t compiles_before = s_shader_library_builds;
     // Collect from the first warm_poll: warm_start posts pipelines whose program is already built.
     s_warm.collect_jobs = true;
     s_warm.posted.clear();
     warm_start();
     s_warm_progress = nullptr;
-    if (gx2vk::caps().pipeline_binary && !s_warm.dir.empty() && !s_library_binaries.ready()) {
-        const auto path = std::filesystem::path(s_warm.dir) / (translation_cache_prefix() + "libraries.bin");
-        if (!s_library_binaries.open(path.string(), driver_key(nullptr)))
-            RBREW_LOG_WARN("warm", "shader library binaries unavailable: %s\n", path.string().c_str());
-    }
     finish_startup_preparation();
+    if (gx2vk::caps().pipeline_library)
+        RBREW_LOG_INFO("warm", "shader libraries compiled during startup: %llu\n",
+                       (unsigned long long)(s_shader_library_builds - compiles_before));
     s_warm.collect_jobs = false;
     s_warm.posted = {};
     s_startup_progress = nullptr;

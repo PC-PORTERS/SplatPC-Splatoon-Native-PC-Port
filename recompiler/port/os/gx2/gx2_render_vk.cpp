@@ -4025,7 +4025,9 @@ void gx2_render_startup() {
             s_splash = Splash{};
         }
     };
-    s_startup_running.store(true, std::memory_order_release);
+    // Only while the render thread runs it: a synchronous post runs it right
+    // here, and the window thread must not wait for itself.
+    if (gx2_native_async_active()) s_startup_running.store(true, std::memory_order_release);
     gx2_native_post(new Startup);
 }
 #ifdef RBREW_GX2_QUEUE_TESTS
