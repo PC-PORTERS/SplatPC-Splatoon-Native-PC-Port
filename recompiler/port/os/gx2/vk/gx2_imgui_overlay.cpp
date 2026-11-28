@@ -118,6 +118,8 @@ MenuPage s_focused_page = MenuPage::Keyboard;
 int s_focused_action = -1; // binding row focused for keyboard/gamepad Clear
 
 const char* const kResolutionLabels[rs::kResolutionCount] = {"720p (console)", "1080p", "1440p", "Display"};
+const char* const kShaderPreloadLabels[rs::kShaderPreloadCount] = {"Auto", "All cached shaders",
+                                                                   "Only shaders seen in game"};
 // GamePad input, with what it does in Splatoon where it is fixed.
 const char* const kActionLabels[rs::kActionCount] = {"A  (Confirm)",
                                                      "B ",
@@ -1079,6 +1081,18 @@ void build_display_page() {
         dirty = true;
     }
     if (v.resolution != rs::active_resolution()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(after restart)");
+    }
+    int shader_preload = v.shader_preload;
+    if (ImGui::Combo("Shaders prepared at startup", &shader_preload, kShaderPreloadLabels, rs::kShaderPreloadCount)) {
+        v.shader_preload = shader_preload;
+        dirty = true;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Only shaders seen in game uses far less memory with a full shader cache.\n"
+                          "Auto picks it on PCs with less than 32 GB of RAM.");
+    if (v.shader_preload != rs::active_shader_preload()) {
         ImGui::SameLine();
         ImGui::TextDisabled("(after restart)");
     }

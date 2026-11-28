@@ -1161,6 +1161,9 @@ struct TranslationPreload {
     std::atomic<bool> done{false};
     std::atomic<bool> finished{false};            // the loading pass ended (done or over budget)
     std::atomic<uint64_t> expected{0}, loaded{0}; // progress of the loading pass
+    // Seen-only shader preparation: only these keys are read; the others stay
+    // listed without bytes (a lookup reads their file), so none counts as absent.
+    std::shared_ptr<const std::unordered_set<uint64_t>> only;
 };
 TranslationPreload& translation_preload() {
     static auto* preload = new TranslationPreload;
@@ -1311,8 +1314,22 @@ PreloadStats run_translation_preload(TranslationPreload& preload, const std::str
         if (name.size() != prefix.size() + 19 || !name.starts_with(prefix) || path.extension() != ".tl") continue;
         pending.emplace(std::strtoull(name.substr(prefix.size(), 16).c_str(), nullptr, 16), path.string());
     }
-    preload.expected = pending.size();
     const size_t on_disk = pending.size();
+    // Seen-only: list the other keys without reading them.
+    std::unordered_set<uint64_t> unread;
+    if (preload.only) {
+        std::lock_guard lock(preload.mutex);
+        for (auto it = pending.begin(); it != pending.end();) {
+            if (preload.only->count(it->first)) {
+                ++it;
+                continue;
+            }
+            unread.insert(it->first);
+            preload.entries.try_emplace(it->first, nullptr);
+            it = pending.erase(it);
+        }
+    }
+    preload.expected = pending.size();
     // A valid blob (any key field), held once per distinct body.
     auto add = [&](uint64_t key, std::vector<uint8_t>&& blob) {
         const uint64_t hash = translation_body_hash(blob);
@@ -1348,6 +1365,10 @@ PreloadStats run_translation_preload(TranslationPreload& preload, const std::str
                     have_pack = ok;
                     for (const auto& [key, size] : index) {
                         if (!ok || bytes > budget) break;
+                        if (unread.count(key)) {
+                            ok = std::fseek(f, long(size), SEEK_CUR) == 0;
+                            continue;
+                        }
                         std::vector<uint8_t> data(size);
                         if (std::fread(data.data(), 1, size, f) != size) {
                             ok = false;
@@ -1372,6 +1393,11 @@ PreloadStats run_translation_preload(TranslationPreload& preload, const std::str
                         if (ok) users[body].push_back(key);
                     for (uint32_t b = 0; ok && b < sizes.size(); ++b) {
                         if (bytes > budget) break;
+                        if (!unread.empty() && std::all_of(users[b].begin(), users[b].end(),
+                                                           [&](uint64_t k) { return unread.count(k); })) {
+                            ok = std::fseek(f, long(sizes[b]), SEEK_CUR) == 0; // no key read this session uses it
+                            continue;
+                        }
                         std::vector<uint8_t> data(sizes[b]);
                         if (std::fread(data.data(), 1, data.size(), f) != data.size()) {
                             ok = false;
@@ -1380,6 +1406,7 @@ PreloadStats run_translation_preload(TranslationPreload& preload, const std::str
                         const bool valid = translation_blob_valid(0, data);
                         std::shared_ptr<const std::vector<uint8_t>> body;
                         for (const uint64_t key : users[b]) {
+                            if (unread.count(key)) continue;
                             const auto it = pending.find(key);
                             if (it == pending.end() || !valid) {
                                 ++stale;
@@ -1428,8 +1455,10 @@ PreloadStats run_translation_preload(TranslationPreload& preload, const std::str
     // 3. Refresh the pack when that saves many opens next time (or it is an
     // older version).
     const size_t slack = std::max<size_t>(1000, on_disk / 20);
-    const bool write_pack = translation_pack_enabled() && (!have_pack || pack_version != kTranslationPackVersion ||
-                                                           files.size() > slack || stale > slack);
+    // Not after a seen-only pass: the snapshot would lack the unread keys.
+    const bool write_pack =
+        translation_pack_enabled() && unread.empty() &&
+        (!have_pack || pack_version != kTranslationPackVersion || files.size() > slack || stale > slack);
     TranslationSnapshot snapshot;
     if (write_pack) snapshot = translation_snapshot(preload);
     preload.done.store(true, std::memory_order_release);
@@ -2116,6 +2145,7 @@ void warm_start();
 // Startup splash: warm-up progress (0..1) while it runs ahead of the first frame.
 void (*s_warm_progress)(double) = nullptr;
 void warm_record_program(uint64_t key, uint32_t rect, uint32_t points);
+void warm_record_seen(uint64_t key, uint32_t rect, uint32_t points);
 void warm_record_masks(uint64_t base, const ExactReads& reads);
 
 Program* resolve_active_program(uint8_t* mem) {
@@ -2335,6 +2365,7 @@ Program* resolve_active_program(uint8_t* mem) {
         prog_hit = true;
         cached_prog = it->second;
         pm = {key, cached_prog, true};
+        if (exact && cached_prog) warm_record_seen(key, rect, points);
     }
 #ifdef RBREW_GX2_KEY_TEST_HOOKS
     if (exact) s_last_exact_key = key;
@@ -2422,6 +2453,7 @@ Program* resolve_active_program(uint8_t* mem) {
                 store_translation(key, canon_prog->vs_source.c_str(), canon_prog->ps_source.c_str(), canon_prog->info);
             if (!canon_prog->warm_key) canon_prog->warm_key = key;
             warm_record_program(key, rect, points);
+            warm_record_seen(key, rect, points);
             return canon_prog;
         }
     }
@@ -2587,6 +2619,7 @@ Program* resolve_active_program(uint8_t* mem) {
     if (prog && exact) {
         if (!prog->warm_key) prog->warm_key = key;
         warm_record_program(key, rect, points);
+        warm_record_seen(key, rect, points);
         if (canon) {
             auto& entry = s_canonical[canon];
             if (!entry.program) entry.program = prog;
@@ -3620,6 +3653,9 @@ struct WarmState {
     bool started = false;
     std::deque<WarmPipelineRecord> pending;
     std::unordered_set<uint64_t> programs, masks, pipelines; // already recorded (hash of record)
+    std::FILE* seen_file = nullptr;                          // append handle of <prefix>seen.bin
+    // Programs a draw has used, this or an earlier session, by key.
+    std::unordered_map<uint64_t, WarmProgramRecord> seen;
     // Startup preparation awaits the pipeline jobs warm_poll posts while this is set.
     bool collect_jobs = false;
     std::vector<gx2vk::CompileQueue::Job<VkPipeline>> posted;
@@ -3641,6 +3677,67 @@ void warm_record_program(uint64_t key, uint32_t rect, uint32_t points) {
     if (!s_warm.file || !s_warm.programs.insert(key).second) return;
     const WarmProgramRecord record{key, rect, points};
     warm_append(kWarmProgram, &record, sizeof(record));
+}
+// Program keys a draw used, in their own file (<prefix>seen.bin) because the
+// ahead-of-time cache tool writes program records for every shader it finds
+// into warm.bin (and rewrites that file), and need not list the keys a game
+// session links: {magic, version}, then WarmProgramRecords.
+// Seen-only shader preparation (setting shader_preload) prepares just these.
+constexpr uint32_t kSeenMagic = 0x53574252u, kSeenVersion = 1; // "RBWS"
+std::string seen_keys_path(const std::string& dir) {
+    return (std::filesystem::path(dir) / (translation_cache_prefix() + "seen.bin")).string();
+}
+using SeenPrograms = std::unordered_map<uint64_t, WarmProgramRecord>;
+// Records in the file; a torn tail or a bad header ends the read.
+SeenPrograms read_seen_programs(const std::string& path, bool* valid = nullptr) {
+    SeenPrograms seen;
+    bool ok = false;
+    if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+        uint32_t header[2]{};
+        ok = std::fread(header, 4, 2, f) == 2 && header[0] == kSeenMagic && header[1] == kSeenVersion;
+        for (WarmProgramRecord p; ok && std::fread(&p, sizeof(p), 1, f) == 1;) seen.try_emplace(p.key, p);
+        std::fclose(f);
+    }
+    if (valid) *valid = ok;
+    return seen;
+}
+// Rewrites the file without duplicates or a torn tail; true when it now holds `seen`.
+bool write_seen_programs(const std::string& path, const SeenPrograms& seen) {
+    std::vector<WarmProgramRecord> sorted;
+    sorted.reserve(seen.size());
+    for (const auto& [key, record] : seen) sorted.push_back(record);
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+    const std::string temporary = path + ".tmp";
+    std::FILE* f = std::fopen(temporary.c_str(), "wb");
+    if (!f) return false;
+    const uint32_t header[2] = {kSeenMagic, kSeenVersion};
+    bool ok = std::fwrite(header, 4, 2, f) == 2;
+    if (!sorted.empty()) ok = ok && std::fwrite(sorted.data(), sizeof(sorted[0]), sorted.size(), f) == sorted.size();
+    ok = std::fclose(f) == 0 && ok;
+    std::error_code ec;
+    if (ok) std::filesystem::rename(temporary, path, ec);
+    if (!ok || ec) std::filesystem::remove(temporary, ec);
+    return ok && !ec;
+}
+void warm_record_seen(uint64_t key, uint32_t rect, uint32_t points) {
+    if (!s_warm.seen_file) return;
+    const WarmProgramRecord record{key, rect, points};
+    if (!s_warm.seen.try_emplace(key, record).second) return;
+    std::fwrite(&record, sizeof(record), 1, s_warm.seen_file);
+    std::fflush(s_warm.seen_file);
+}
+// shader_preload: RBREW_SHADER_PRELOAD=auto|all|seen, else the setting the
+// game started with. Auto prepares only seen shaders below 32 GB of RAM.
+bool shader_preload_seen_only() {
+    int mode = rbrew_settings::active_shader_preload();
+    if (const char* v = std::getenv("RBREW_SHADER_PRELOAD"); v && *v)
+        for (int i = 0; i < rbrew_settings::kShaderPreloadCount; ++i)
+            if (!std::strcmp(v, rbrew_settings::kShaderPreloadNames[i])) mode = i;
+    if (mode == rbrew_settings::kShaderPreloadAuto) {
+        const uint64_t ram = gx2_host_total_ram();
+        return !ram || ram < (32ull << 30) - (1ull << 30); // "32 GB" machines report slightly less
+    }
+    return mode == rbrew_settings::kShaderPreloadSeen;
 }
 void warm_record_masks(uint64_t base, const ExactReads& reads) {
     if (!s_warm.file || !s_warm.masks.insert(base).second) return;
@@ -3771,6 +3868,31 @@ void warm_start() {
         }
         std::fclose(f);
     }
+    const std::string seen_path = seen_keys_path(dir);
+    bool seen_valid = false;
+    s_warm.seen = read_seen_programs(seen_path, &seen_valid);
+    // Seen-only: link just the programs a draw used before (warm.bin keeps
+    // every record for switching back to all).
+    const std::vector<WarmProgramRecord> recorded = programs;
+    const bool seen_only = shader_preload_seen_only();
+    if (seen_only) {
+        programs.clear();
+        for (const auto& [key, record] : s_warm.seen) programs.push_back(record);
+        // Only draws record pipelines, so their programs were drawn too, possibly
+        // under the key they were first linked with rather than a seen one.
+        std::unordered_set<uint64_t> drawn;
+        for (const auto& p : pipelines) drawn.insert(p.program_key);
+        for (const auto& p : recorded)
+            if (drawn.count(p.key) && !s_warm.seen.count(p.key)) programs.push_back(p);
+        std::sort(programs.begin(), programs.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+        auto only = std::make_shared<std::unordered_set<uint64_t>>();
+        for (const auto& p : programs) only->insert(p.key);
+        auto& preload = translation_preload();
+        std::lock_guard lock(preload.mutex);
+        if (!preload.only && !preload.finished) preload.only = std::move(only); // before its pass starts
+    }
+    RBREW_LOG_INFO("warm", "shader preparation: %s, %zu programs (%zu recorded, %zu seen)\n",
+                   seen_only ? "seen only" : "all", programs.size(), recorded.size(), s_warm.seen.size());
     // Programs: cached translation -> the same link the first draw would do.
     const auto warm_clock = std::chrono::steady_clock::now();
     auto warm_seconds = [&] {
@@ -3874,7 +3996,7 @@ void warm_start() {
         const uint32_t header[2] = {kWarmMagic, kWarmVersion};
         std::fwrite(header, 4, 2, f);
         s_warm.file = f;
-        for (const auto& p : programs) warm_append(kWarmProgram, &p, sizeof(p));
+        for (const auto& p : recorded) warm_append(kWarmProgram, &p, sizeof(p));
         for (const auto& [base, reads] : s_exact_reads) {
             WarmMasksRecord m{};
             m.base = base;
@@ -3891,9 +4013,13 @@ void warm_start() {
     }
     // Append only to a file that starts with a valid header.
     if (rewritten || valid_file) s_warm.file = std::fopen(path.c_str(), "ab");
+    // Same for the seen keys: compacted once, then appended to.
+    if (write_seen_programs(seen_path, s_warm.seen) || seen_valid)
+        s_warm.seen_file = std::fopen(seen_path.c_str(), "ab");
 }
 void warm_reset() {
     if (s_warm.file) std::fclose(s_warm.file);
+    if (s_warm.seen_file) std::fclose(s_warm.seen_file);
     s_warm = WarmState{};
 }
 

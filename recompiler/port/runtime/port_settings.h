@@ -17,6 +17,11 @@ namespace rbrew_settings {
 enum Resolution : int { k720p, k1080p, k1440p, kNative, kResolutionCount };
 enum ShaderQuality : int { kShadersOff, kShadersLow, kShadersBalanced, kShadersHigh, kShaderQualityCount };
 enum Weather : int { kClear, kCloudy, kRain, kStorm, kAfterRain, kLiveWeather, kWeatherCount };
+// Shaders the startup splash prepares: every cached shader, or only those the
+// game has drawn before (far less memory with a full ahead-of-time cache).
+// Auto picks "seen" on machines with less than 32 GB of RAM.
+enum ShaderPreload : int { kShaderPreloadAuto, kShaderPreloadAll, kShaderPreloadSeen, kShaderPreloadCount };
+extern const char* const kShaderPreloadNames[kShaderPreloadCount];
 
 // GamePad inputs that keyboard/mouse and controller buttons can be bound to.
 enum Action : int {
@@ -58,6 +63,9 @@ struct PictureLook {
     std::array<int, 13> values{};
 };
 struct Values {
+    // Takes effect at the next start; RBREW_SHADER_PRELOAD=auto|all|seen wins.
+    int shader_preload = kShaderPreloadAuto;
+
     int resolution = k720p;  // takes effect at the next start
     bool plaza_60fps = true; // RBREW_PLAZA_60FPS
     bool fps120 = false;     // RBREW_FPS120=interp: in-between frames (frame_rate 120 or 180)
@@ -128,6 +136,8 @@ bool save_look(Values& values, int slot);
 bool load_look(Values& values, int slot);
 // Resolution the renderer started with (the menu marks a pending change).
 int active_resolution();
+// Shader preparation mode the renderer started with (start-only, like resolution).
+int active_shader_preload();
 
 // Hot-path views of get().
 inline std::atomic<bool> g_plaza_60fps{true};

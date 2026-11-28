@@ -190,6 +190,228 @@ void drops_unusable_records() {
             "startup preparation returned before its programs finished");
     require_finished_progress();
 }
+
+// --- Seen-only shader preparation (setting shader_preload) ---
+// A cache directory of its own, with the renderer's previous one restored.
+struct CacheDirScope {
+    std::string previous = gx2vk::shader_cache_dir();
+    std::filesystem::path dir;
+    explicit CacheDirScope(const char* name) {
+        dir = std::filesystem::temp_directory_path() /
+              (std::string("rbrew-") + name + "-" +
+               std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(dir);
+        gx2vk::shader_set_cache_dir(dir.string());
+    }
+    ~CacheDirScope() {
+        gx2vk::shader_set_cache_dir(previous);
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+};
+struct EnvScope {
+    const char* name;
+    std::optional<std::string> previous;
+    static void put(const char* n, const char* value) {
+#if defined(_WIN32)
+        _putenv_s(n, value ? value : "");
+#else
+        if (value)
+            setenv(n, value, 1);
+        else
+            unsetenv(n);
+#endif
+    }
+    EnvScope(const char* n, const char* value) : name(n) {
+        if (const char* v = std::getenv(n)) previous = v;
+        put(n, value);
+    }
+    ~EnvScope() { put(name, previous ? previous->c_str() : nullptr); }
+};
+// Replaces the warm-up state with a fresh, unstarted one (warm_start reads
+// the cache directory); restores it and drops the case's programs afterwards.
+struct FreshWarmScope {
+    WarmState previous = std::move(s_warm);
+    std::vector<uint64_t> keys;
+    FreshWarmScope() { s_warm = WarmState{}; }
+    ~FreshWarmScope() {
+        for (const auto key : keys) {
+            if (auto it = s_prog_cache.find(key); it != s_prog_cache.end() && it->second)
+                (void)await_compile(it->second->compiled);
+            s_prog_cache.erase(key);
+        }
+        warm_reset();
+        s_warm = std::move(previous);
+    }
+};
+// A cached translation of a distinct trivial program per key, and warm.bin
+// program records for all of them.
+void write_cached_programs(const std::vector<uint64_t>& keys, const std::vector<uint64_t>& recorded,
+                           uint64_t pipeline_program = 0) {
+    std::array<R700TranslationInfo, 2> info{};
+    for (auto& stage : info) { // no attributes, buffers or textures
+        stage.attribute_locations.fill(-1);
+        stage.buffer_bindings.fill(-1);
+        stage.vk.uniform_buffer_bindings.fill(-1);
+        stage.vk.texture_bindings.fill(-1);
+        stage.vk.offset_tex_scale.fill(-1);
+    }
+    for (const auto key : keys) {
+        const std::string vs = std::string(kVertex) + "// key " + std::to_string(key) + "\n";
+        store_translation(key, vs.c_str(), kPixel, info);
+    }
+    {
+        auto& writer = translation_writer();
+        std::unique_lock lock(writer.mutex);
+        writer.idle.wait_for(lock, std::chrono::seconds(10), [&] { return writer.queue.empty() && !writer.writing; });
+    }
+    const auto translated = std::filesystem::path(translation_cache_dir());
+    std::FILE* f = std::fopen((translated / (translation_cache_prefix() + "warm.bin")).string().c_str(), "wb");
+    require(f != nullptr, "cannot write the test warm.bin");
+    const uint32_t header[2] = {kWarmMagic, kWarmVersion};
+    std::fwrite(header, 4, 2, f);
+    for (const auto key : recorded) {
+        const WarmProgramRecord record{key, 0, 0};
+        const uint32_t tag[2] = {kWarmProgram, sizeof(record)};
+        std::fwrite(tag, 4, 2, f);
+        std::fwrite(&record, sizeof(record), 1, f);
+    }
+    if (pipeline_program) { // a recorded pipeline of that program
+        WarmPipelineRecord record;
+        std::memset(&record, 0, sizeof(record));
+        record.program_key = pipeline_program;
+        record.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        record.colors[0] = VK_FORMAT_R8G8B8A8_UNORM;
+        record.blend[0].colorWriteMask = 15;
+        const uint32_t tag[2] = {kWarmPipeline, sizeof(record)};
+        std::fwrite(tag, 4, 2, f);
+        std::fwrite(&record, sizeof(record), 1, f);
+    }
+    std::fclose(f);
+}
+
+SeenPrograms seen_of(std::initializer_list<uint64_t> keys) {
+    SeenPrograms seen;
+    for (const auto key : keys) seen.try_emplace(key, WarmProgramRecord{key, uint32_t(key % 3), uint32_t(key % 2)});
+    return seen;
+}
+bool same_seen(const SeenPrograms& a, const SeenPrograms& b) {
+    if (a.size() != b.size()) return false;
+    for (const auto& [key, record] : a) {
+        const auto it = b.find(key);
+        if (it == b.end() || it->second.rect != record.rect || it->second.points != record.points) return false;
+    }
+    return true;
+}
+void seen_programs_file_round_trip() {
+    CacheDirScope cache("seen-file");
+    const std::string path = (cache.dir / "seen.bin").string();
+    bool valid = true;
+    require(read_seen_programs(path, &valid).empty() && !valid, "a missing seen file read as valid");
+    require(write_seen_programs(path, seen_of({3, 1, 2})), "seen file rewrite failed");
+    require(same_seen(read_seen_programs(path, &valid), seen_of({1, 2, 3})) && valid,
+            "seen file round trip lost records");
+    // A torn tail (a record cut short by an exit) keeps the complete records.
+    if (std::FILE* f = std::fopen(path.c_str(), "ab")) {
+        const WarmProgramRecord record{4, 1, 0};
+        std::fwrite(&record, sizeof(record), 1, f);
+        std::fwrite(&record, 5, 1, f);
+        std::fclose(f);
+    }
+    require(same_seen(read_seen_programs(path, &valid), seen_of({1, 2, 3, 4})) && valid,
+            "seen file torn tail lost records");
+    if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+        const uint32_t header[2] = {0x12345678u, 1};
+        std::fwrite(header, 4, 2, f);
+        std::fclose(f);
+    }
+    require(read_seen_programs(path, &valid).empty() && !valid, "a seen file with a bad header was accepted");
+}
+
+void shader_preload_mode() {
+    {
+        EnvScope env("RBREW_SHADER_PRELOAD", "seen");
+        require(shader_preload_seen_only(), "RBREW_SHADER_PRELOAD=seen did not select seen-only");
+    }
+    {
+        EnvScope env("RBREW_SHADER_PRELOAD", "all");
+        require(!shader_preload_seen_only(), "RBREW_SHADER_PRELOAD=all selected seen-only");
+    }
+    EnvScope env("RBREW_SHADER_PRELOAD", "auto");
+    const uint64_t ram = gx2_host_total_ram();
+    require(shader_preload_seen_only() == (!ram || ram < (31ull << 30)), "auto did not follow the machine's RAM");
+}
+
+// Seen-only links just the seen programs, including one warm.bin lacks (an
+// ahead-of-time warm.bin need not list a session's keys), keeps every
+// warm.bin record, reads only seen translations, and records new programs.
+void seen_only_prepares_seen_programs() {
+    CacheDirScope cache("seen-only");
+    EnvScope env("RBREW_SHADER_PRELOAD", "seen");
+    const uint64_t seen = 0x5EE0000000000001ull, unseen = 0x5EE0000000000002ull, unlisted = 0x5EE0000000000004ull,
+                   later = 0x5EE0000000000003ull, piped = 0x5EE0000000000005ull;
+    write_cached_programs({seen, unseen, unlisted, piped}, {seen, unseen, piped}, piped);
+    const auto translated = std::filesystem::path(translation_cache_dir());
+    const std::string seen_path = seen_keys_path(translated.string());
+    require(write_seen_programs(seen_path, seen_of({seen, unlisted})), "cannot write the test seen.bin");
+    {
+        FreshWarmScope scope;
+        scope.keys = {seen, unseen, unlisted, piped};
+        warm_start();
+        require(s_prog_cache.count(seen), "seen-only preparation skipped a seen program");
+        require(s_prog_cache.count(unlisted), "seen-only preparation skipped a seen program warm.bin lacks");
+        require(s_prog_cache.count(piped), "seen-only preparation skipped the program of a recorded pipeline");
+        require(!s_prog_cache.count(unseen), "seen-only preparation linked a program no draw used");
+        auto& preload = translation_preload();
+        if (preload.dir == translated.string()) {
+            require(preload.expected == 3, "seen-only translation preload read unseen translations");
+            std::lock_guard lock(preload.mutex);
+            const auto listed = preload.entries.find(unseen);
+            require(listed != preload.entries.end() && !listed->second,
+                    "an unseen translation was dropped or read by the preload");
+        }
+        // An unseen translation still loads at its first draw (not "absent").
+        std::array<R700TranslationInfo, 2> info;
+        char* vs = nullptr;
+        char* ps = nullptr;
+        require(load_translation(unseen, vs, ps, info), "an unread translation was treated as absent");
+        std::free(vs);
+        std::free(ps);
+        warm_record_seen(later, later % 3, later % 2);
+        warm_record_seen(seen, 2, 1); // already listed: not appended again
+    }
+    bool valid = false;
+    require(same_seen(read_seen_programs(seen_path, &valid), seen_of({seen, unlisted, later})) && valid,
+            "a newly seen program was not recorded");
+    // warm.bin still lists both programs, for switching back to all.
+    std::FILE* f = std::fopen((translated / (translation_cache_prefix() + "warm.bin")).string().c_str(), "rb");
+    require(f != nullptr, "warm.bin missing after the warm-up");
+    std::unordered_set<uint64_t> recorded;
+    uint32_t header[2]{};
+    std::fread(header, 4, 2, f);
+    for (uint32_t rec[2]; std::fread(rec, 4, 2, f) == 2;) {
+        std::vector<uint8_t> data(rec[1]);
+        if (std::fread(data.data(), 1, data.size(), f) != data.size()) break;
+        if (rec[0] == kWarmProgram && rec[1] == sizeof(WarmProgramRecord)) {
+            WarmProgramRecord p;
+            std::memcpy(&p, data.data(), sizeof(p));
+            recorded.insert(p.key);
+        }
+    }
+    std::fclose(f);
+    require(recorded.count(seen) && recorded.count(unseen), "seen-only preparation dropped warm.bin program records");
+}
+
+void all_mode_prepares_every_program() {
+    CacheDirScope cache("all-mode");
+    EnvScope env("RBREW_SHADER_PRELOAD", "all");
+    const uint64_t a = 0xA110000000000001ull, b = 0xA110000000000002ull;
+    write_cached_programs({a, b}, {a, b});
+    FreshWarmScope scope;
+    scope.keys = {a, b};
+    warm_start();
+    require(s_prog_cache.count(a) && s_prog_cache.count(b), "all-mode preparation skipped a recorded program");
+}
 } // namespace startup_preparation
 } // namespace
 
@@ -198,4 +420,8 @@ void gx2_render_vk_test_startup_preparation() {
     startup_preparation::waits_for_pipelines_of_built_programs();
     startup_preparation::empty_cache_completes();
     startup_preparation::drops_unusable_records();
+    startup_preparation::seen_programs_file_round_trip();
+    startup_preparation::shader_preload_mode();
+    startup_preparation::seen_only_prepares_seen_programs();
+    startup_preparation::all_mode_prepares_every_program();
 }

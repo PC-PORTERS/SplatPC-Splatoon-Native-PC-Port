@@ -464,6 +464,8 @@ void startup_preparation() {
     } renderer;
     require(gx2vk::ready(), "Vulkan renderer unavailable");
     gx2_render_vk_test_startup_preparation();
+    if (gx2vk::validation_error_count() != 0)
+        std::fprintf(stderr, "last validation error: %s\n", gx2vk::last_validation_error().c_str());
     require(gx2vk::validation_error_count() == 0, "startup preparation reported Vulkan validation errors");
 }
 void pipeline_library() {
