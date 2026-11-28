@@ -136,8 +136,11 @@ bool save_look(Values& values, int slot);
 bool load_look(Values& values, int slot);
 // Resolution the renderer started with (the menu marks a pending change).
 int active_resolution();
-// Shader preparation mode the renderer started with (start-only, like resolution).
+// Shader preparation mode the renderer started with (start-only, like resolution):
+// RBREW_SHADER_PRELOAD when set to a mode name, else the saved setting.
 int active_shader_preload();
+// RBREW_SHADER_PRELOAD as a mode, or -1 when it is unset or not a mode name.
+int shader_preload_override();
 
 // Hot-path views of get().
 inline std::atomic<bool> g_plaza_60fps{true};

@@ -131,7 +131,7 @@ jobs:
 
           ./build/rebrewu/bin/rebrewu manifest verify --manifest Manifest/Gambit_v16.manifest
           "$SPLATPC_TOOLS_DIR/cmake/bin/ctest" --test-dir build/port --output-on-failure \
-            -R "^(native_texture_pack|native_nn_nfp|native_quit_confirm|native_mouse_camera|weather_math)$"
+            -R "^(native_texture_pack|native_nn_nfp|native_quit_confirm|native_mouse_camera|native_shader_preload_setting|weather_math)$"
 
           ./Builder/splatpc-builder --cleanup-deps
           test ! -d "$SPLATPC_TOOLS_DIR"
@@ -230,7 +230,7 @@ jobs:
           .\build\rebrewu\bin\rebrewu.exe manifest verify --manifest Manifest/Gambit_v16.manifest
           if ($LASTEXITCODE -ne 0) { throw "Manifest verify failed" }
           & "$env:SPLATPC_TOOLS_DIR\cmake\bin\ctest.exe" --test-dir build/port -C Release --output-on-failure `
-            -R "^(native_texture_pack|native_nn_nfp|native_quit_confirm|native_mouse_camera|weather_math)$"
+            -R "^(native_texture_pack|native_nn_nfp|native_quit_confirm|native_mouse_camera|native_shader_preload_setting|weather_math)$"
           if ($LASTEXITCODE -ne 0) { throw "CTest failed" }
 
           .\Builder\splatpc-builder-cli.exe --cleanup-deps

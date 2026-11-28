@@ -318,8 +318,8 @@ void seen_programs_file_round_trip() {
         std::fwrite(&record, 5, 1, f);
         std::fclose(f);
     }
-    require(same_seen(read_seen_programs(path, &valid), seen_of({1, 2, 3, 4})) && valid,
-            "seen file torn tail lost records");
+    require(same_seen(read_seen_programs(path, &valid), seen_of({1, 2, 3, 4})), "seen file torn tail lost records");
+    require(!valid, "a seen file with a torn tail was treated as safe to append to");
     if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
         const uint32_t header[2] = {0x12345678u, 1};
         std::fwrite(header, 4, 2, f);
@@ -337,9 +337,18 @@ void shader_preload_mode() {
         EnvScope env("RBREW_SHADER_PRELOAD", "all");
         require(!shader_preload_seen_only(), "RBREW_SHADER_PRELOAD=all selected seen-only");
     }
-    EnvScope env("RBREW_SHADER_PRELOAD", "auto");
-    const uint64_t ram = gx2_host_total_ram();
-    require(shader_preload_seen_only() == (!ram || ram < (31ull << 30)), "auto did not follow the machine's RAM");
+    {
+        EnvScope env("RBREW_SHADER_PRELOAD", "auto");
+        require(shader_preload_seen_only() == auto_prefers_seen(gx2_host_total_ram()),
+                "auto did not follow the machine's RAM");
+    }
+    // Auto: seen-only on 16 GB machines and when RAM is unknown, everything on
+    // 32 GB machines (which report slightly less than 32 GiB).
+    constexpr uint64_t GiB = 1ull << 30;
+    require(auto_prefers_seen(0), "auto prepared everything with unknown RAM");
+    require(auto_prefers_seen(16 * GiB) && auto_prefers_seen(24 * GiB), "auto prepared everything below 32 GB");
+    require(!auto_prefers_seen(32 * GiB - 600 * (1ull << 20)), "auto chose seen-only on a 32 GB machine");
+    require(!auto_prefers_seen(64 * GiB), "auto chose seen-only on a 64 GB machine");
 }
 
 // Seen-only links just the seen programs, including one warm.bin lacks (an
@@ -362,9 +371,12 @@ void seen_only_prepares_seen_programs() {
         require(s_prog_cache.count(unlisted), "seen-only preparation skipped a seen program warm.bin lacks");
         require(s_prog_cache.count(piped), "seen-only preparation skipped the program of a recorded pipeline");
         require(!s_prog_cache.count(unseen), "seen-only preparation linked a program no draw used");
+        // The preload runs once per process: this must be the first case that starts it.
         auto& preload = translation_preload();
-        if (preload.dir == translated.string()) {
-            require(preload.expected == 3, "seen-only translation preload read unseen translations");
+        require(preload.dir == translated.string(), "another case started the translation preload first");
+        wait_translation_preload(preload.dir, nullptr);
+        require(preload.expected == 3, "seen-only translation preload read unseen translations");
+        {
             std::lock_guard lock(preload.mutex);
             const auto listed = preload.entries.find(unseen);
             require(listed != preload.entries.end() && !listed->second,
@@ -412,6 +424,60 @@ void all_mode_prepares_every_program() {
     warm_start();
     require(s_prog_cache.count(a) && s_prog_cache.count(b), "all-mode preparation skipped a recorded program");
 }
+// A seen.bin with a torn tail that cannot be rewritten (here: its temporary
+// path is a directory) is not appended to: records after the torn bytes
+// would be misaligned and read back as other keys.
+void torn_seen_file_is_not_appended_to() {
+    CacheDirScope cache("seen-torn");
+    EnvScope env("RBREW_SHADER_PRELOAD", "seen");
+    const uint64_t first = 0x5EE0000000000011ull, later = 0x5EE0000000000012ull;
+    write_cached_programs({first}, {first});
+    const std::string seen_path = seen_keys_path(translation_cache_dir());
+    require(write_seen_programs(seen_path, seen_of({first})), "cannot write the test seen.bin");
+    if (std::FILE* f = std::fopen(seen_path.c_str(), "ab")) {
+        std::fwrite("torn!", 5, 1, f);
+        std::fclose(f);
+    }
+    std::filesystem::create_directory(seen_path + ".tmp");
+    {
+        FreshWarmScope scope;
+        scope.keys = {first};
+        warm_start();
+        warm_record_seen(later, 1, 0);
+    }
+    require(same_seen(read_seen_programs(seen_path), seen_of({first})),
+            "records were appended after a torn seen.bin tail");
+}
+
+// A job that never finishes must not hold the game at the splash: once no
+// job finished for the stall limit, preparation stops waiting.
+void stalled_preparation_stops_waiting() {
+    TestProgram stuck(0x57A11ED000000001ull, UINT32_MAX - 7, true, true);
+    // Safety net for a build without the stall limit: open the gate later.
+    std::promise<void> finished;
+    std::thread rescue([&stuck, done = finished.get_future()] {
+        if (done.wait_for(std::chrono::seconds(5)) == std::future_status::timeout) stuck.open();
+    });
+    struct Join {
+        std::promise<void>& finished;
+        std::thread& thread;
+        ~Join() {
+            finished.set_value();
+            thread.join();
+        }
+    } join{finished, rescue};
+    WarmScope scope;
+    scope.add(stuck);
+    const auto limit = s_startup_stall_limit;
+    s_startup_stall_limit = std::chrono::milliseconds(300);
+    const auto start = std::chrono::steady_clock::now();
+    gx2_render_vk_startup_warmup(record_progress);
+    const auto waited = std::chrono::steady_clock::now() - start;
+    s_startup_stall_limit = limit;
+    require(!stuck.program.compiled.ready(), "startup preparation waited for a job that never finished");
+    require(waited < std::chrono::seconds(3), "startup preparation did not stop waiting after the stall limit");
+    require_finished_progress();
+}
 } // namespace startup_preparation
 } // namespace
 
@@ -424,4 +490,6 @@ void gx2_render_vk_test_startup_preparation() {
     startup_preparation::shader_preload_mode();
     startup_preparation::seen_only_prepares_seen_programs();
     startup_preparation::all_mode_prepares_every_program();
+    startup_preparation::torn_seen_file_is_not_appended_to(); // after the case that starts the preload
+    startup_preparation::stalled_preparation_stops_waiting();
 }

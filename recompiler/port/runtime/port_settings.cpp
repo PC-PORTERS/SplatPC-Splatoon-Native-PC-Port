@@ -557,7 +557,8 @@ void load() {
         if (v.resolution != k720p) _putenv_s("RBREW_RENDER_RESOLUTION", kResolutionNames[v.resolution]);
 #endif
     }
-    s_active_shader_preload = v.shader_preload;
+    const int forced_preload = shader_preload_override();
+    s_active_shader_preload = forced_preload >= 0 ? forced_preload : v.shader_preload;
     s_values = v;
     publish(v);
 }
@@ -572,6 +573,13 @@ void set(const Values& values) {
     s_values = v;
     publish(v);
     write(v);
+}
+int shader_preload_override() {
+    const char* v = std::getenv("RBREW_SHADER_PRELOAD");
+    if (!v) return -1;
+    for (int i = 0; i < kShaderPreloadCount; ++i)
+        if (!std::strcmp(v, kShaderPreloadNames[i])) return i;
+    return -1;
 }
 int active_shader_preload() {
     std::lock_guard lock(s_lock);

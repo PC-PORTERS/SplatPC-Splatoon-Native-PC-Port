@@ -1317,10 +1317,15 @@ PreloadStats run_translation_preload(TranslationPreload& preload, const std::str
     const size_t on_disk = pending.size();
     // Seen-only: list the other keys without reading them.
     std::unordered_set<uint64_t> unread;
-    if (preload.only) {
+    std::shared_ptr<const std::unordered_set<uint64_t>> only;
+    {
+        std::lock_guard lock(preload.mutex); // warm_start sets it under the lock
+        only = preload.only;
+    }
+    if (only) {
         std::lock_guard lock(preload.mutex);
         for (auto it = pending.begin(); it != pending.end();) {
-            if (preload.only->count(it->first)) {
+            if (only->count(it->first)) {
                 ++it;
                 continue;
             }
@@ -3688,14 +3693,23 @@ std::string seen_keys_path(const std::string& dir) {
     return (std::filesystem::path(dir) / (translation_cache_prefix() + "seen.bin")).string();
 }
 using SeenPrograms = std::unordered_map<uint64_t, WarmProgramRecord>;
-// Records in the file; a torn tail or a bad header ends the read.
+// Records in the file; a torn tail or a bad header ends the read. `valid`:
+// records can be appended (a good header and no torn tail, which would
+// misalign every record appended after it).
 SeenPrograms read_seen_programs(const std::string& path, bool* valid = nullptr) {
     SeenPrograms seen;
     bool ok = false;
     if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
         uint32_t header[2]{};
         ok = std::fread(header, 4, 2, f) == 2 && header[0] == kSeenMagic && header[1] == kSeenVersion;
-        for (WarmProgramRecord p; ok && std::fread(&p, sizeof(p), 1, f) == 1;) seen.try_emplace(p.key, p);
+        for (WarmProgramRecord p; ok;) {
+            const size_t got = std::fread(&p, 1, sizeof(p), f);
+            if (got != sizeof(p)) {
+                ok = got == 0;
+                break;
+            }
+            seen.try_emplace(p.key, p);
+        }
         std::fclose(f);
     }
     if (valid) *valid = ok;
@@ -3726,17 +3740,21 @@ void warm_record_seen(uint64_t key, uint32_t rect, uint32_t points) {
     std::fwrite(&record, sizeof(record), 1, s_warm.seen_file);
     std::fflush(s_warm.seen_file);
 }
+// Auto: seen-only unless the machine reports at least 31 GiB, so a 32 GB
+// machine (which reports slightly less, minus any memory reserved for an
+// integrated GPU) prepares everything. Unknown RAM (0) prepares seen only.
+bool auto_prefers_seen(uint64_t ram) {
+    return !ram || ram < (31ull << 30);
+}
 // shader_preload: RBREW_SHADER_PRELOAD=auto|all|seen, else the setting the
-// game started with. Auto prepares only seen shaders below 32 GB of RAM.
+// game started with.
 bool shader_preload_seen_only() {
     int mode = rbrew_settings::active_shader_preload();
-    if (const char* v = std::getenv("RBREW_SHADER_PRELOAD"); v && *v)
-        for (int i = 0; i < rbrew_settings::kShaderPreloadCount; ++i)
-            if (!std::strcmp(v, rbrew_settings::kShaderPreloadNames[i])) mode = i;
-    if (mode == rbrew_settings::kShaderPreloadAuto) {
-        const uint64_t ram = gx2_host_total_ram();
-        return !ram || ram < (32ull << 30) - (1ull << 30); // "32 GB" machines report slightly less
-    }
+    if (const int forced = rbrew_settings::shader_preload_override(); forced >= 0)
+        mode = forced;
+    else if (const char* v = std::getenv("RBREW_SHADER_PRELOAD"); v && *v)
+        RBREW_LOG_WARN("warm", "RBREW_SHADER_PRELOAD=%s ignored: use auto, all or seen\n", v);
+    if (mode == rbrew_settings::kShaderPreloadAuto) return auto_prefers_seen(gx2_host_total_ram());
     return mode == rbrew_settings::kShaderPreloadSeen;
 }
 void warm_record_masks(uint64_t base, const ExactReads& reads) {
@@ -7047,6 +7065,11 @@ void report_startup_progress(double fraction) {
 // the Vulkan objects; this thread only publishes pipelines and polls.
 // Shader libraries startup preparation compiles: every program unless
 // RBREW_VK_PRECOMPILE=0; RBREW_VK_PRECOMPILE_LIMIT caps the count.
+// Startup preparation stops waiting when no job finished for this long (a
+// first launch after a build legitimately takes minutes, but keeps finishing
+// jobs); the rest then completes in the background, as before preparation.
+std::chrono::milliseconds s_startup_stall_limit{std::chrono::seconds(120)};
+constexpr auto kStartupLogInterval = std::chrono::seconds(10);
 size_t library_precompile_limit() {
     static const size_t limit = [] {
         if (const char* v = std::getenv("RBREW_VK_PRECOMPILE"); v && std::string_view(v) == "0") return size_t(0);
@@ -7080,6 +7103,9 @@ void finish_startup_preparation() {
     size_t libraries_skipped = 0;
     // Jobs finish roughly in queue order: advance a cursor past ready ones.
     size_t programs_ready = 0, pipelines_ready = 0, libraries_ready = 0;
+    size_t last_done = SIZE_MAX;
+    auto last_change = clock, next_log = clock + kStartupLogInterval;
+    bool stalled = false;
     for (;;) {
         warm_poll(); // publish pipelines whose program is ready; drop unusable records
         while (programs_ready < programs.size() &&
@@ -7108,17 +7134,35 @@ void finish_startup_preparation() {
         report_startup_progress(kStartupLinkShare +
                                 (1.0 - kStartupLinkShare) * (total ? double(done) / double(total) : 1.0));
         if (programs_ready == programs.size() && unresolved == 0 && libraries_ready == libraries.size()) break;
+        const auto now = std::chrono::steady_clock::now();
+        if (done != last_done) {
+            last_done = done;
+            last_change = now;
+        } else if (now - last_change >= s_startup_stall_limit) {
+            RBREW_LOG_WARN("warm",
+                           "startup preparation: no progress for %.0f s, continuing with %zu of %zu steps done; "
+                           "the rest finishes in the background\n",
+                           std::chrono::duration<double>(now - last_change).count(), done, total);
+            stalled = true;
+            break;
+        }
+        if (now >= next_log) {
+            RBREW_LOG_INFO("warm", "startup preparation: %zu of %zu steps done, %.0f s\n", done, total,
+                           std::chrono::duration<double>(now - clock).count());
+            next_log = now + kStartupLogInterval;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
     report_startup_progress(1.0);
     const size_t posted = s_warm.posted.size();
-    const size_t libraries_ready_count =
-        size_t(std::count_if(libraries.begin(), libraries.end(), [](const auto& job) { return job.result.get(); }));
+    // After a stall, unfinished library jobs are left to the compiler workers.
+    const size_t libraries_ready_count = size_t(std::count_if(
+        libraries.begin(), libraries.end(), [](const auto& job) { return job.ready() && job.result.get(); }));
     RBREW_LOG_INFO("warm",
-                   "startup preparation: %zu programs ready, %zu of %zu recorded pipelines built, %zu of %zu shader "
+                   "startup preparation%s: %zu programs ready, %zu of %zu recorded pipelines built, %zu of %zu shader "
                    "libraries stored (%zu compiled now), %.2f s\n",
-                   programs.size(), posted, records, libraries_ready_count, libraries.size(),
-                   s_library_binaries.size() - stored_before,
+                   stalled ? " (stopped waiting)" : "", stalled ? programs_ready : programs.size(), posted, records,
+                   libraries_ready_count, libraries.size(), s_library_binaries.size() - stored_before,
                    std::chrono::duration<double>(std::chrono::steady_clock::now() - clock).count());
 }
 } // namespace
