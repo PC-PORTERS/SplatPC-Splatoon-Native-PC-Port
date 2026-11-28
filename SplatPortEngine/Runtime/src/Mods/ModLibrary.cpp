@@ -1,0 +1,121 @@
+#include "Mods/ModHookState.hpp"
+#include "Mods/ModLoader.hpp"
+#include "Utils.hpp"
+
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+namespace SplatPortEngine::Runtime::Mods {
+namespace ModDetail {
+
+struct LoadedMod {
+    void* LibHandle{nullptr};
+    std::string Path;
+    std::string Id;
+    std::string Name;
+    std::string Version;
+    std::string Author;
+    SplatModEarlyInitFn EarlyInit{nullptr};
+    SplatModInitFn Init{nullptr};
+    SplatModShutdownFn Shutdown{nullptr};
+    bool Initialized{false};
+};
+
+std::mutex& ModMutex() {
+    static std::mutex M;
+    return M;
+}
+std::vector<LoadedMod>& LoadedMods() {
+    static std::vector<LoadedMod> V;
+    return V;
+}
+
+void* OpenLib(const std::filesystem::path& FilePath) {
+#if defined(_WIN32)
+    return reinterpret_cast<void*>(LoadLibraryExW(FilePath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH));
+#else
+    return dlopen(FilePath.string().c_str(), RTLD_NOW | RTLD_LOCAL);
+#endif
+}
+
+void* LookupSym(void* Lib, const char* Name) {
+    if (!Lib || !Name) return nullptr;
+#if defined(_WIN32)
+    return reinterpret_cast<void*>(GetProcAddress(reinterpret_cast<HMODULE>(Lib), Name));
+#else
+    return dlsym(Lib, Name);
+#endif
+}
+
+void CloseLib(void* Lib) {
+    if (!Lib) return;
+#if defined(_WIN32)
+    FreeLibrary(reinterpret_cast<HMODULE>(Lib));
+#else
+    dlclose(Lib);
+#endif
+}
+
+bool TryLoadModLocked(const std::filesystem::path& FilePath, LoadedMod*& OutMod) {
+    OutMod = nullptr;
+    void* Lib = OpenLib(FilePath);
+    if (!Lib) {
+        Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Failed to load mod '%s'", FilePath.string().c_str());
+        return false;
+    }
+    auto InfoFn = reinterpret_cast<SplatModInfoFn>(LookupSym(Lib, "splatmod_info"));
+    auto InitFn = reinterpret_cast<SplatModInitFn>(LookupSym(Lib, "splatmod_init"));
+    auto EarlyFn = reinterpret_cast<SplatModEarlyInitFn>(LookupSym(Lib, "splatmod_early_init"));
+    auto ShutdownFn = reinterpret_cast<SplatModShutdownFn>(LookupSym(Lib, "splatmod_shutdown"));
+    if (!InfoFn || !InitFn) {
+        CloseLib(Lib);
+        return false;
+    }
+    const SplatModInfo* Info = InfoFn();
+    if (!Info || Info->abi_version != SPLATMOD_ABI_VERSION || !Info->id || !*Info->id || !Info->name || !*Info->name) {
+        CloseLib(Lib);
+        return false;
+    }
+    for (const auto& Existing : LoadedMods()) {
+        if (Existing.Id == Info->id) {
+            CloseLib(Lib);
+            return false;
+        }
+    }
+    LoadedMods().push_back({Lib, FilePath.string(), Info->id, Info->name, Info->version ? Info->version : "",
+                            Info->author ? Info->author : "", EarlyFn, InitFn, ShutdownFn, false});
+    OutMod = &LoadedMods().back();
+    Utils::TraceLog(Utils::LogLevel::Info, "mods", "Loaded mod '%s' (%s %s)", OutMod->Name.c_str(), OutMod->Id.c_str(),
+                    OutMod->Version.c_str());
+    return true;
+}
+
+} // namespace ModDetail
+
+void SetDispatchCpuForTest(CPUState* Cpu) {
+    std::lock_guard Lock(ModDetail::HookMutex());
+    ModDetail::DispatchCpuPtr() = Cpu;
+}
+void UnloadModsForTest() {
+    ShutdownMods();
+}
+bool HasMods() {
+    std::lock_guard Lock(ModDetail::ModMutex());
+    return !ModDetail::LoadedMods().empty();
+}
+std::vector<ModSummary> ListMods() {
+    std::lock_guard Lock(ModDetail::ModMutex());
+    std::vector<ModSummary> Out;
+    for (const auto& M : ModDetail::LoadedMods()) Out.push_back({M.Id, M.Name, M.Version, M.Author, M.Initialized});
+    return Out;
+}
+
+} // namespace SplatPortEngine::Runtime::Mods

@@ -1,0 +1,163 @@
+#include "Gx2/RenderApi.hpp"
+#include "Gx2/Resolution.hpp"
+#include "Runtime/Gx2/RenderInternal.hpp"
+#include "Vulkan/VkDevice.hpp"
+#include "Vulkan/VkImages.hpp"
+#include "Vulkan/VkMemory.hpp"
+#include "Vulkan/VkSync.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+namespace SplatPortEngine::Renderer::Gx2::Internal {
+
+namespace TargetImageDetail {
+bool ClearColorAsDepth{false};
+std::vector<ColorImageKey> ColorAsDepthKeys;
+Vulkan::Buffer AliasStaging{};
+} // namespace TargetImageDetail
+
+void CaptureColorAsDepthKey(const ColorImageKey& Key) {
+    if (TargetImageDetail::ClearColorAsDepth &&
+        std::find(TargetImageDetail::ColorAsDepthKeys.begin(), TargetImageDetail::ColorAsDepthKeys.end(), Key) ==
+            TargetImageDetail::ColorAsDepthKeys.end()) {
+        TargetImageDetail::ColorAsDepthKeys.push_back(Key);
+    }
+}
+
+static void CopyDepthToColorAlias(DepthTarget& Depth, ColorTarget& Color) {
+    const VkFormat Df = Depth.Format;
+    const VkFormat Cf = Color.Img.Desc.Format;
+    const uint32_t Bpp = (Df == VK_FORMAT_D32_SFLOAT && Cf == VK_FORMAT_R32_SFLOAT) ? 4u
+                         : (Df == VK_FORMAT_D16_UNORM && Cf == VK_FORMAT_R16_UNORM) ? 2u
+                                                                                    : 0u;
+    if (!Bpp || Depth.Img.Desc.Width != Color.Img.Desc.Width || Depth.Img.Desc.Height != Color.Img.Desc.Height) return;
+
+    const VkDeviceSize Bytes = VkDeviceSize(Depth.Img.Desc.Width) * Depth.Img.Desc.Height * Bpp;
+    if (TargetImageDetail::AliasStaging.Size < Bytes) {
+        if (TargetImageDetail::AliasStaging.Handle) Vulkan::DestroyBuffer(TargetImageDetail::AliasStaging);
+        TargetImageDetail::AliasStaging = Vulkan::CreateBuffer(
+            Bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, Vulkan::MemoryUse::DeviceLocal);
+        if (!TargetImageDetail::AliasStaging.Handle) return;
+    }
+
+    EndRendering();
+    VkCommandBuffer Cb = Vulkan::GetCommandBuffer();
+    Vulkan::BarrierIfDirty();
+    VkBufferImageCopy Region{};
+    Region.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+    Region.imageExtent = {Depth.Img.Desc.Width, Depth.Img.Desc.Height, 1};
+    vkCmdCopyImageToBuffer(Cb, Depth.Img.Handle, VK_IMAGE_LAYOUT_GENERAL, TargetImageDetail::AliasStaging.Handle, 1,
+                           &Region);
+
+    VkMemoryBarrier Barrier{};
+    Barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    Barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    Barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    vkCmdPipelineBarrier(Cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &Barrier, 0, nullptr,
+                         0, nullptr);
+    Region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    vkCmdCopyBufferToImage(Cb, TargetImageDetail::AliasStaging.Handle, Color.Img.Handle, VK_IMAGE_LAYOUT_GENERAL, 1,
+                           &Region);
+    Vulkan::NoteImageGpuWrite(Color.Img);
+}
+
+void UploadImageSpan(Vulkan::Image& Image, uint32_t Level, uint32_t FirstLayer, uint32_t Layers, uint32_t Width,
+                     uint32_t Height, uint32_t Depth, const Vulkan::UploadSpan& Span) {
+    if (!Image.Handle || !Span.Data || !Span.Size || !Span.BufferHandle) return;
+    EndRendering();
+    VkCommandBuffer Cb = Vulkan::GetCommandBuffer();
+    Vulkan::BarrierIfDirty();
+    const VkImageAspectFlags Aspect =
+        (Image.Aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : Image.Aspect;
+    const bool Is3d = (Image.Desc.Type == VK_IMAGE_TYPE_3D);
+    VkBufferImageCopy Region{};
+    Region.bufferOffset = Span.Offset;
+    Region.imageSubresource = {Aspect, Level, Is3d ? 0u : FirstLayer, Is3d ? 1u : Layers};
+    Region.imageExtent = {Width, Height, Is3d ? std::max(1u, Depth) : 1u};
+    vkCmdCopyBufferToImage(Cb, Span.BufferHandle, Image.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
+    Vulkan::NoteImageGpuWrite(Image);
+}
+
+void UploadImageLevel(Vulkan::Image& Image, uint32_t Level, uint32_t FirstLayer, uint32_t Layers, uint32_t Width,
+                      uint32_t Height, uint32_t Depth, const void* Data, size_t Bytes, VkImageAspectFlags Aspect) {
+    if (!Image.Handle || !Data || !Bytes) return;
+    std::vector<uint8_t> Resized;
+    const uint32_t NativeW = std::max(1u, Image.Desc.Width >> Level);
+    const uint32_t NativeH = std::max(1u, Image.Desc.Height >> Level);
+    if (Layers == 1u && Depth == 1u && (Width != NativeW || Height != NativeH) &&
+        !Vulkan::FormatIsCompressed(Image.Desc.Format)) {
+        const uint32_t Bpp = Vulkan::FormatBlockBytes(Image.Desc.Format,
+                                                      Aspect ? Aspect : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT));
+        if (!Width || !Height || !Bpp || uint64_t(Width) * Height * Bpp > Bytes) return;
+        Resized = ResizeTexels(static_cast<const uint8_t*>(Data), Width, Height, NativeW, NativeH, Bpp);
+        Data = Resized.data();
+        Bytes = Resized.size();
+        Width = NativeW;
+        Height = NativeH;
+    }
+    const auto Span = Vulkan::AllocateUpload(Bytes, 16);
+    if (!Span.Data) return;
+    std::memcpy(Span.Data, Data, Bytes);
+    EndRendering();
+    VkCommandBuffer Cb = Vulkan::GetCommandBuffer();
+    Vulkan::BarrierIfDirty();
+    const VkImageAspectFlags ImgAspect =
+        Aspect ? Aspect
+               : ((Image.Aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT)
+                                                             : Image.Aspect);
+    const bool Is3d = (Image.Desc.Type == VK_IMAGE_TYPE_3D);
+    VkBufferImageCopy Region{};
+    Region.bufferOffset = Span.Offset;
+    Region.imageSubresource = {ImgAspect, Level, Is3d ? 0u : FirstLayer, Is3d ? 1u : Layers};
+    Region.imageExtent = {Width, Height, Is3d ? std::max(1u, Depth) : 1u};
+    vkCmdCopyBufferToImage(Cb, Span.BufferHandle, Image.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
+    Vulkan::NoteImageGpuWrite(Image);
+}
+
+void ClearImageColor(Vulkan::Image& Image, const VkClearColorValue& Value) {
+    if (!Image.Handle) return;
+    EndRendering();
+    VkCommandBuffer Cb = Vulkan::GetCommandBuffer();
+    Vulkan::BarrierIfDirty();
+    const VkImageSubresourceRange Range{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0,
+                                        VK_REMAINING_ARRAY_LAYERS};
+    vkCmdClearColorImage(Cb, Image.Handle, VK_IMAGE_LAYOUT_GENERAL, &Value, 1, &Range);
+    Vulkan::NoteImageGpuWrite(Image);
+}
+
+void ClearImageDepth(Vulkan::Image& Image, float Depth, uint32_t Stencil) {
+    if (!Image.Handle) return;
+    EndRendering();
+    VkCommandBuffer Cb = Vulkan::GetCommandBuffer();
+    Vulkan::BarrierIfDirty();
+    const VkClearDepthStencilValue ClearVal{Depth, Stencil};
+    const VkImageSubresourceRange Range{Image.Aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    vkCmdClearDepthStencilImage(Cb, Image.Handle, VK_IMAGE_LAYOUT_GENERAL, &ClearVal, 1, &Range);
+    Vulkan::NoteImageGpuWrite(Image);
+}
+
+} // namespace SplatPortEngine::Renderer::Gx2::Internal
+
+namespace SplatPortEngine::Renderer::Gx2 {
+
+void SetSpecialState(uint32_t StateId, bool Enable) {
+    if (StateId != 8u || !Vulkan::IsDeviceReady()) return;
+    if (Enable) {
+        Internal::TargetImageDetail::ClearColorAsDepth = true;
+        Internal::TargetImageDetail::ColorAsDepthKeys.clear();
+        return;
+    }
+    if (!Internal::TargetImageDetail::ClearColorAsDepth) return;
+    Internal::TargetImageDetail::ClearColorAsDepth = false;
+    auto& S = Internal::State();
+    for (const auto& Key : Internal::TargetImageDetail::ColorAsDepthKeys) {
+        const auto DIt = S.DepthMap.find(Key);
+        const auto CIt = S.CbMap.find(Key);
+        if (DIt != S.DepthMap.end() && CIt != S.CbMap.end()) Internal::CopyDepthToColorAlias(DIt->second, CIt->second);
+    }
+    Internal::TargetImageDetail::ColorAsDepthKeys.clear();
+}
+
+} // namespace SplatPortEngine::Renderer::Gx2

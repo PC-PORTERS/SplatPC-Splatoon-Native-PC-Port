@@ -1,0 +1,45 @@
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 10, rgba16f) uniform writeonly image2D outImage;
+layout(binding = 13) uniform sampler2D currentLevel;
+vec3 tap(vec2 uv) {
+    vec3 c = textureLod(sceneColor, uv, 0.0).rgb;
+    if (p.effects.x < 0.5 && p.cloudControl.w > 0.5) c = linearColor(max(c, vec3(0.0)));
+    return c;
+}
+float karis(vec3 c) { return 1.0 / (1.0 + luminance(c)); }
+vec3 threshold(vec3 c) {
+    float y = luminance(c), knee = 0.6;
+    float t = (p.cloudControl.w > 0.5 ? 0.85 : 1.1) - 0.35 * saturate(1.0 - p.sun.y * 4.5) * smoothstep(-0.12, 0.0, p.sun.y);
+    float soft = clamp(y - t + knee, 0.0, 2.0 * knee);
+    soft = soft * soft / (4.0 * knee + 1e-4);
+    return c * max(soft, y - t) / max(y, 1e-4);
+}
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy), size = imageSize(outImage);
+    if (any(greaterThanEqual(id, size))) return;
+    vec2 uv = (vec2(id) + 0.5) / vec2(size);
+    vec2 t = 1.0 / vec2(textureSize(sceneColor, 0));
+    vec3 result;
+    if (p.effects.x < 1.5) {
+        vec3 a = tap(uv + t * vec2(-2, -2)), b = tap(uv + t * vec2(0, -2)), c = tap(uv + t * vec2(2, -2));
+        vec3 d = tap(uv + t * vec2(-2, 0)), e = tap(uv), f = tap(uv + t * vec2(2, 0));
+        vec3 g = tap(uv + t * vec2(-2, 2)), h = tap(uv + t * vec2(0, 2)), i = tap(uv + t * vec2(2, 2));
+        vec3 j = tap(uv + t * vec2(-1, -1)), k = tap(uv + t * vec2(1, -1)), l = tap(uv + t * vec2(-1, 1)), m = tap(uv + t * vec2(1, 1));
+        if (p.effects.x < 0.5) {
+            vec3 g0 = (a + b + d + e) * 0.25, g1 = (b + c + e + f) * 0.25, g2 = (d + e + g + h) * 0.25,
+                 g3 = (e + f + h + i) * 0.25, g4 = (j + k + l + m) * 0.25;
+            float w0 = karis(g0), w1 = karis(g1), w2 = karis(g2), w3 = karis(g3), w4 = karis(g4);
+            result = (g0 * w0 * 0.125 + g1 * w1 * 0.125 + g2 * w2 * 0.125 + g3 * w3 * 0.125 + g4 * w4 * 0.5) /
+                     (w0 * 0.125 + w1 * 0.125 + w2 * 0.125 + w3 * 0.125 + w4 * 0.5);
+            result = threshold(min(result, vec3(12.0)));
+        } else {
+            result = e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125;
+        }
+    } else {
+        vec3 sum = tap(uv) * 4.0;
+        sum += (tap(uv + vec2(-t.x, 0)) + tap(uv + vec2(t.x, 0)) + tap(uv + vec2(0, -t.y)) + tap(uv + vec2(0, t.y))) * 2.0;
+        sum += tap(uv + vec2(-t.x, -t.y)) + tap(uv + vec2(t.x, -t.y)) + tap(uv + vec2(-t.x, t.y)) + tap(uv + vec2(t.x, t.y));
+        result = sum / 16.0 + textureLod(currentLevel, uv, 0.0).rgb;
+    }
+    imageStore(outImage, id, vec4(result, 1.0));
+}

@@ -1,0 +1,22 @@
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 10, rgba16f) uniform writeonly image2D outImage;
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy), size = imageSize(outImage);
+    if (any(greaterThanEqual(id, size))) return;
+    vec2 uv = (vec2(id) + 0.5) / vec2(size);
+    float H = sqrt(Rt * Rt - Rg * Rg), rho = H * uv.y, r = sqrt(rho * rho + Rg * Rg);
+    float dMin = Rt - r, dMax = rho + H, d = dMin + uv.x * (dMax - dMin);
+    float mu = d == 0.0 ? 1.0 : clamp((H * H - rho * rho - d * d) / (2.0 * r * d), -1.0, 1.0);
+    vec3 o = vec3(0.0, r, 0.0), dir = vec3(sqrt(max(1.0 - mu * mu, 0.0)), mu, 0.0);
+    float t = raySphere(o, dir, Rt);
+    vec3 depth = vec3(0.0);
+    const int N = 40;
+    for (int i = 0; i < N; ++i) {
+        vec3 q = o + dir * (float(i) + 0.5) / float(N) * t;
+        vec3 sR, ext;
+        float sM;
+        medium(length(q) - Rg, sR, sM, ext);
+        depth += ext * t / float(N);
+    }
+    imageStore(outImage, id, vec4(exp(-depth), 1.0));
+}

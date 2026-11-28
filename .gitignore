@@ -56,8 +56,6 @@ save/
 # Tools
 __pycache__/
 *.pyc
-.vs/
-.vscode/
 
 # Local developer artifacts: screenshots, frame dumps, logs and backups made
 # while testing. They stay on disk but are never committed.

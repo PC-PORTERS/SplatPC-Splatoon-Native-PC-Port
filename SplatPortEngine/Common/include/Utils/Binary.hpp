@@ -1,0 +1,99 @@
+#pragma once
+
+#include "Utils.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <span>
+#include <string_view>
+
+namespace SplatPortEngine::Utils {
+
+// 64-bit FNV-1a parameters and Knuth/MurmurHash3 mixing constants used across shader/cache keys.
+inline constexpr uint64_t Fnv1a64Basis = 0xCBF29CE484222325ull;
+inline constexpr uint64_t Fnv1a64Prime = 0x100000001B3ull;
+inline constexpr uint64_t GoldenRatio64 = 0x9E3779B97F4A7C15ull;
+
+// Standard xxHash64 primes and seed=0 initial lane values (v1..v4 = +p1+p2, +p2, 0, -p1).
+inline constexpr uint64_t XxHash64Prime1 = 0x9E3779B185EBCA87ull;
+inline constexpr uint64_t XxHash64Prime2 = 0xC2B2AE3D27D4EB4Full;
+inline constexpr uint64_t XxHash64Prime3 = 0x165667B19E3779F9ull;
+inline constexpr uint64_t XxHash64InitLane0 = 0x60EA27EEADC0B5D6ull;
+inline constexpr uint64_t XxHash64InitLane3 = 0x61C8864E7A143579ull;
+
+// MurmurHash3 fmix64 finalizer: spreads bit changes across all 64 output bits.
+constexpr uint64_t Avalanche64(uint64_t Value) {
+    Value ^= Value >> 33;
+    Value *= 0xFF51AFD7ED558CCDull;
+    Value ^= Value >> 33;
+    Value *= 0xC4CEB9FE1A85EC53ull;
+    return Value ^ (Value >> 33);
+}
+
+inline uint16_t ReadBe16(const uint8_t* Ptr) {
+    return (uint16_t(Ptr[0]) << 8) | Ptr[1];
+}
+
+inline uint16_t ReadBe16(std::span<const uint8_t> Bytes, size_t Offset) {
+    return ReadBe16(Bytes.data() + Offset);
+}
+
+inline uint32_t ReadBe32(const uint8_t* Ptr) {
+    return (uint32_t(Ptr[0]) << 24) | (uint32_t(Ptr[1]) << 16) | (uint32_t(Ptr[2]) << 8) | Ptr[3];
+}
+
+inline uint32_t ReadBe32(std::span<const uint8_t> Bytes, size_t Offset) {
+    return ReadBe32(Bytes.data() + Offset);
+}
+
+inline uint32_t ReadLe32(const uint8_t* Ptr) {
+    uint32_t Word = 0u;
+    std::memcpy(&Word, Ptr, sizeof(Word));
+    return Word;
+}
+
+inline void WriteBe32(uint8_t* Ptr, uint32_t Value) {
+    for (unsigned I = 0u; I < 4u; ++I) Ptr[I] = static_cast<uint8_t>(Value >> (24u - I * 8u));
+}
+
+inline uint64_t Fnv1a64Inline(const void* Data, size_t Size) {
+    uint64_t Hash = Fnv1a64Basis;
+    const auto* Ptr = static_cast<const uint8_t*>(Data);
+    for (size_t Index = 0; Index < Size; ++Index) {
+        Hash ^= Ptr[Index];
+        Hash *= Fnv1a64Prime;
+    }
+    return Hash;
+}
+
+constexpr uint32_t Crc32Step(uint32_t Crc, uint8_t Byte) {
+    Crc ^= Byte;
+    for (unsigned Bit = 0u; Bit < 8u; ++Bit) Crc = (Crc >> 1) ^ (0xEDB88320u & (0u - (Crc & 1u)));
+    return Crc;
+}
+
+constexpr uint32_t Crc32(std::span<const uint8_t> Bytes) {
+    uint32_t Crc = 0xFFFFFFFFu;
+    for (uint8_t Byte : Bytes) Crc = Crc32Step(Crc, Byte);
+    return ~Crc;
+}
+
+constexpr uint32_t Crc32(std::string_view Text) {
+    uint32_t Crc = 0xFFFFFFFFu;
+    for (char Ch : Text) Crc = Crc32Step(Crc, static_cast<uint8_t>(Ch));
+    return ~Crc;
+}
+
+constexpr uint16_t Crc16Ccitt(std::span<const uint8_t> Bytes) {
+    uint16_t Crc = 0u;
+    for (uint8_t Byte : Bytes) {
+        for (int Bit = 0; Bit < 8; ++Bit) {
+            Crc = (Crc & 0x8000u) ? static_cast<uint16_t>((Crc << 1) ^ 0x1021u) : static_cast<uint16_t>(Crc << 1);
+        }
+        Crc ^= Byte;
+    }
+    return Crc;
+}
+
+} // namespace SplatPortEngine::Utils

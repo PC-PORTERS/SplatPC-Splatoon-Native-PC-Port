@@ -1,0 +1,94 @@
+include_guard(GLOBAL)
+include(FetchContent)
+
+find_package(ZLIB REQUIRED)
+
+# nlohmann/json: prefer system package, fallback to FetchContent (no vendoring in source tree).
+find_package(nlohmann_json QUIET)
+if(NOT TARGET nlohmann_json::nlohmann_json)
+    FetchContent_Declare(
+        nlohmann_json
+        URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp
+        URL_HASH SHA256=9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6
+        DOWNLOAD_NO_EXTRACT TRUE
+        DOWNLOAD_DIR "${CMAKE_BINARY_DIR}/_deps/nlohmann_include/nlohmann"
+    )
+    FetchContent_MakeAvailable(nlohmann_json)
+    add_library(nlohmann_json INTERFACE)
+    add_library(nlohmann_json::nlohmann_json ALIAS nlohmann_json)
+    target_include_directories(nlohmann_json INTERFACE "${CMAKE_BINARY_DIR}/_deps/nlohmann_include")
+endif()
+
+if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME OR SPLATPORT_BUILD_MODS)
+    find_package(VulkanHeaders CONFIG REQUIRED)
+    find_package(volk CONFIG REQUIRED)
+    find_package(glslang CONFIG REQUIRED)
+endif()
+
+if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME)
+    find_package(SDL2 CONFIG REQUIRED)
+    if(TARGET SDL2::SDL2-static)
+        set(SPLATPORT_SDL2_TARGET SDL2::SDL2-static)
+    elseif(TARGET SDL2::SDL2)
+        set(SPLATPORT_SDL2_TARGET SDL2::SDL2)
+    else()
+        message(FATAL_ERROR "SDL2 target not found")
+    endif()
+
+    # Dear ImGui (docking branch) fetched into build tree.
+    FetchContent_Declare(
+        imgui
+        GIT_REPOSITORY https://github.com/ocornut/imgui.git
+        GIT_TAG docking
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_GetProperties(imgui)
+    if(NOT imgui_POPULATED)
+        FetchContent_Populate(imgui)
+    endif()
+
+    set(SPLATPORT_IMGUI_SOURCES
+        "${imgui_SOURCE_DIR}/imgui.cpp"
+        "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+        "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+        "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
+        "${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp"
+        "${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp"
+    )
+    if(EXISTS "${SDL2_DIR}/SDL2VulkanOnly.cmake")
+        list(APPEND SPLATPORT_IMGUI_SOURCES "${CMAKE_CURRENT_LIST_DIR}/ImGuiSdlGlStubs.cpp")
+    endif()
+
+    add_library(SplatPortImGui STATIC ${SPLATPORT_IMGUI_SOURCES})
+    target_include_directories(SplatPortImGui PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends")
+    target_compile_definitions(SplatPortImGui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK)
+    target_link_libraries(SplatPortImGui PUBLIC ${SPLATPORT_SDL2_TARGET} Vulkan::Headers volk::volk)
+endif()
+
+if(SPLATPORT_BUILD_RUNTIME)
+    if(NOT WIN32)
+        find_package(CURL REQUIRED)
+    endif()
+
+    # miniaudio: header-only audio backend fetched into build tree.
+    FetchContent_Declare(
+        miniaudio
+        GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+        GIT_TAG 0.11.25
+        GIT_SHALLOW TRUE
+        SOURCE_SUBDIR "__none__"
+    )
+    FetchContent_MakeAvailable(miniaudio)
+    add_library(SplatPortMiniaudio INTERFACE)
+    target_include_directories(SplatPortMiniaudio INTERFACE "${miniaudio_SOURCE_DIR}")
+endif()
+
+if(SPLATPORT_BUILD_TESTS)
+    FetchContent_Declare(
+        Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG v3.7.1
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(Catch2)
+endif()

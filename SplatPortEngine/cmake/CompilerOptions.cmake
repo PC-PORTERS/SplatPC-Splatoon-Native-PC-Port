@@ -1,0 +1,68 @@
+include_guard(GLOBAL)
+
+function(SplatPortSetCompilerOptions Target)
+    set_target_properties(${Target} PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF
+        POSITION_INDEPENDENT_CODE ON
+    )
+
+    if(MSVC)
+        target_compile_options(${Target} PRIVATE
+            /W4
+            /permissive-
+            /Zc:__cplusplus
+            /utf-8
+            /MP
+            $<$<CONFIG:Debug>:/Od>
+            $<$<CONFIG:Debug>:/Zi>
+            $<$<CONFIG:Release>:/O2>
+            $<$<CONFIG:RelWithDebInfo>:/O2>
+            $<$<CONFIG:RelWithDebInfo>:/Zi>
+        )
+        target_compile_definitions(${Target} PRIVATE
+            _CRT_SECURE_NO_WARNINGS
+            NOMINMAX
+            WIN32_LEAN_AND_MEAN
+        )
+    else()
+        target_compile_options(${Target} PRIVATE
+            -Wall
+            -Wextra
+            -Wformat=2
+            -Wno-unused-parameter
+            -Wno-sign-compare
+            $<$<CONFIG:Debug>:-g>
+            $<$<CONFIG:Debug>:-O0>
+            $<$<CONFIG:Debug>:-fno-omit-frame-pointer>
+            $<$<CONFIG:Release>:-O3>
+            $<$<CONFIG:Release>:-DNDEBUG>
+            $<$<CONFIG:RelWithDebInfo>:-O2>
+            $<$<CONFIG:RelWithDebInfo>:-g>
+            $<$<CONFIG:RelWithDebInfo>:-DNDEBUG>
+        )
+        if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            target_compile_options(${Target} PRIVATE -Wno-unused-private-field)
+        elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            target_compile_options(${Target} PRIVATE -Wno-maybe-uninitialized)
+        endif()
+    endif()
+
+    if(SPLATPORT_HOST_DEBUG_INFO AND NOT Target STREQUAL "SplatPortGambit")
+        if(MSVC)
+            target_compile_options(${Target} PRIVATE $<$<CONFIG:Release>:/Zi>)
+        else()
+            target_compile_options(${Target} PRIVATE $<$<CONFIG:Release>:-g>)
+        endif()
+    endif()
+
+    if(SPLATPORT_ENABLE_ASAN)
+        if(MSVC)
+            target_compile_options(${Target} PRIVATE /fsanitize=address)
+        else()
+            target_compile_options(${Target} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+            target_link_options(${Target} PRIVATE -fsanitize=address)
+        endif()
+    endif()
+endfunction()

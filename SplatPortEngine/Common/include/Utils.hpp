@@ -1,0 +1,110 @@
+#pragma once
+
+#include <cstdarg>
+#include <cstdint>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace SplatPortEngine::Utils {
+
+enum class LogLevel : int { Debug = 0, Info, Warning, Error, Fatal, Off };
+
+class Logger {
+public:
+    static void SetLevel(LogLevel Level);
+    static LogLevel GetLevel();
+    static void SetColorEnabled(bool Enabled);
+    static bool IsColorEnabled();
+
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((format(printf, 3, 4)))
+#endif
+    static void TraceLog(LogLevel Level, const char* Tag, const char* Format, ...);
+    static void TraceLogArgs(LogLevel Level, const char* Tag, const char* Format, std::va_list Args);
+    static void WriteLine(LogLevel Level, const char* Tag, std::string_view Message);
+};
+
+class LogLine {
+public:
+    LogLine(LogLevel Level, const char* Tag) : LevelValue(Level), TagValue(Tag) {}
+    ~LogLine() {
+        const std::string Text = Stream.str();
+        if (!Text.empty()) Logger::WriteLine(LevelValue, TagValue, Text);
+    }
+    LogLine(const LogLine&) = delete;
+    LogLine& operator=(const LogLine&) = delete;
+
+    template <typename T> LogLine& operator<<(const T& Value) {
+        Stream << Value;
+        return *this;
+    }
+
+private:
+    LogLevel LevelValue;
+    const char* TagValue;
+    std::ostringstream Stream;
+};
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((format(printf, 3, 4)))
+#endif
+inline void TraceLog(LogLevel Level, const char* Tag, const char* Format, ...) {
+    std::va_list Args;
+    va_start(Args, Format);
+    Logger::TraceLogArgs(Level, Tag, Format, Args);
+    va_end(Args);
+}
+
+inline LogLine TraceStream(LogLevel Level, const char* Tag) {
+    return LogLine(Level, Tag);
+}
+
+// Hashing utilities (FNV-1a 64 and SHA-256).
+uint64_t Fnv1a64(std::string_view Data);
+uint64_t Fnv1a64Bytes(const uint8_t* Data, size_t Size);
+std::string Sha256Hex(const uint8_t* Data, size_t Size);
+std::string FileSha256Hex(const std::string& Path, std::string* OutError = nullptr);
+
+// String utilities.
+std::string Trim(std::string_view Text);
+std::string ToLower(std::string_view Text);
+std::string FormatHex32(uint32_t Value);
+std::string FormatHex64(uint64_t Value);
+std::optional<uint64_t> ParseHexU64(std::string_view Text);
+std::vector<std::string> SplitWhitespace(std::string_view Text);
+
+// File & environment utilities.
+std::optional<std::string> ReadTextFile(const std::string& Path, std::string* OutError = nullptr);
+std::optional<std::vector<uint8_t>> ReadBinaryFile(const std::string& Path, std::string* OutError = nullptr);
+bool WriteTextFile(const std::string& Path, std::string_view Content, std::string* OutError = nullptr);
+bool WriteFileIfChanged(const std::string& Path, std::string_view Content, std::string* OutError = nullptr);
+std::string GetEnv(const char* Name, std::string_view Fallback = {});
+bool GetEnvFlag(const char* Name, bool Fallback = false);
+bool IsValidIpv4(std::string_view Address);
+bool IsValidUrl(std::string_view Url);
+
+// Byte-swap helpers.
+inline uint16_t ByteSwap16(uint16_t Value) {
+    return static_cast<uint16_t>((Value << 8) | (Value >> 8));
+}
+
+inline uint32_t ByteSwap32(uint32_t Value) {
+#if defined(_MSC_VER)
+    return _byteswap_ulong(Value);
+#else
+    return __builtin_bswap32(Value);
+#endif
+}
+
+inline uint64_t ByteSwap64(uint64_t Value) {
+#if defined(_MSC_VER)
+    return _byteswap_uint64(Value);
+#else
+    return __builtin_bswap64(Value);
+#endif
+}
+
+} // namespace SplatPortEngine::Utils

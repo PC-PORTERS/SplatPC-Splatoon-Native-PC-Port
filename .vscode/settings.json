@@ -1,0 +1,25 @@
+{
+    "cmake.sourceDirectory": "${workspaceFolder}/SplatPortEngine",
+    "cmake.buildDirectory": "${workspaceFolder}/build/splatport",
+    "cmake.configureOnOpen": false,
+    "clangd.arguments": [
+        "--compile-commands-dir=${workspaceFolder}/build/splatport",
+        "--background-index",
+        "--header-insertion=never"
+    ],
+    "C_Cpp.default.compileCommands": "${workspaceFolder}/build/splatport/compile_commands.json",
+    "C_Cpp.clang_format_style": "file",
+    "files.watcherExclude": {
+        "**/build/splatport/generated/Gambit/**": true,
+        "**/build/splatport/_deps/**": true,
+        "**/build/generated*/**": true,
+        "**/build/game*/**": true,
+        "**/build/deps-build/**": true,
+        "**/build/downloads/**": true
+    },
+    "search.exclude": {
+        "**/build/**": true,
+        "**/Game/content/**": true,
+        "**/Game/vulkan_cache/**": true
+    }
+}

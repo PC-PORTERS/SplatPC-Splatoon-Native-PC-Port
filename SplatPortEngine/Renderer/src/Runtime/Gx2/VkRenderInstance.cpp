@@ -1,0 +1,182 @@
+#include "Runtime/Gx2/RenderInternal.hpp"
+#include "Vulkan/VkImages.hpp"
+#include "Vulkan/VkSync.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+
+namespace SplatPortEngine::Renderer::Gx2::Internal {
+
+void ResetDynamicTrackingState(bool StreamoutOnlyFlag, const VkRect2D& Area);
+void ResetDynamicCaches();
+
+namespace InstanceDetail {
+bool Rendering{false};
+bool StreamoutOnly{false};
+FramebufferState ActiveFb{};
+VkRect2D RenderArea{};
+uint64_t DynamicSerial{0};
+uint64_t TrackingEpoch{0};
+VkPipeline BoundPipeline{VK_NULL_HANDLE};
+VkPipelineLayout BoundLayout{VK_NULL_HANDLE};
+
+int32_t BoundInstance{INT32_MIN};
+uint32_t BoundVertexCount{0};
+std::array<VkBuffer, 32> BoundVertexBuffers{};
+std::array<VkDeviceSize, 32> BoundVertexOffsets{};
+VkBuffer BoundIndexBuffer{VK_NULL_HANDLE};
+VkDeviceSize BoundIndexOffset{0};
+VkIndexType BoundIndexType{VK_INDEX_TYPE_MAX_ENUM};
+} // namespace InstanceDetail
+
+bool IsRenderingActive() {
+    return InstanceDetail::Rendering;
+}
+VkRect2D GetRenderArea() {
+    return InstanceDetail::RenderArea;
+}
+uint64_t CurrentTrackingEpoch() {
+    return InstanceDetail::TrackingEpoch;
+}
+uint64_t CurrentDynamicSerial() {
+    return InstanceDetail::DynamicSerial;
+}
+
+void ResetCommandTracking() {
+    ++InstanceDetail::TrackingEpoch;
+    InstanceDetail::DynamicSerial = Vulkan::GetRecordingSerial();
+    InstanceDetail::BoundPipeline = VK_NULL_HANDLE;
+    InstanceDetail::BoundLayout = VK_NULL_HANDLE;
+    InstanceDetail::BoundInstance = INT32_MIN;
+    InstanceDetail::BoundVertexCount = 0;
+    InstanceDetail::BoundIndexBuffer = VK_NULL_HANDLE;
+    ResetDynamicCaches();
+}
+
+void EndRendering() {
+    if (!InstanceDetail::Rendering) return;
+    VkCommandBuffer Cb = Vulkan::GetCommandBuffer();
+    QueryRenderingEnd(Cb);
+    vkCmdEndRendering(Cb);
+    InstanceDetail::Rendering = false;
+    Vulkan::NoteGpuWrite();
+}
+
+void BeforeSubmit() {
+    EndRendering();
+    InstanceDetail::DynamicSerial = 0;
+}
+
+bool EnsureRendering(bool StreamoutOnly) {
+    const auto& S = State();
+    if (!S.Framebuffer.Valid && !StreamoutOnly) return false;
+    if (InstanceDetail::Rendering && InstanceDetail::ActiveFb == S.Framebuffer &&
+        InstanceDetail::StreamoutOnly == StreamoutOnly) {
+        return true;
+    }
+    EndRendering();
+    if (InstanceDetail::StreamoutOnly != StreamoutOnly) ResetCommandTracking();
+
+    const auto& Fb = S.Framebuffer;
+    uint32_t W = UINT32_MAX, H = UINT32_MAX;
+    for (ColorTarget* T : Fb.Colors) {
+        if (!T) continue;
+        if (!(T->Img.Desc.Usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) return false;
+        W = std::min(W, T->Img.Desc.Width);
+        H = std::min(H, T->Img.Desc.Height);
+    }
+    if (Fb.Depth) {
+        W = std::min(W, Fb.Depth->Img.Desc.Width);
+        H = std::min(H, Fb.Depth->Img.Desc.Height);
+    }
+    if (W == UINT32_MAX && StreamoutOnly) W = H = 1u;
+    if (W == UINT32_MAX || !W || !H) return false;
+
+    VkCommandBuffer Cb = Vulkan::GetCommandBuffer();
+    if (InstanceDetail::DynamicSerial != Vulkan::GetRecordingSerial()) ResetCommandTracking();
+    Vulkan::BarrierIfDirty();
+
+    VkRenderingAttachmentInfo Colors[8]{};
+    for (unsigned I = 0; I < 8u; ++I) {
+        Colors[I].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        if (!Fb.Colors[I]) continue;
+        Vulkan::ImageViewDesc V{};
+        V.Type = VK_IMAGE_VIEW_TYPE_2D;
+        V.Format = Fb.Colors[I]->Fmt.Attachment;
+        Colors[I].imageView = Vulkan::GetImageView(Fb.Colors[I]->Img, V);
+        Colors[I].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        Colors[I].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        Colors[I].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    }
+    VkRenderingAttachmentInfo Depth{}, Stencil{};
+    Depth.sType = Stencil.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+    if (Fb.Depth) {
+        Vulkan::ImageViewDesc V{};
+        V.Type = VK_IMAGE_VIEW_TYPE_2D;
+        V.Aspect = Fb.Depth->Img.Aspect;
+        Depth.imageView = Vulkan::GetImageView(Fb.Depth->Img, V);
+        Depth.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        Depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        Depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        if (Fb.Depth->Stencil) Stencil = Depth;
+    }
+
+    VkRenderingInfo Info{};
+    Info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+    Info.renderArea = {{0, 0}, {W, H}};
+    Info.layerCount = 1;
+    Info.colorAttachmentCount = StreamoutOnly ? 0u : 8u;
+    Info.pColorAttachments = StreamoutOnly ? nullptr : Colors;
+    Info.pDepthAttachment = (Fb.Depth && !StreamoutOnly) ? &Depth : nullptr;
+    Info.pStencilAttachment = (Fb.Depth && Fb.Depth->Stencil && !StreamoutOnly) ? &Stencil : nullptr;
+
+    vkCmdBeginRendering(Cb, &Info);
+    InstanceDetail::Rendering = true;
+    InstanceDetail::StreamoutOnly = StreamoutOnly;
+    InstanceDetail::ActiveFb = Fb;
+    InstanceDetail::RenderArea = Info.renderArea;
+    ResetDynamicTrackingState(StreamoutOnly, Info.renderArea);
+    ++Counters().RenderingInstances;
+    QueryRenderingBegin(Cb);
+    return true;
+}
+
+void BindPushInstance(VkCommandBuffer Cb, VkPipelineLayout Layout, int32_t Instance) {
+    if (Layout != InstanceDetail::BoundLayout || Instance != InstanceDetail::BoundInstance) {
+        vkCmdPushConstants(Cb, Layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 4, &Instance);
+        InstanceDetail::BoundLayout = Layout;
+        InstanceDetail::BoundInstance = Instance;
+    }
+}
+
+void BindVertexStream(VkCommandBuffer Cb, uint32_t Count, const VkBuffer* Buffers, const VkDeviceSize* Offsets) {
+    if (!Count) return;
+    if (Count != InstanceDetail::BoundVertexCount ||
+        std::memcmp(Buffers, InstanceDetail::BoundVertexBuffers.data(), Count * sizeof(VkBuffer)) != 0 ||
+        std::memcmp(Offsets, InstanceDetail::BoundVertexOffsets.data(), Count * sizeof(VkDeviceSize)) != 0) {
+        vkCmdBindVertexBuffers(Cb, 0, Count, Buffers, Offsets);
+        InstanceDetail::BoundVertexCount = Count;
+        std::memcpy(InstanceDetail::BoundVertexBuffers.data(), Buffers, Count * sizeof(VkBuffer));
+        std::memcpy(InstanceDetail::BoundVertexOffsets.data(), Offsets, Count * sizeof(VkDeviceSize));
+    }
+}
+
+void BindIndexStream(VkCommandBuffer Cb, VkBuffer Buffer, VkDeviceSize Offset, VkIndexType Type) {
+    if (Buffer != InstanceDetail::BoundIndexBuffer || Offset != InstanceDetail::BoundIndexOffset ||
+        Type != InstanceDetail::BoundIndexType) {
+        vkCmdBindIndexBuffer(Cb, Buffer, Offset, Type);
+        InstanceDetail::BoundIndexBuffer = Buffer;
+        InstanceDetail::BoundIndexOffset = Offset;
+        InstanceDetail::BoundIndexType = Type;
+    }
+}
+
+void BindGraphicsPipelineCached(VkCommandBuffer Cb, VkPipeline Pipe) {
+    if (Pipe != InstanceDetail::BoundPipeline) {
+        vkCmdBindPipeline(Cb, VK_PIPELINE_BIND_POINT_GRAPHICS, Pipe);
+        InstanceDetail::BoundPipeline = Pipe;
+    }
+}
+
+} // namespace SplatPortEngine::Renderer::Gx2::Internal

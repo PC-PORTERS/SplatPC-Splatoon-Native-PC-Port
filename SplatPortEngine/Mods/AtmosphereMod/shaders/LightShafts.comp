@@ -1,0 +1,80 @@
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 10, rgba16f) uniform writeonly image2D outImage;
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy), size = imageSize(outImage);
+    if (any(greaterThanEqual(id, size))) return;
+    vec2 uv = (vec2(id) + 0.5) / vec2(size);
+    vec2 sunUv = projectDirection(p.sun.xyz);
+    float rays = 0.0;
+    if (p.sun.y > -0.02 && sunUv.x > -0.6 && sunUv.x < 1.6 && sunUv.y > -0.6 && sunUv.y < 1.6) {
+        int steps = int(p.exposure.w) <= 1 ? 24 : int(p.exposure.w) == 2 ? 40 : 56;
+        vec2 delta = (sunUv - uv) / float(steps);
+        float jitter = hash12(vec2(id) + p.clouds.z * 1.37);
+        vec2 q = uv + delta * jitter;
+        float weight = 1.0, total = 0.0;
+        for (int i = 0; i < steps; ++i) {
+            if (all(greaterThanEqual(q, vec2(0.0))) && all(lessThanEqual(q, vec2(1.0)))) {
+                float sky = skyMask(textureLod(sceneDepth, q, 0.0).r);
+                if (sky > 0.0) {
+                    vec3 d = normalize(worldDirection(viewDirection(q)));
+                    sky *= cloudsAt(d).a;
+                }
+                rays += sky * weight;
+            }
+            total += weight;
+            weight *= 0.965;
+            q += delta;
+        }
+        rays /= total;
+    }
+    float lit = 1.0, air = 0.0;
+    if (p.effects.x > 0.0 && p.sun.y > 0.03 && p.clouds.x > 0.03) {
+        float depth = textureLod(sceneDepth, uv, 0.0).r;
+        bool skyPixel = skyMask(depth) > 0.5;
+        vec3 vd = normalize(worldDirection(viewDirection(uv)));
+        float reach = skyPixel ? 14.0 : min(viewDistance(depth) * 0.0001, 14.0);
+        if (vd.y > 0.0) reach = min(reach, (cloudBottom - viewHeight) / vd.y);
+        if (reach > 0.05) {
+            const int steps = 14;
+            float jitter = hash12(vec2(id) * 0.73 + p.clouds.z * 2.11);
+            float sum = 0.0, total = 0.0, prev = 0.0;
+            vec3 L = p.sun.xyz;
+            for (int i = 0; i < steps; ++i) {
+                float tt = reach * pow((float(i) + jitter) / float(steps), 1.6);
+                float dt = tt - prev;
+                prev = tt;
+                vec3 q = vec3(vd.x * tt, viewHeight + vd.y * tt, vd.z * tt);
+                float t0 = max((cloudBottom - q.y) / L.y, 0.0), t1 = (cloudTop - q.y) / L.y;
+                float od = 0.0, sdt = (t1 - t0) / 5.0;
+                for (int k = 0; k < 5; ++k) {
+                    vec3 sq = q + L * (t0 + (float(k) + 0.5) * sdt);
+                    od += density(sq, saturate((sq.y - cloudBottom) / (cloudTop - cloudBottom)), false) * sdt;
+                }
+                for (int hI = 0; hI < 2; ++hI) {
+                    g_heroCenter = hI == 0 ? p.hero.yz : p.extra.yz;
+                    g_heroAmount = hI == 0 ? p.hero.x : p.extra.w;
+                    g_heroTurn = hI == 0 ? 0.0 : 2.4;
+                    if (g_heroAmount <= 0.0) continue;
+                    for (int k = 0; k < 6; ++k) {
+                        float hh = (1.6 + float(k) * 1.3) * p.hero.w;
+                        if (hh <= q.y) continue;
+                        vec3 sq = q + L * ((hh - q.y) / L.y);
+                        if (dot(sq.xz - g_heroCenter, sq.xz - g_heroCenter) < 42.0 * p.hero.w * p.hero.w)
+                            od += heroDensity(sq) * 1.3 * p.hero.w;
+                    }
+                }
+                float vis = exp(-38.0 * 0.35 * od);
+                sum += vis * dt;
+                total += dt;
+            }
+            lit = sum / max(total, 1e-4);
+            air = saturate(total / 14.0);
+        }
+    }
+    vec3 sunView = vec3(dot(vec3(p.cam0.x, p.cam1.x, p.cam2.x), p.sun.xyz),
+                        dot(vec3(p.cam0.y, p.cam1.y, p.cam2.y), p.sun.xyz),
+                        dot(vec3(p.cam0.z, p.cam1.z, p.cam2.z), p.sun.xyz));
+    vec2 sunRadius = 0.0047 * p.proj.xy * 0.5 / max(-sunView.z, 0.05);
+    float visibility = sunDiscVisibility(sunUv, sunRadius) * cloudsAt(normalize(p.sun.xyz)).a;
+    imageStore(outImage, id, vec4(rays, lit, air, visibility));
+}

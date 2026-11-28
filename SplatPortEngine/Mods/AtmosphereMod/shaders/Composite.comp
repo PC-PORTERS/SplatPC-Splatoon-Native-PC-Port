@@ -1,0 +1,496 @@
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 10, rgba16f) uniform writeonly image2D outImage;
+layout(binding = 13) uniform sampler2D raysTexture;
+layout(binding = 14) uniform sampler2D aoTexture;
+layout(binding = 15) uniform sampler2D bloom0;
+layout(binding = 16) uniform sampler2D bloom1;
+layout(binding = 17) uniform sampler2D bloom2;
+layout(binding = 18) uniform sampler2D bloom3;
+layout(binding = 19) uniform sampler2D bloom4;
+layout(binding = 20) uniform sampler2D toneCurve;
+layout(binding = 12, r32ui) uniform uimage2D lookHistogram;
+
+vec3 whiteBalance(vec3 t) { return mix(t, luminance(t) * vec3(1.08, 0.96, 0.78), 0.6); }
+vec3 skyReflection(vec3 d) {
+    d.y = max(d.y, 0.02);
+    d = normalize(d);
+    vec3 sunE = sunIlluminance(), moonE = moonIlluminance();
+    vec3 sky = skyView(d, false) * sunE + skyView(d, true) * moonE;
+    float zenith = luminance(skyView(vec3(0.0, 1.0, 0.0), false) * sunE);
+    float scale = p.exposure.x * clamp(pow(p.exposure.y / max(zenith, 1e-7), 0.42), 1.0, 40.0);
+    vec4 cl = cloudsAt(d);
+    vec3 night = (vec3(0.0026, 0.0038, 0.0085) + cityGlow(d) * 0.35) / scale;
+    vec3 c = (sky + night) * cl.a * scale + exposedCloud(cl.rgb, scale);
+    return c / (1.0 + c);
+}
+vec3 wetReflection(vec3 at, vec3 n, vec3 fallback, float roughness) {
+    vec3 direction = reflect(normalize(at - eye()), n), q = at + n * 0.35;
+    float stride = 1.5;
+    int steps = int(p.exposure.w) <= 1 ? 10 : int(p.exposure.w) == 2 ? 18 : 28;
+    for (int i = 0; i < steps; ++i) {
+        q += direction * stride;
+        stride *= 1.22;
+        vec2 uv = projectDirection(q - eye());
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
+        float d = textureLod(sceneDepth, uv, 0.0).r;
+        float z = -dot(vec3(p.cam0.z, p.cam1.z, p.cam2.z), q - eye());
+        float diff = z - viewDistance(d);
+        if (skyMask(d) < 0.5 && diff > 0.0 && diff < max(1.5, stride * 0.6)) {
+            float edge = smoothstep(0.0, 0.08, min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y)));
+            vec3 hit = textureLod(sceneColor, uv, 0.0).rgb;
+            if (p.cloudControl.w > 0.5) hit = linearColor(max(hit, vec3(0.0)));
+            vec2 radius = min(vec2(0.025), roughness * roughness * length(q - at) * p.proj.xy * 0.5 / max(z, p.proj.z));
+            if (max(radius.x * p.target.x, radius.y * p.target.y) > 0.75) {
+                vec3 sum = hit * 2.0;
+                float weight = 2.0;
+                const vec2 offsets[4] = vec2[4](vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1));
+                for (int k = 0; k < 4; ++k) {
+                    vec2 tap = uv + offsets[k] * radius;
+                    if (any(lessThan(tap, vec2(0.0))) || any(greaterThan(tap, vec2(1.0)))) continue;
+                    float td = textureLod(sceneDepth, tap, 0.0).r;
+                    if (skyMask(td) > 0.5 || abs(viewDistance(td) - viewDistance(d)) > max(2.0, viewDistance(d) * 0.04)) continue;
+                    vec3 tapCol = textureLod(sceneColor, tap, 0.0).rgb;
+                    if (p.cloudControl.w > 0.5) tapCol = linearColor(max(tapCol, vec3(0.0)));
+                    sum += tapCol;
+                    weight += 1.0;
+                }
+                hit = sum / weight;
+            }
+            return mix(fallback, hit, edge);
+        }
+    }
+    return fallback;
+}
+vec2 coverUv(vec3 at) { return (at.xz + at.y * vec2(18.0, 5.0) / 140.0 - p.cover.xy) * p.cover.zw; }
+float coverHeight(vec3 at) {
+    vec2 uv = coverUv(at);
+    if (p.cover.z <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return -100000.0;
+    return textureLod(rainCover, uv, 0.0).r;
+}
+vec2 rippleNormal(vec2 xz, float t) {
+    vec2 n = vec2(0.0);
+    for (int k = 0; k < 3; ++k) {
+        vec2 g = xz * 0.6 + float(k) * vec2(0.37, 0.61);
+        vec2 cell = floor(g), f = fract(g) - 0.5;
+        float h = hash12(cell + float(k) * 7.0);
+        vec2 c = (vec2(hash12(cell + 3.1), hash12(cell + 5.7)) - 0.5) * 0.5;
+        float life = fract(t * (0.8 + 0.4 * h) + h);
+        vec2 dv = f - c;
+        float r = length(dv), radius = life * 0.42;
+        float ring = sin((r - radius) * 55.0) * exp(-pow((r - radius) * 12.0, 2.0)) * (1.0 - life) * (1.0 - life);
+        n += (r > 1e-4 ? dv / r : vec2(0.0)) * ring;
+    }
+    return n;
+}
+vec4 srcSample(vec2 uv) {
+    vec4 s = textureLod(sceneColor, uv, 0.0);
+    if (p.cloudControl.w > 0.5) s.rgb = linearColor(max(s.rgb, vec3(0.0)));
+    return s;
+}
+vec3 srcColor(vec2 uv) { return srcSample(uv).rgb; }
+float srcLuma(vec2 uv) { return sqrt(luminance(srcColor(uv))); }
+vec3 fxaa(vec2 uv, vec2 px) {
+    float lM = srcLuma(uv), lN = srcLuma(uv + vec2(0.0, -px.y)), lS = srcLuma(uv + vec2(0.0, px.y));
+    float lW = srcLuma(uv + vec2(-px.x, 0.0)), lE = srcLuma(uv + vec2(px.x, 0.0));
+    float lo = min(lM, min(min(lN, lS), min(lW, lE))), hi = max(lM, max(max(lN, lS), max(lW, lE)));
+    float range = hi - lo;
+    if (range < max(0.0312, hi * 0.125)) return srcColor(uv);
+    float lNW = srcLuma(uv + vec2(-px.x, -px.y)), lNE = srcLuma(uv + vec2(px.x, -px.y));
+    float lSW = srcLuma(uv + vec2(-px.x, px.y)), lSE = srcLuma(uv + vec2(px.x, px.y));
+    float edgeH = abs(lNW + lNE - 2.0 * lN) + 2.0 * abs(lW + lE - 2.0 * lM) + abs(lSW + lSE - 2.0 * lS);
+    float edgeV = abs(lNW + lSW - 2.0 * lW) + 2.0 * abs(lN + lS - 2.0 * lM) + abs(lNE + lSE - 2.0 * lE);
+    bool horizontal = edgeH >= edgeV;
+    float l1 = horizontal ? lN : lW, l2 = horizontal ? lS : lE;
+    float g1 = abs(l1 - lM), g2 = abs(l2 - lM);
+    bool steeper1 = g1 >= g2;
+    float gradient = 0.25 * max(g1, g2);
+    float stepLen = horizontal ? px.y : px.x;
+    float lAvg;
+    if (steeper1) {
+        stepLen = -stepLen;
+        lAvg = 0.5 * (l1 + lM);
+    } else
+        lAvg = 0.5 * (l2 + lM);
+    vec2 cur = uv;
+    if (horizontal) cur.y += stepLen * 0.5;
+    else cur.x += stepLen * 0.5;
+    vec2 off = horizontal ? vec2(px.x, 0.0) : vec2(0.0, px.y);
+    vec2 a = cur - off, b = cur + off;
+    float ea = srcLuma(a) - lAvg, eb = srcLuma(b) - lAvg;
+    bool da = abs(ea) >= gradient, db = abs(eb) >= gradient;
+    const float quality[10] = float[10](1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0);
+    for (int i = 0; i < 10 && !(da && db); ++i) {
+        if (!da) {
+            a -= off * quality[i];
+            ea = srcLuma(a) - lAvg;
+            da = abs(ea) >= gradient;
+        }
+        if (!db) {
+            b += off * quality[i];
+            eb = srcLuma(b) - lAvg;
+            db = abs(eb) >= gradient;
+        }
+    }
+    float distA = horizontal ? uv.x - a.x : uv.y - a.y, distB = horizontal ? b.x - uv.x : b.y - uv.y;
+    bool closerA = distA < distB;
+    float dist = min(distA, distB), len = distA + distB;
+    bool smaller = lM < lAvg;
+    bool correct = ((closerA ? ea : eb) < 0.0) != smaller;
+    float edgeOffset = correct ? -dist / len + 0.5 : 0.0;
+    float sub = saturate(abs((2.0 * (lN + lS + lW + lE) + lNW + lNE + lSW + lSE) / 12.0 - lM) / range);
+    sub = sub * sub * (3.0 - 2.0 * sub);
+    float finalOffset = max(edgeOffset, sub * sub * 0.75);
+    vec2 f = uv;
+    if (horizontal) f.y += finalOffset * stepLen;
+    else f.x += finalOffset * stepLen;
+    return srcColor(f);
+}
+
+const float lookDayCurve[33] = float[33](
+    0.00000, 0.08241, 0.11859, 0.14616, 0.16922, 0.18762, 0.20472, 0.22114, 0.23833, 0.25509, 0.27385,
+    0.29602, 0.31465, 0.33524, 0.35658, 0.38368, 0.42691, 0.50071, 0.58045, 0.69156, 0.76062, 0.79674,
+    0.81919, 0.83790, 0.85961, 0.88044, 0.89582, 0.91264, 0.93378, 0.95694, 0.97268, 0.98396, 1.00000);
+const mat2 lookDayChroma = mat2(0.52250, 0.04232, 0.04232, 0.59961);
+const vec4 lookDayMean = vec4(0.01421, -0.01740, -0.00165, 0.00298);
+const float lookGoldenCurve[33] = float[33](
+    0.00235, 0.08044, 0.10803, 0.13844, 0.17300, 0.20076, 0.23036, 0.25815, 0.28947, 0.31936, 0.33954,
+    0.35611, 0.37086, 0.38863, 0.41233, 0.43999, 0.47878, 0.55911, 0.68317, 0.76862, 0.82795, 0.86484,
+    0.89491, 0.92328, 0.94431, 0.95652, 0.96616, 0.97030, 0.97324, 0.97588, 0.98371, 0.99187, 1.00000);
+const mat2 lookGoldenChroma = mat2(0.48099, 0.08162, 0.08162, 0.62302);
+const vec4 lookGoldenMean = vec4(-0.05220, 0.06125, -0.06529, 0.06482);
+
+vec3 lookExact(vec3 s, bool golden) {
+    float y = dot(s, vec3(0.299, 0.587, 0.114));
+    float cb = dot(s, vec3(-0.168736, -0.331264, 0.5)), cr = dot(s, vec3(0.5, -0.418688, -0.081312));
+    float f = saturate(y) * 32.0;
+    int i = min(int(f), 31);
+    float y2 = p.look.y > 0.0 ? textureLod(toneCurve, vec2(saturate(y) * (255.0 / 256.0) + 0.5 / 256.0, 0.5), 0.0).r
+             : golden         ? mix(lookGoldenCurve[i], lookGoldenCurve[i + 1], f - float(i))
+                              : mix(lookDayCurve[i], lookDayCurve[i + 1], f - float(i));
+    float depthGamma = golden ? 1.16 : 1.07;
+    y2 = pow(max(y2, 0.0) / 0.85, depthGamma) * 0.85;
+    float knee = 0.45, roll = golden ? 0.92 : 0.84;
+    if (y2 > knee) y2 = knee + (y2 - knee) * roll;
+    vec4 m = golden ? lookGoldenMean : lookDayMean;
+    vec2 ch = (golden ? lookGoldenChroma : lookDayChroma) * (vec2(cb, cr) - m.xy) + (golden ? m.xy : m.zw);
+    {
+        float dang = abs(mod(atan(cr, cb) + 3.0 + PI, 2.0 * PI) - PI);
+        float hueYG = 1.0 - smoothstep(0.0, 0.35, dang);
+        float chroma = length(vec2(cb, cr));
+        float k = 1.0 - 0.28 * hueYG * smoothstep(0.08, 0.2, chroma) * (golden ? 0.3 : 1.0);
+        cb *= k;
+        cr *= k;
+    }
+    if (!golden) ch = (golden ? lookGoldenChroma : lookDayChroma) * vec2(cb, cr);
+    ch = mix(vec2(cb, cr), ch, 0.9) * (golden ? 0.8 : 1.02);
+    return saturate(vec3(y2 + 1.402 * ch.y, y2 - 0.344136 * ch.x - 0.714136 * ch.y, y2 + 1.772 * ch.x));
+}
+float aoAt(vec2 uv, float viewZ) {
+    vec2 t = 1.0 / vec2(textureSize(aoTexture, 0));
+    float sum = 0.0, weight = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        vec2 o = (vec2(i & 1, i >> 1) - 0.5) * t * 1.5;
+        vec2 s = textureLod(aoTexture, uv + o, 0.0).rg;
+        float w = 1.0 / (0.02 + abs(s.g - viewZ) / max(viewZ, 1.0) * 40.0);
+        sum += s.r * w;
+        weight += w;
+    }
+    return sum / max(weight, 1e-4);
+}
+float screenRainStreaks(vec2 uv, float t, float rain) {
+    if (rain <= 0.01) return 0.0;
+    float streaks = 0.0;
+    for (int layer = 0; layer < 2; ++layer) {
+        vec2 scale = layer == 0 ? vec2(90.0, 8.0) : vec2(150.0, 12.0);
+        vec2 q = uv * scale + vec2(uv.y * (1.8 + 0.5 * float(layer)), t * (9.5 + 3.0 * float(layer)));
+        vec2 cell = floor(q), f = fract(q);
+        float h = hash12(cell + float(layer) * 37.0);
+        if (h > 1.0 - 0.35 * rain) {
+            float x = hash12(cell + 9.1) * 0.6 + 0.2;
+            float dx = abs(f.x - x) * scale.x / 2.5;
+            float dy = smoothstep(0.0, 0.25, f.y) * (1.0 - smoothstep(0.65, 1.0, f.y));
+            streaks += exp(-dx * dx) * dy * (layer == 0 ? 0.09 : 0.05);
+        }
+    }
+    return streaks * rain;
+}
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy), size = imageSize(outImage);
+    if (any(greaterThanEqual(id, size))) return;
+    vec2 uv = (vec2(id) + 0.5) / vec2(size), px = 1.0 / vec2(size);
+    if (p.sway.w > 0.0) {
+        vec2 q = (uv - 0.5) * vec2(float(size.x) / float(size.y), 1.0);
+        float cr = cos(p.sway.z), sr = sin(p.sway.z);
+        q = vec2(cr * q.x - sr * q.y, sr * q.x + cr * q.y) / p.sway.w;
+        uv = q / vec2(float(size.x) / float(size.y), 1.0) + 0.5 + p.sway.xy;
+    }
+    vec4 source = srcSample(uv);
+    vec3 a = srcColor(uv + vec2(0.0, -px.y));
+    vec3 b = srcColor(uv + vec2(-px.x, 0.0));
+    vec3 c = p.post.x > 0.0 ? fxaa(uv, px) : source.rgb;
+    vec3 e = srcColor(uv + vec2(px.x, 0.0));
+    vec3 f = srcColor(uv + vec2(0.0, px.y));
+    vec3 mn = min(min(min(a, b), min(c, e)), f), mx = max(max(max(a, b), max(c, e)), f);
+    vec3 amp = sqrt(saturate(min(mn, 1.0 - mx) / max(mx, vec3(1e-4))));
+    vec3 wgt = -amp / mix(8.0, 5.0, 0.55) * (p.post.x > 0.0 ? 0.18 : 0.6) * p.gradeTools.w;
+    c = max((c + (a + b + e + f) * wgt) / (1.0 + 4.0 * wgt), vec3(0.0));
+    if (p.post.z > 0.0) {
+        vec2 dir = uv - 0.5;
+        vec2 shift = dir * dot(dir, dir) * p.post.z;
+        c.r = mix(c.r, srcColor(uv + shift).r, 0.85);
+        c.b = mix(c.b, srcColor(uv - shift).b, 0.85);
+    }
+    bool depthValid = hasDepthBuffer();
+    float d = depthValid ? textureLod(sceneDepth, uv, 0.0).r : 0.5;
+    bool sky = depthValid ? (skyMask(d) > 0.5) : false;
+    if (depthValid && sky && p.cloudControl.y > 0.5) {
+        vec3 outRgb = p.cloudControl.w > 0.5 ? displayColor(saturate(source.rgb)) : source.rgb;
+        imageStore(outImage, id, vec4(outRgb, source.a));
+        return;
+    }
+    if (!sky && p.look.x > 0.0) {
+        float around = 0.0;
+        for (int k = 0; k < 8; ++k) {
+            float ang = float(k) * 0.785398;
+            around += luminance(srcColor(uv + vec2(cos(ang), sin(ang)) * px * 3.0));
+        }
+        around /= 8.0;
+        float yc = luminance(c);
+        float detail = clamp(yc - around, -0.12, 0.12);
+        c *= 1.0 + detail * 0.3 * p.cloudControl.z / max(yc, 0.04) * smoothstep(0.02, 0.15, yc);
+    }
+    float aoVis = 1.0;
+    if (depthValid && !sky && p.depthRange.w > 0.0) {
+        aoVis = aoAt(uv, viewDistance(d));
+        float y = luminance(c);
+        c *= mix(1.0, aoVis, p.depthRange.w * (1.0 - 0.6 * saturate(y * 1.5)));
+    }
+    if (depthValid && !sky && p.look.x > 0.0) {
+        float dist = viewDistance(d);
+        vec3 wp = worldPoint(uv, d);
+        float n1 = textureLod(detailNoise, wp * 0.021, 0.0).r;
+        float n2 = textureLod(shapeNoise, wp * 0.0042, 0.0).g;
+        float fade = 1.0 - smoothstep(600.0, 2500.0, dist);
+        float crevice = saturate((1.0 - aoVis) * 2.2) * smoothstep(0.35, 0.75, n1);
+        float blotch = (n2 - 0.5) * 0.16 + (n1 - 0.5) * 0.06;
+        vec3 dirt = vec3(0.86, 0.80, 0.70);
+        c *= mix(vec3(1.0), dirt, crevice * 0.55 * fade);
+        c *= 1.0 + blotch * fade * (1.0 - smoothstep(0.6, 1.2, luminance(c)));
+    }
+    if (depthValid && ((p.look.x > 0.0 && p.look.w > 0.0) || p.cinema.x > 0.0)) {
+        float dist = sky ? 1e5 : viewDistance(d);
+        float coc = p.look.x > 0.0 ? smoothstep(900.0, 4500.0, dist) * p.look.w : 0.0;
+        if (p.cinema.x > 0.0) {
+            float focus = viewDistance(textureLod(sceneDepth, vec2(0.5, 0.58), 0.0).r);
+            coc = max(coc, p.cinema.x * saturate(abs(dist - focus) / max(focus, 1.0)));
+        }
+        if (coc > 0.3) {
+            vec3 sharp = srcColor(uv), blur = vec3(0.0);
+            for (int k = 0; k < 8; ++k) {
+                float ang = float(k) * 0.785398 + 0.39;
+                blur += srcColor(uv + vec2(cos(ang), sin(ang)) * px * coc);
+                blur += srcColor(uv + vec2(cos(ang + 0.39), sin(ang + 0.39)) * px * coc * 0.5);
+            }
+            blur = (blur / 16.0) * 0.75 + sharp * 0.25;
+            c = max(c + (blur - sharp), vec3(0.0));
+        }
+    }
+    float wet = p.effects.y;
+    vec3 at = vec3(0.0), n = vec3(0.0, 1.0, 0.0);
+    float surfaceFootprint = 0.0;
+    if (depthValid && !sky) {
+        at = worldPoint(uv, d);
+        vec2 dp = 1.0 / vec2(textureSize(sceneDepth, 0));
+        float zl = textureLod(sceneDepth, uv - vec2(dp.x, 0.0), 0.0).r;
+        float zr = textureLod(sceneDepth, uv + vec2(dp.x, 0.0), 0.0).r;
+        float zu = textureLod(sceneDepth, uv - vec2(0.0, dp.y), 0.0).r;
+        float zd = textureLod(sceneDepth, uv + vec2(0.0, dp.y), 0.0).r;
+        vec3 dx = abs(zl - d) < abs(zr - d) ? at - worldPoint(uv - vec2(dp.x, 0.0), zl) : worldPoint(uv + vec2(dp.x, 0.0), zr) - at;
+        vec3 dy = abs(zu - d) < abs(zd - d) ? at - worldPoint(uv - vec2(0.0, dp.y), zu) : worldPoint(uv + vec2(0.0, dp.y), zd) - at;
+        surfaceFootprint = max(length(dx), length(dy));
+        n = cross(dy, dx);
+        n = dot(n, n) > 1e-12 ? normalize(n) : vec3(0.0, 1.0, 0.0);
+        if (dot(n, eye() - at) < 0.0) n = -n;
+    }
+    if (depthValid && !sky && p.look.x > 0.0 && p.sun.y > 0.02 && p.wind.w > 0.05) {
+        float lit = dot(n, p.sun.xyz);
+        if (lit > 0.0) {
+            float dist0 = viewDistance(d);
+            float stepLen = clamp(dist0 * 0.004, 0.25, 2.0);
+            float noise = hash12(vec2(id) + p.clouds.z * 3.1);
+            float shadow = 0.0;
+            for (int k = 1; k <= 14; ++k) {
+                vec3 q = at + n * 0.15 + p.sun.xyz * stepLen * (float(k) + noise);
+                vec2 quv = projectDirection(q - eye());
+                if (any(lessThan(quv, vec2(0.0))) || any(greaterThan(quv, vec2(1.0)))) break;
+                float sd = textureLod(sceneDepth, quv, 0.0).r;
+                if (skyMask(sd) > 0.5) continue;
+                float rayZ = -dot(vec3(p.cam0.z, p.cam1.z, p.cam2.z), q - eye());
+                float diff = rayZ - viewDistance(sd);
+                if (diff > 0.05 && diff < stepLen * 6.0) {
+                    shadow = 1.0 - float(k) / 16.0;
+                    break;
+                }
+            }
+            float daylight = smoothstep(0.02, 0.2, p.sun.y) * p.wind.w;
+            c *= 1.0 - shadow * 0.6 * daylight * saturate(lit * 3.0) * (1.0 - smoothstep(400.0, 1200.0, dist0));
+        }
+    }
+    if (depthValid && !sky && p.look.x > 0.0 && wet < 0.6) {
+        float floorish = smoothstep(0.75, 0.95, n.y);
+        if (floorish > 0.0) {
+            vec3 view = normalize(at - eye());
+            float cosv = max(dot(n, -view), 0.0);
+            float fres = 0.04 + 0.96 * pow(1.0 - cosv, 5.0);
+            vec3 r = reflect(view, n);
+            float dry = floorish * (1.0 - wet / 0.6);
+            vec3 sunCol = whiteBalance(transmittance(Rg + viewHeight, max(p.sun.y, 0.0))) * sunIlluminance() * p.wind.w;
+            c += sunCol * pow(saturate(dot(r, p.sun.xyz)), 32.0) * fres * 0.45 * dry;
+        }
+    }
+    if (depthValid && wet > 0.001 && !sky) {
+        float roof = coverHeight(at);
+        float exposed = roof > -99999.0 ? step(roof - 1.5, at.y) : 1.0;
+        float puddleNoise = textureLod(shapeNoise, vec3(at.xz * 0.004, 0.5), 0.0).r * 0.7 +
+                            textureLod(detailNoise, vec3(at.xz * 0.03, 0.3), 0.0).g * 0.3;
+        float puddle = smoothstep(0.66, 0.72, puddleNoise + wet * 0.04) * wet;
+        float albedo = luminance(c);
+        float w = wet * exposed * smoothstep(0.6, 0.9, n.y) * mix(1.0, 0.55, smoothstep(0.25, 0.6, albedo));
+        if (w > 0.001) {
+            float t = p.sun.w;
+            vec2 ripple = rippleNormal(at.xz, t) * p.clouds.y;
+            vec2 grain = vec2(textureLod(detailNoise, vec3(at.xz * 0.35, 0.6), 0.0).r,
+                              textureLod(detailNoise, vec3(at.xz * 0.35 + 0.37, 0.2), 0.0).g) - 0.5;
+            float rough = mix(0.45, 0.06, puddle);
+            vec3 nn = wetSurfaceNormal(n, grain, ripple, puddle, surfaceFootprint);
+            vec3 view = normalize(at - eye());
+            float cosv = max(dot(nn, -view), 0.0);
+            float fresnel = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
+            fresnel *= mix(0.45, 1.0, puddle);
+            vec3 reflection = wetReflection(at, nn, skyReflection(reflect(view, nn)), rough);
+            vec3 soaked = c * c * 1.8;
+            c = mix(c, mix(c * 0.72, soaked, 0.35), w);
+            float amount = wetReflectionAmount(w, fresnel, puddle);
+            c = mix(c, reflection, amount);
+            vec3 sunCol = whiteBalance(transmittance(Rg + viewHeight, max(p.sun.y, 0.0))) * sunIlluminance() * p.wind.w;
+            float spec = pow(saturate(dot(reflect(view, nn), p.sun.xyz)), mix(60.0, 700.0, puddle));
+            c += sunCol * spec * w * fresnel * mix(1.2, 5.0, puddle);
+        }
+    } else if (!depthValid && p.clouds.y > 0.01) {
+        c += vec3(0.42, 0.50, 0.62) * screenRainStreaks(uv, p.sun.w, p.clouds.y);
+    }
+    float warm = saturate(1.0 - p.sun.y * 3.0) * smoothstep(-0.1, 0.02, p.sun.y);
+    vec3 rays = depthValid ? textureLod(raysTexture, uv, 0.0).rgb : vec3(0.0, 1.0, 0.0);
+    vec3 sunColor = whiteBalance(transmittance(Rg + viewHeight, max(p.sun.y, 0.0))) * sunIlluminance() * p.wind.w;
+    if (depthValid && p.effects.x > 0.0) {
+        float toward = pow(saturate(dot(normalize(worldDirection(viewDirection(uv))), p.sun.xyz)),
+                           mix(8.0, 3.0, saturate(p.extra.x / 1.5)));
+        vec3 sunThrough = whiteBalance(transmittance(Rg + viewHeight, max(p.sun.y, 0.0))) * sunIlluminance();
+        vec3 shafts = sunThrough * rays.r * rays.r * toward * p.effects.x * (0.2 + 2.2 * warm) * (1.0 + p.extra.x);
+        float distance = sky ? 6000.0 : length(at - eye());
+        float broken = saturate(p.extra.x / 1.5);
+        if (sky && broken > 0.0) {
+            float fan = pow(saturate(dot(normalize(worldDirection(viewDirection(uv))), p.sun.xyz)), 2.0);
+            float k = fan * broken * p.effects.x * 2.0;
+            c *= max(1.0 + (rays.r * rays.r * 1.1 - (1.0 - rays.r) * 0.45) * k, 0.4);
+        }
+        if (p.clouds.x > 0.03) {
+            float cosV = dot(normalize(worldDirection(viewDirection(uv))), p.sun.xyz);
+            float forward = hgPhase(cosV, 0.72) / hgPhase(1.0, 0.72);
+            float beams = (rays.g - 0.55) * rays.b * p.effects.x * (0.5 + broken) * (0.35 + 4.0 * forward) * (1.0 + 1.5 * warm);
+            c *= max(1.0 + beams * 1.6, 0.35);
+        }
+        c += shafts * airOpacity(distance, mix(0.000003, 0.000018, warm) + p.picture.w * 0.00009) * (1.0 - c * 0.5);
+    }
+    vec3 vdir = normalize(worldDirection(viewDirection(uv)));
+    float golden = saturate(1.0 - p.sun.y * 4.5) * smoothstep(-0.12, 0.0, p.sun.y);
+    if (depthValid && !sky && p.taa.z < 0.5) {
+        float dist = length(at - eye());
+        float density = mix(0.000003, 0.000018, golden) * (1.0 + 1.5 * p.clouds.y);
+        float cosS = dot(vdir, p.sun.xyz);
+        float towardSun = pow(saturate(cosS), 4.0);
+        float haze = airOpacity(dist, density * (1.0 + 2.5 * golden * towardSun));
+        vec3 ambientAir = skyReflection(normalize(vec3(vdir.x, 0.12, vdir.z)));
+        vec3 sunAir = sunColor * (hgPhase(cosS, 0.72) * 3.0 + hgPhase(cosS, 0.92) * 3.0 * golden + 0.04) * (0.3 + 0.7 * rays.r);
+        c = mix(c, ambientAir * mix(0.8, 0.45, golden) + sunAir, haze * 0.6);
+    }
+    vec2 sunUv = projectDirection(p.sun.xyz);
+    if (depthValid && golden > 0.0 && p.effects.x > 0.0 && sunUv.x > -0.9 && sunUv.x < 1.9 && sunUv.y > -0.9 && sunUv.y < 1.9) {
+        float vis = textureLod(raysTexture, vec2(0.5), 0.0).a;
+        vec2 aspect = vec2(p.target.x / p.target.y, 1.0);
+        vec2 dv = (uv - sunUv) * aspect;
+        float r = length(dv), ang = atan(dv.y, dv.x);
+        float veil = exp(-r * 18.0) * 0.08 + exp(-r * 55.0) * 0.3;
+        float star = pow(abs(cos(ang * 3.0 + 0.4)), 80.0) * exp(-r * 6.0) * 0.9 +
+                     pow(abs(cos(ang * 5.0 + 1.1)), 160.0) * exp(-r * 9.0) * 0.5;
+        vec3 lightNow = sunColor * vis * golden;
+        c += lightNow * (veil + star) * 1.1;
+        const float gpos[4] = float[4](0.35, 0.7, 1.15, 1.6);
+        const float gsize[4] = float[4](0.045, 0.085, 0.03, 0.13);
+        const vec3 gtint[4] = vec3[4](vec3(1.0, 0.7, 0.35), vec3(0.45, 0.8, 1.0), vec3(1.0, 0.9, 0.6), vec3(0.6, 0.45, 1.0));
+        for (int k = 0; k < 4; ++k) {
+            vec2 gp = sunUv + (vec2(0.5) - sunUv) * gpos[k];
+            float gd = length((uv - gp) * aspect);
+            float ghost = (1.0 - smoothstep(gsize[k] * 0.55, gsize[k], gd)) *
+                          (0.5 + 0.5 * smoothstep(gsize[k] * 0.5, gsize[k], gd));
+            c += lightNow * gtint[k] * ghost * 0.05;
+        }
+    }
+    if (depthValid && p.picture.w > 0.0) {
+        float dist = sky ? 6000.0 : length(at - eye());
+        vec3 at2 = eye() + vdir * dist;
+        float h0 = max(eye().y, 0.0), h1 = max(at2.y, 0.0);
+        const float H = 60.0;
+        float dh = h1 - h0;
+        float integral = abs(dh) > 0.01 ? H * (exp(-h0 / H) - exp(-h1 / H)) / dh : exp(-h0 / H);
+        float optical = p.picture.w * 0.004 * max(dist - 120.0, 0.0) * integral;
+        float fogT = exp(-optical);
+        float cosS = dot(vdir, p.sun.xyz);
+        vec3 fogSun = whiteBalance(transmittance(Rg + viewHeight, max(p.sun.y, 0.0))) * sunIlluminance() * p.wind.w *
+                      (hgPhase(cosS, 0.6) * 2.5 + 0.08) * (0.35 + 0.65 * rays.r);
+        vec3 fogSky = skyReflection(normalize(vec3(vdir.x, 0.15, vdir.z))) * 0.75;
+        c = c * fogT + (fogSky + fogSun) * (1.0 - fogT);
+    }
+    if (p.depthRange.z > 0.0) {
+        vec3 bright = textureLod(bloom0, uv, 0.0).rgb;
+        c += bright * p.depthRange.z * 0.45 * (1.0 + 1.8 * golden);
+    }
+    float night = 1.0 - smoothstep(-0.12, 0.05, p.sun.y);
+    c = max(c, vec3(0.0));
+    vec3 graded = 0.18 * pow(c / 0.18 + 1e-5, vec3(1.12));
+    graded = mix(c, graded, saturate(1.0 - luminance(c)));
+    float y = luminance(graded);
+    float sat = (max(graded.r, max(graded.g, graded.b)) - min(graded.r, min(graded.g, graded.b))) /
+                max(max(graded.r, max(graded.g, graded.b)), 1e-4);
+    graded = mix(vec3(y), graded, 1.0 + 0.34 * (1.0 - sat) + 0.06);
+    vec3 shadowTint = mix(mix(vec3(0.99, 1.0, 1.02), vec3(0.95, 0.98, 1.05), warm), vec3(0.93, 0.97, 1.08), night);
+    vec3 lightTint = mix(vec3(1.01, 1.0, 0.99), vec3(1.06, 1.0, 0.93), warm);
+    graded *= mix(shadowTint, lightTint, smoothstep(0.05, 0.6, y));
+    float vig = 1.0 - mix(0.03, 0.14, warm) * pow(saturate(length((uv - 0.5) * vec2(1.0, 0.8)) * 1.35), 2.4);
+    vig *= 1.0 - p.cinema.y * 0.5 * pow(saturate(length((uv - 0.5) * vec2(1.0, 0.8)) * 1.35), 2.0);
+    c = graded * vig;
+    if (p.look.x > 0.0) {
+        vec3 s = displayColor(saturate(c));
+        if (p.look.y > 0.0 && (id.x & 3) == 0 && (id.y & 3) == 0 && !(uv.y < 0.17 && uv.x > 0.6))
+            imageAtomicAdd(lookHistogram, ivec2(min(int(dot(s, vec3(0.299, 0.587, 0.114)) * 128.0), 127), 0), 1u);
+        vec3 graded2 = mix(lookExact(s, false), lookExact(s, true), golden);
+        float strength = p.look.x * smoothstep(-0.12, 0.04, p.sun.y);
+        c = linearColor(mix(s, graded2, strength));
+    }
+    c += vec3(0.75, 0.8, 1.0) * p.storm.x * 0.08;
+    c *= exp2(p.picture.z);
+    c = 0.18 * pow(max(c, vec3(0.0)) / 0.18 + 1e-6, vec3(p.picture.y));
+    c = max(mix(vec3(luminance(c)), c, p.picture.x), vec3(0.0));
+    if (p.cinema.z != 0.0) {
+        vec3 wb = vec3(1.0 + 0.16 * p.cinema.z, 1.0, 1.0 - 0.16 * p.cinema.z);
+        c *= wb / luminance(wb);
+    }
+    if (p.depthRange.z > 0.0) c += textureLod(bloom0, uv, 0.0).rgb * vec3(1.0, 0.7, 0.45) * warm * 0.03;
+    if (p.post.y > 0.0) {
+        float g = hash12(vec2(id) + p.post.w * 113.0) + hash12(vec2(id.yx) * 1.31 + p.post.w * 71.0) - 1.0;
+        c += c * g * p.post.y * (1.0 - saturate(luminance(c) * 1.5)) + g * p.post.y * 0.004;
+    }
+    vec3 finalRgb = pictureTools(max(c, vec3(0.0)), p.gradeTools);
+    if (p.cloudControl.w > 0.5) finalRgb = displayColor(saturate(finalRgb));
+    imageStore(outImage, id, vec4(finalRgb, source.a));
+}

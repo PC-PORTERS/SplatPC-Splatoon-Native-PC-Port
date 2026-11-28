@@ -1,0 +1,151 @@
+#include "Core/Vulkan/VkShaderDetail.hpp"
+#include "Utils.hpp"
+
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <optional>
+#include <unordered_map>
+
+namespace SplatPortEngine::Renderer::Vulkan {
+
+namespace Detail {
+
+std::unordered_map<ShaderModuleKey, std::shared_future<VkShaderModule>, ShaderModuleKeyHash> Modules;
+std::mutex ModuleMutex;
+std::mutex PipelineMutex;
+VkPipelineCache PipelineCacheHandle{VK_NULL_HANDLE};
+
+static std::string PipelineCachePath() {
+    return (std::filesystem::path(GlobalCacheDir) / "pipelines.bin").string();
+}
+
+static VkDevice ActiveDevice() {
+    return DeviceHooks.GetDevice ? DeviceHooks.GetDevice() : VK_NULL_HANDLE;
+}
+
+} // namespace Detail
+
+void SetShaderDeviceHooks(const ShaderDeviceHooks& Hooks) {
+    Detail::DeviceHooks = Hooks;
+}
+
+VkShaderModule GetOrCreateShaderModule(VkShaderStageFlagBits Stage, const std::string& Source) {
+    const Detail::ShaderModuleKey Key = Detail::MakeModuleKey(Stage, Source);
+    std::shared_future<VkShaderModule> Existing;
+    std::optional<std::promise<VkShaderModule>> Promise;
+    {
+        std::lock_guard Lock(Detail::ModuleMutex);
+        const auto It = Detail::Modules.find(Key);
+        if (It != Detail::Modules.end()) {
+            Existing = It->second;
+        } else {
+            Promise.emplace();
+            Detail::Modules.emplace(Key, Promise->get_future().share());
+        }
+    }
+    if (Existing.valid()) return Existing.get();
+
+    VkShaderModule Module = VK_NULL_HANDLE;
+    try {
+        std::vector<uint32_t> Spirv;
+        std::string Log;
+        if (!Detail::CompileGlslCached(Stage, Source, Key, Spirv, &Log)) {
+            Utils::TraceLog(Utils::LogLevel::Error, "vk", "Shader compilation failed (stage %d): %s",
+                            static_cast<int>(Stage), Log.c_str());
+            Promise->set_value(VK_NULL_HANDLE);
+            return VK_NULL_HANDLE;
+        }
+        const VkDevice Device = Detail::ActiveDevice();
+        if (Device == VK_NULL_HANDLE) {
+            Promise->set_value(VK_NULL_HANDLE);
+            return VK_NULL_HANDLE;
+        }
+
+        VkShaderModuleCreateInfo Info{};
+        Info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        Info.codeSize = Spirv.size() * 4u;
+        Info.pCode = Spirv.data();
+        if (vkCreateShaderModule(Device, &Info, nullptr, &Module) != VK_SUCCESS) {
+            Promise->set_value(VK_NULL_HANDLE);
+            return VK_NULL_HANDLE;
+        }
+        Promise->set_value(Module);
+        return Module;
+    } catch (...) {
+        Promise->set_exception(std::current_exception());
+        throw;
+    }
+}
+
+VkPipelineCache GetPipelineCache() {
+    std::lock_guard Lock(Detail::PipelineMutex);
+    if (Detail::PipelineCacheHandle != VK_NULL_HANDLE) return Detail::PipelineCacheHandle;
+    const VkDevice Device = Detail::ActiveDevice();
+    if (Device == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+
+    std::optional<std::vector<uint8_t>> Bytes;
+    if (!Detail::GlobalCacheDir.empty()) Bytes = Utils::ReadBinaryFile(Detail::PipelineCachePath());
+
+    VkPipelineCacheCreateInfo Info{};
+    Info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    Info.initialDataSize = Bytes ? Bytes->size() : 0u;
+    Info.pInitialData = (Bytes && !Bytes->empty()) ? Bytes->data() : nullptr;
+    if (vkCreatePipelineCache(Device, &Info, nullptr, &Detail::PipelineCacheHandle) != VK_SUCCESS) {
+        Info.initialDataSize = 0u;
+        Info.pInitialData = nullptr;
+        vkCreatePipelineCache(Device, &Info, nullptr, &Detail::PipelineCacheHandle);
+    }
+    return Detail::PipelineCacheHandle;
+}
+
+void FlushShaderCache() {
+    std::lock_guard Lock(Detail::PipelineMutex);
+    const VkDevice Device = Detail::ActiveDevice();
+    if (Detail::GlobalCacheDir.empty() || Detail::PipelineCacheHandle == VK_NULL_HANDLE || Device == VK_NULL_HANDLE) {
+        return;
+    }
+    size_t Size = 0u;
+    if (vkGetPipelineCacheData(Device, Detail::PipelineCacheHandle, &Size, nullptr) != VK_SUCCESS || Size == 0u) return;
+
+    std::vector<uint8_t> Data(Size);
+    const VkResult Result = vkGetPipelineCacheData(Device, Detail::PipelineCacheHandle, &Size, Data.data());
+    if ((Result != VK_SUCCESS && Result != VK_INCOMPLETE) || Size == 0u) return;
+
+    std::error_code Ignored;
+    std::filesystem::create_directories(Detail::GlobalCacheDir, Ignored);
+    const std::string TempPath = Detail::PipelineCachePath() + ".tmp";
+    {
+        std::ofstream File(TempPath, std::ios::binary | std::ios::trunc);
+        if (!File.write(reinterpret_cast<const char*>(Data.data()), std::streamsize(Size))) return;
+        File.close();
+        if (!File) return;
+    }
+    std::filesystem::rename(TempPath, Detail::PipelineCachePath(), Ignored);
+}
+
+void ShutdownShaderCache() {
+    const VkDevice Device = Detail::ActiveDevice();
+    if (Device != VK_NULL_HANDLE) {
+        FlushShaderCache();
+        for (auto& [Key, Future] : Detail::Modules) {
+            try {
+                if (VkShaderModule Handle = Future.get()) vkDestroyShaderModule(Device, Handle, nullptr);
+            } catch (...) {}
+        }
+        if (Detail::PipelineCacheHandle != VK_NULL_HANDLE) {
+            vkDestroyPipelineCache(Device, Detail::PipelineCacheHandle, nullptr);
+        }
+    }
+    Detail::Modules.clear();
+    Detail::PipelineCacheHandle = VK_NULL_HANDLE;
+    Detail::FinalizeGlslangIfNeeded();
+}
+
+uint64_t GetShaderModuleCount() {
+    std::lock_guard Lock(Detail::ModuleMutex);
+    return Detail::Modules.size();
+}
+
+} // namespace SplatPortEngine::Renderer::Vulkan
