@@ -210,8 +210,21 @@ void gx2_render_wait_cache_writes(uint32_t timeout_ms);
 // Keep the window responsive before the game presents its first frame:
 // process OS messages on the owning thread (at most every 50 ms). SDL events
 // stay queued for GX2SwapScanBuffers; only a close request is acted on here.
+// The first launch after a build can prepare shaders for minutes. Wait for
+// that on the window thread, still pumping, rather than inside a renderer call
+// that would leave the window unresponsive and impossible to close.
+static void gx2_wait_for_startup_preparation() {
+    if (!s_window || SDL_ThreadID() != s_window_thread) return;
+    while (gx2_render_startup_running()) {
+        SDL_PumpEvents();
+        if (SDL_PeepEvents(nullptr, 0, SDL_PEEKEVENT, SDL_QUIT, SDL_QUIT) > 0) gx2_close_requested();
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+}
+
 static void gx2_pump_window_messages() {
     if (!s_window || SDL_ThreadID() != s_window_thread) return;
+    gx2_wait_for_startup_preparation();
     static Uint32 s_last = 0;
     const Uint32 now = SDL_GetTicks();
     if (now - s_last < 50) return;
@@ -311,6 +324,7 @@ static bool gx2_platform_open_window() {
     // Initialize the selected native renderer for the window.
     gx2_render_init();
     gx2_native_start_render_thread();
+    gx2_native_set_startup_wait(gx2_wait_for_startup_preparation);
     gx2_render_startup(); // splash + shader warm-up ahead of the first frame
     return true;
 }

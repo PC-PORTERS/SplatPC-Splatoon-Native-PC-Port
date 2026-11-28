@@ -216,7 +216,10 @@ void render_thread() {
     s_running.notify_all();
 }
 
+std::atomic<void (*)()> s_startup_wait{nullptr};
 void submit(Gx2Task run, void* context) {
+    if (gx2_render_startup_running())
+        if (const auto wait = s_startup_wait.load(std::memory_order_acquire)) wait();
     const uint64_t start = gx2_perf_enabled() ? gx2_perf_now() : 0;
     std::lock_guard lock(s_submit);
     uint32_t ticket;
@@ -308,6 +311,10 @@ void gx2_native_query_waiter(bool waiting) {
 bool gx2_native_queue_idle() {
     std::lock_guard lock(s_queue_mutex);
     return s_queue.empty() && !s_executing;
+}
+
+void gx2_native_set_startup_wait(void (*wait)()) {
+    s_startup_wait.store(wait, std::memory_order_release);
 }
 
 void gx2_native_post(Gx2AsyncWork* work) {

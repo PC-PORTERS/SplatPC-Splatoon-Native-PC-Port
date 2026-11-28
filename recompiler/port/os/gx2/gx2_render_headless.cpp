@@ -7,6 +7,9 @@
 bool g_gx2_frame_trace_active = false;
 void gx2_render_init() {}
 void gx2_render_startup() {}
+bool gx2_render_startup_running() {
+    return false;
+}
 void gx2_render_set_color_buffer(uint32_t, uint8_t*, const uint8_t*, uint32_t) {}
 void gx2_render_set_depth_buffer(uint32_t, uint8_t*, const uint8_t*) {}
 void gx2_render_set_target_channel_masks(uint32_t) {}

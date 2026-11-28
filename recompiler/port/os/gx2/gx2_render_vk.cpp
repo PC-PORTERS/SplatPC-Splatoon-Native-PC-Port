@@ -4006,9 +4006,18 @@ void present_splash(double progress) {
 }
 } // namespace
 
+namespace {
+std::atomic<bool> s_startup_running{false};
+}
+bool gx2_render_startup_running() {
+    return s_startup_running.load(std::memory_order_acquire);
+}
 void gx2_render_startup() {
     struct Startup final : Gx2AsyncWork {
         void run() override {
+            struct Finished {
+                ~Finished() { s_startup_running.store(false, std::memory_order_release); }
+            } finished;
             present_splash(0);
             gx2_render_vk_startup_warmup(present_splash);
             present_splash(1);
@@ -4016,6 +4025,7 @@ void gx2_render_startup() {
             s_splash = Splash{};
         }
     };
+    s_startup_running.store(true, std::memory_order_release);
     gx2_native_post(new Startup);
 }
 #ifdef RBREW_GX2_QUEUE_TESTS
