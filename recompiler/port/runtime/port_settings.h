@@ -63,7 +63,7 @@ struct PictureLook {
     std::array<int, 13> values{};
 };
 struct Values {
-    // Takes effect at the next start; RBREW_SHADER_PRELOAD=auto|all|seen wins.
+    // Takes effect at the next start; RBREW_SHADER_PRELOAD=auto|all|seen wins (never saved).
     int shader_preload = kShaderPreloadAuto;
 
     int resolution = k720p;  // takes effect at the next start

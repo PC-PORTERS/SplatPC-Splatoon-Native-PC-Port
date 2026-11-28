@@ -538,9 +538,8 @@ void load() {
     if (const char* m = std::getenv("RBREW_VK_PRESENT_MODE"); m && *m) v.gsync = !std::strcmp(m, "immediate");
     if (env_set("RBREW_FPS_OVERLAY")) v.fps_overlay = !env_off("RBREW_FPS_OVERLAY");
     if (env_set("RBREW_SIMPLE_OVERLAY")) v.simple_overlay = !env_off("RBREW_SIMPLE_OVERLAY");
-    if (const char* p = std::getenv("RBREW_SHADER_PRELOAD"); p && *p)
-        for (int i = 0; i < kShaderPreloadCount; ++i)
-            if (!std::strcmp(p, kShaderPreloadNames[i])) v.shader_preload = i;
+    // RBREW_SHADER_PRELOAD is read by the renderer only: folded in here, any
+    // later set() (F3, F11, the menu) would save it to settings.ini.
     if (env_set("RBREW_GYRO")) v.gyro = !env_off("RBREW_GYRO");
     if (env_set("RBREW_GYRO_INVERT_PITCH")) v.gyro_invert_pitch = env_on("RBREW_GYRO_INVERT_PITCH");
     if (const char* r = std::getenv("RBREW_RENDER_RESOLUTION"); r && *r) {
