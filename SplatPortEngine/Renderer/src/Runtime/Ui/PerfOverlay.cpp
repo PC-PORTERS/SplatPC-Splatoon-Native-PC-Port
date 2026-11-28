@@ -3,7 +3,6 @@
 #include "Vulkan/VkDevice.hpp"
 #include "Vulkan/VkImages.hpp"
 #include "Vulkan/VkMemory.hpp"
-#include "Vulkan/VkShader.hpp"
 #include "Vulkan/VkSwapchain.hpp"
 
 #include <algorithm>
@@ -27,15 +26,7 @@ static const char* PresentModeName(VkPresentModeKHR Mode) {
 }
 
 void UpdateShaderActivity(OverlayState& S) {
-    const uint64_t Compiles = Vulkan::GetShaderCompileCount();
-    const uint64_t Hits = Vulkan::GetShaderDiskHits();
-    const double Now = ImGui::GetTime();
-    if (Compiles != S.ShaderCompiles || Hits != S.ShaderHits) {
-        S.ShaderCompiles = Compiles;
-        S.ShaderHits = Hits;
-        S.ShaderLastChange = Now;
-    }
-    S.ShaderCompiling = (Now - S.ShaderLastChange) < 0.75;
+    S.ShaderCompiling = false;
 }
 
 void RecordFrameInterval(OverlayState& S) {
@@ -132,14 +123,7 @@ void BuildPerformanceAndDebugWindows(OverlayState& S, VkExtent2D Extent) {
 
     ImGui::SetNextWindowPos(ImVec2(12.0f, 340.0f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Debug", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
-        if (S.ShaderCompiling)
-            ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f), "Shaders compiling");
-        else
-            ImGui::TextDisabled("Shaders idle");
-        ImGui::SameLine();
-        ImGui::TextDisabled("(%llu compiled, %llu cache hits)", static_cast<unsigned long long>(S.ShaderCompiles),
-                            static_cast<unsigned long long>(S.ShaderHits));
-        ImGui::Text("Shader modules %llu", static_cast<unsigned long long>(Vulkan::GetShaderModuleCount()));
+        ImGui::TextDisabled("Renderer disabled (minimal ImGui/splash mode)");
         bool Simple = IsSimpleOverlayVisible();
         if (ImGui::Checkbox("Simple FPS overlay", &Simple)) SetSimpleOverlayVisible(Simple);
     }

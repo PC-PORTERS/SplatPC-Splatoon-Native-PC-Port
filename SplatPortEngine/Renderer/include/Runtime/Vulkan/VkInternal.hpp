@@ -24,7 +24,6 @@ struct DeviceState {
     VkSurfaceKHR Surface{VK_NULL_HANDLE};
     VkPhysicalDeviceMemoryProperties MemoryProps{};
     DeviceCaps Caps{};
-    std::unordered_map<VkFormat, VkFormatProperties> FormatProps;
     bool Ready{false};
     bool DebugUtils{false};
 
@@ -88,7 +87,6 @@ void InitSyncObjects(VkDevice Device, uint32_t QueueFamily);
 void ShutdownSyncObjects(VkDevice Device);
 void ShutdownAllocatorPools(VkDevice Device);
 void ShutdownUploadChunks(VkDevice Device);
-void ShutdownSamplerAndImageCounters(VkDevice Device);
 void ResetImageCounters();
 void PollCompletedSubmissions();
 void QueueUploadFlush(const Allocation& Alloc, VkDeviceSize Offset, VkDeviceSize Bytes);

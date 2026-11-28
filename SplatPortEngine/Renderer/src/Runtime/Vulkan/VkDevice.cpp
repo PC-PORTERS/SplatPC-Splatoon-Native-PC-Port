@@ -1,7 +1,6 @@
 #include "Runtime/Vulkan/VkInternal.hpp"
 #include "Utils.hpp"
 #include "Vulkan/VkImages.hpp"
-#include "Vulkan/VkShader.hpp"
 #include "Vulkan/VkSwapchain.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 
@@ -41,7 +40,6 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL DebugMessengerCallback(VkDebugUtilsMessage
 bool InitDevice(SDL_Window* Window, bool NativeDepth) {
     auto& S = Detail::GetDeviceState();
     if (S.Ready) return true;
-    S.FormatProps.clear();
     S.Window = Window;
 
     if (volkInitialize() != VK_SUCCESS) {
@@ -134,16 +132,11 @@ bool InitDevice(SDL_Window* Window, bool NativeDepth) {
     }
     if (!Detail::PickPhysicalAndLogicalDevice(S, NativeDepth)) return false;
 
-    S.Caps.D24S8 = FormatSupports(VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                                                                   VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
-                                                                   VK_FORMAT_FEATURE_TRANSFER_SRC_BIT);
     Detail::InitSyncObjects(S.Device, S.QueueFamily);
-    SetShaderDeviceHooks({GetDevice, nullptr});
     S.Ready = true;
 
-    Utils::TraceLog(Utils::LogLevel::Info, "vk", "Selected GPU: %s (push_desc=%d border=%d xfb=%d)",
-                    S.Caps.DeviceName.c_str(), S.Caps.PushDescriptor ? 1 : 0, S.Caps.CustomBorderColor ? 1 : 0,
-                    S.Caps.TransformFeedback ? 1 : 0);
+    Utils::TraceLog(Utils::LogLevel::Info, "vk", "Selected GPU: %s (minimal ImGui/splash Vulkan)",
+                    S.Caps.DeviceName.c_str());
     if (S.Surface != VK_NULL_HANDLE && !CreateOrRecreateSwapchain()) {
         Utils::TraceLog(Utils::LogLevel::Warning, "vk", "Swapchain creation deferred until window is visible");
     }
@@ -152,14 +145,11 @@ bool InitDevice(SDL_Window* Window, bool NativeDepth) {
 
 void ShutdownDevice() {
     auto& S = Detail::GetDeviceState();
-    S.FormatProps.clear();
     if (S.Device == VK_NULL_HANDLE) return;
 
     vkDeviceWaitIdle(S.Device);
     Ui::ShutdownOverlay();
-    ShutdownShaderCache();
     Detail::PollCompletedSubmissions();
-    Detail::ShutdownSamplerAndImageCounters(S.Device);
     Detail::ResetImageCounters();
     Detail::ShutdownUploadChunks(S.Device);
     DestroySwapchain();

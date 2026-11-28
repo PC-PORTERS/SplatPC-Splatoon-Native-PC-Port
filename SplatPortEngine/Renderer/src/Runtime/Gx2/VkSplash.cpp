@@ -1,5 +1,4 @@
 #include "HostBridge.hpp"
-#include "Runtime/Gx2/RenderInternal.hpp"
 #include "Vulkan/VkDevice.hpp"
 #include "Vulkan/VkImages.hpp"
 #include "Vulkan/VkMemory.hpp"
@@ -187,7 +186,6 @@ void PresentSplash(double Progress) {
         }
     }
 
-    EndRendering();
     const VkCommandBuffer Cb = Vulkan::GetCommandBuffer();
     Vulkan::BarrierIfDirty();
     VkBufferImageCopy Region{};
