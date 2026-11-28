@@ -42,9 +42,12 @@ std::filesystem::path settings_file() {
     return "settings.ini";
 #endif
 }
+// Without carriage returns: settings.ini is written in text mode (CRLF on Windows).
 std::string read_file(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::erase(text, '\r');
+    return text;
 }
 void write_file(const std::filesystem::path& path, const std::string& text) {
     std::ofstream(path, std::ios::binary) << text;
@@ -60,7 +63,10 @@ int main() {
 #endif
     const auto path = settings_file();
     std::optional<std::string> previous;
-    if (std::filesystem::exists(path)) previous = read_file(path);
+    if (std::filesystem::exists(path)) { // kept byte for byte
+        std::ifstream in(path, std::ios::binary);
+        previous = std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    }
 
     write_file(path, "shader_preload=all\n");
     put_env("RBREW_SHADER_PRELOAD", "seen");
