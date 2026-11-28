@@ -164,6 +164,10 @@ void BuildSettingsMenuWindow(OverlayState& S) {
     }
 
     ImGui::End();
+    if (S.ActiveTab != S.PrevActiveTab) {
+        SetInputCaptureActive(false);
+        S.PrevActiveTab = S.ActiveTab;
+    }
     if (!Open) SetMenuOpen(false);
 }
 

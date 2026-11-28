@@ -18,6 +18,10 @@ namespace SplatPortEngine::Renderer::Ui {
 void ProcessSdlEvent(const SDL_Event& Event);
 bool HandleMenuSdlEvent(const SDL_Event& Event);
 
+void SetInputCaptureActive(bool Active);
+bool IsInputCaptureActive();
+bool PollCapturedSdlEvent(SDL_Event& OutEvent);
+
 void SetMenuOpen(bool Open);
 bool IsMenuOpen();
 bool ConsumeMenuChanged();

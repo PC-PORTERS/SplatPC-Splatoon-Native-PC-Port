@@ -6,12 +6,44 @@ namespace SplatPortEngine::Renderer::Ui {
 
 void ProcessSdlEvent(const SDL_Event& Event) {
     auto& S = Detail::GetOverlayState();
+    if (S.InputCaptureActive.load(std::memory_order_acquire) && IsMenuOpen()) {
+        if (Event.type == SDL_KEYDOWN || Event.type == SDL_TEXTINPUT || Event.type == SDL_MOUSEBUTTONDOWN ||
+            Event.type == SDL_CONTROLLERBUTTONDOWN || Event.type == SDL_CONTROLLERAXISMOTION) {
+            return;
+        }
+    }
     std::lock_guard Lock(S.EventMutex);
     if (S.Events.size() < 256u) S.Events.push_back(Event);
 }
 
 bool HandleMenuSdlEvent(const SDL_Event& Event) {
     auto& S = Detail::GetOverlayState();
+
+    bool TriggerRisingEdge = false;
+    if (Event.type == SDL_CONTROLLERAXISMOTION &&
+        (Event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || Event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
+        const int Idx = (Event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) ? 0 : 1;
+        const bool NowHeld = Event.caxis.value > 16384;
+        TriggerRisingEdge = (!S.PrevTriggerHeld[Idx] && NowHeld);
+        S.PrevTriggerHeld[Idx] = NowHeld;
+    }
+
+    if (Event.type == SDL_WINDOWEVENT && Event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        if (S.InputCaptureActive.load(std::memory_order_relaxed)) SetInputCaptureActive(false);
+    }
+
+    if (S.InputCaptureActive.load(std::memory_order_acquire) && IsMenuOpen()) {
+        const bool IsKeyDown = Event.type == SDL_KEYDOWN && !Event.key.repeat;
+        const bool IsMouseDown = Event.type == SDL_MOUSEBUTTONDOWN;
+        const bool IsPadDown = Event.type == SDL_CONTROLLERBUTTONDOWN;
+        if (IsKeyDown || IsMouseDown || IsPadDown || TriggerRisingEdge) {
+            std::lock_guard Lock(S.CaptureMutex);
+            if (S.CapturedEvents.size() < 64u) S.CapturedEvents.push_back(Event);
+            return true;
+        }
+        return Event.type == SDL_KEYDOWN || Event.type == SDL_CONTROLLERBUTTONDOWN;
+    }
+
     if (Event.type == SDL_KEYDOWN && !Event.key.repeat && Event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
         if (S.QuitConfirmOpen.load(std::memory_order_relaxed)) {
             S.CancelQuitConfirm.store(true, std::memory_order_relaxed);
@@ -27,8 +59,31 @@ bool HandleMenuSdlEvent(const SDL_Event& Event) {
     return IsMenuOpen() && (Event.type == SDL_KEYDOWN || Event.type == SDL_CONTROLLERBUTTONDOWN);
 }
 
+void SetInputCaptureActive(bool Active) {
+    auto& S = Detail::GetOverlayState();
+    {
+        std::lock_guard Lock(S.CaptureMutex);
+        S.CapturedEvents.clear();
+    }
+    S.InputCaptureActive.store(Active, std::memory_order_release);
+}
+
+bool IsInputCaptureActive() {
+    return Detail::GetOverlayState().InputCaptureActive.load(std::memory_order_acquire);
+}
+
+bool PollCapturedSdlEvent(SDL_Event& OutEvent) {
+    auto& S = Detail::GetOverlayState();
+    std::lock_guard Lock(S.CaptureMutex);
+    if (S.CapturedEvents.empty()) return false;
+    OutEvent = S.CapturedEvents.front();
+    S.CapturedEvents.erase(S.CapturedEvents.begin());
+    return true;
+}
+
 void SetMenuOpen(bool Open) {
     auto& S = Detail::GetOverlayState();
+    if (!Open) SetInputCaptureActive(false);
     if (S.MenuOpen.exchange(Open, std::memory_order_relaxed) == Open) return;
     S.MenuChanged.store(true, std::memory_order_relaxed);
     if (!Open) S.BlockUntilReleased.store(true, std::memory_order_relaxed);

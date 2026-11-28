@@ -1,4 +1,5 @@
 #include "Cafe/NnNfp.hpp"
+#include "Core/KeybindMenu.hpp"
 #include "Core/Settings.hpp"
 #include "Online/OnlineBoot.hpp"
 #include "Online/OnlineIdentity.hpp"
@@ -135,12 +136,15 @@ static int DrawControlsTab(const SplatModUi* Ui, void*) {
     Dirty |= Ui->checkbox(Ui->user, "60 FPS Plaza Mode", &V.Plaza60Fps);
 
     Ui->separator(Ui->user);
+    if (Ui->button(Ui->user, "Edit Key & Controller Bindings...", 0.0f)) {
+        Renderer::Ui::OpenSettingsTab("Keybinds");
+    }
     if (Ui->button(Ui->user, "Reset Key & Pad Bindings to Defaults", 0.0f)) {
         Settings::DefaultBindings(V.Keys, V.Pad);
         Dirty = true;
     }
     if (Dirty) Settings::Set(V);
-    Ui->text_wrapped(Ui->user, "Detailed keyboard and controller bindings are persisted in settings.ini.");
+    Ui->text_wrapped(Ui->user, "Customize bindings in the Keybinds menu; changes are persisted in settings.ini.");
     return SPLATMOD_MENU_STAY;
 }
 
@@ -148,6 +152,7 @@ static int DrawControlsTab(const SplatModUi* Ui, void*) {
 
 void RegisterDefaultMenuTabs() {
     Renderer::Ui::RegisterSettingsTab("Controls", &Detail::DrawControlsTab, nullptr, nullptr);
+    Renderer::Ui::RegisterSettingsTab("Keybinds", &Detail::DrawKeybindsTab, nullptr, nullptr);
     Renderer::Ui::RegisterSettingsTab("Friends", &Detail::DrawFriendsTab, &Detail::FriendsTabStatus, nullptr);
     Renderer::Ui::RegisterSettingsTab("Online Account", &Detail::DrawOnlineTab, nullptr, nullptr);
     Renderer::Ui::RegisterSettingsTab("amiibo", &Detail::DrawAmiiboTab, nullptr, nullptr);

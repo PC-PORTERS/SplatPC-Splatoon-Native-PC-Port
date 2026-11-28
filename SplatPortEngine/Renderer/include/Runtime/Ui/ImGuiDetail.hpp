@@ -37,6 +37,11 @@ struct OverlayState {
     std::mutex EventMutex;
     std::vector<SDL_Event> Events;
 
+    std::atomic<bool> InputCaptureActive{false};
+    std::mutex CaptureMutex;
+    std::vector<SDL_Event> CapturedEvents;
+    bool PrevTriggerHeld[2]{false, false};
+
     std::atomic<bool> MenuOpen{false};
     std::atomic<bool> MenuChanged{false};
     std::atomic<bool> BlockUntilReleased{false};
@@ -71,6 +76,7 @@ struct OverlayState {
     std::string ToggledTabTitle;
     bool PrevMenuOpen{false};
     int ActiveTab{-1};
+    int PrevActiveTab{-1};
     SplatModHookHandle ActiveModPage{0};
     bool ShowModsView{false};
 };
