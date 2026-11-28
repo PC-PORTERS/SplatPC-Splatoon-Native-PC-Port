@@ -3104,7 +3104,7 @@ struct ShaderLibraryState {
 
 // ---------------------------------------------------------------------------
 // Shader library binaries (VK_KHR_pipeline_binary). Drivers need not keep
-// pipeline libraries in their own disk cache (RADV does not), so the renderer
+// pipeline libraries in their own disk cache, so the renderer
 // stores each compiled shader library's driver binaries itself, in one
 // append-only file beside the translation cache. Records are keyed by the
 // driver's pipeline key, which is stable across runs; the driver's global key

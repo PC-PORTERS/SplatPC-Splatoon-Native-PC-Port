@@ -1358,7 +1358,7 @@ bool init(SDL_Window* window, bool native_depth) {
                          has_extension(device_extensions, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) &&
                          has_extension(device_extensions, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
     // Pipeline binaries let the renderer store compiled libraries itself:
-    // drivers need not keep libraries in their own disk cache (RADV does not).
+    // drivers need not keep libraries in their own disk cache.
     const char* binary_env = std::getenv("RBREW_VK_BINARIES");
     const bool binary_ext = gpl_ext && !(binary_env && binary_env[0] == '0') &&
                             has_extension(device_extensions, VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
