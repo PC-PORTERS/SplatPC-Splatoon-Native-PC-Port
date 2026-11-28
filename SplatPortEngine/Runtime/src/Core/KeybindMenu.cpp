@@ -4,8 +4,8 @@
 
 #include <imgui.h>
 
-#if defined(SPLATPORT_HAVE_SDL2)
-#include <SDL2/SDL.h>
+#if defined(SPLATPORT_HAVE_SDL3)
+#include <SDL3/SDL.h>
 #endif
 
 #include <algorithm>
@@ -54,18 +54,18 @@ void ProcessCapturedEvents(KeybindUiState& State, Settings::Values& Values) {
         return;
     }
 
-#if defined(SPLATPORT_HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3)
     SDL_Event Ev{};
     while (Renderer::Ui::PollCapturedSdlEvent(Ev)) {
         if (State.Mode == CaptureMode::Key) {
-            if (Ev.type == SDL_KEYDOWN) {
-                if (Ev.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+            if (Ev.type == SDL_EVENT_KEY_DOWN) {
+                if (Ev.key.scancode == SDL_SCANCODE_ESCAPE) {
                     StopCapture(State);
                     State.StatusMessage = "Rebind cancelled.";
                     State.StatusIsWarning = false;
                     break;
                 }
-                const int Code = static_cast<int>(Ev.key.keysym.scancode);
+                const int Code = static_cast<int>(Ev.key.scancode);
                 if (IsValidKeyBinding(Code)) {
                     Settings::Action Swapped = Settings::Action::Count;
                     if (AssignKeyBinding(Values, State.Target, Code, &Swapped)) {
@@ -78,7 +78,7 @@ void ProcessCapturedEvents(KeybindUiState& State, Settings::Values& Values) {
                     StopCapture(State);
                     break;
                 }
-            } else if (Ev.type == SDL_MOUSEBUTTONDOWN) {
+            } else if (Ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 const int Code = Settings::MouseBase + static_cast<int>(Ev.button.button);
                 if (IsValidKeyBinding(Code)) {
                     Settings::Action Swapped = Settings::Action::Count;
@@ -94,15 +94,15 @@ void ProcessCapturedEvents(KeybindUiState& State, Settings::Values& Values) {
                 }
             }
         } else if (State.Mode == CaptureMode::Pad) {
-            if ((Ev.type == SDL_KEYDOWN && Ev.key.keysym.scancode == SDL_SCANCODE_ESCAPE) ||
-                Ev.type == SDL_MOUSEBUTTONDOWN) {
+            if ((Ev.type == SDL_EVENT_KEY_DOWN && Ev.key.scancode == SDL_SCANCODE_ESCAPE) ||
+                Ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 StopCapture(State);
                 State.StatusMessage = "Rebind cancelled.";
                 State.StatusIsWarning = false;
                 break;
             }
-            if (Ev.type == SDL_CONTROLLERBUTTONDOWN) {
-                const int Btn = static_cast<int>(Ev.cbutton.button);
+            if (Ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+                const int Btn = static_cast<int>(Ev.gbutton.button);
                 if (Btn == Settings::PadTouchpad) {
                     State.StatusMessage = "Touchpad is reserved for the Settings menu.";
                     State.StatusIsWarning = true;
@@ -120,11 +120,11 @@ void ProcessCapturedEvents(KeybindUiState& State, Settings::Values& Values) {
                     StopCapture(State);
                     break;
                 }
-            } else if (Ev.type == SDL_CONTROLLERAXISMOTION) {
+            } else if (Ev.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
                 int Btn = Settings::Unbound;
-                if (Ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT && Ev.caxis.value > 16384) {
+                if (Ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER && Ev.gaxis.value > 16384) {
                     Btn = Settings::PadTriggerLeft;
-                } else if (Ev.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT && Ev.caxis.value > 16384) {
+                } else if (Ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER && Ev.gaxis.value > 16384) {
                     Btn = Settings::PadTriggerRight;
                 }
                 if (Btn != Settings::Unbound) {
@@ -300,7 +300,7 @@ std::string FormatKeyBinding(int Binding) {
     default: break;
     }
     if (Binding > 0 && Binding < 512) {
-#if defined(SPLATPORT_HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3)
         if (const char* Name = SDL_GetScancodeName(static_cast<SDL_Scancode>(Binding)); Name && *Name) {
             return Name;
         }
@@ -421,7 +421,7 @@ int DrawKeybindsTab(const SplatModUi*, void*) {
                 if (State.Mode != CaptureMode::None) StopCapture(State);
             }
             const auto* Ctrl = Cafe::GetController(0);
-#if defined(SPLATPORT_HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3)
             if (Ctrl && Ctrl->Name[0] != '\0')
                 ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.45f, 1.0f), "Controller: %s", Ctrl->Name);
             else

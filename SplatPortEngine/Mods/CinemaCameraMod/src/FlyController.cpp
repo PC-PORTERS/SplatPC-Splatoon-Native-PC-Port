@@ -8,7 +8,10 @@
 #include <cstdlib>
 #include <mutex>
 
-#if __has_include(<SDL_events.h>)
+#if __has_include(<SDL3/SDL_events.h>)
+#include <SDL3/SDL_events.h>
+#define SPLATPORT_CINEMA_HAS_SDL 1
+#elif __has_include(<SDL_events.h>)
 #include <SDL_events.h>
 #define SPLATPORT_CINEMA_HAS_SDL 1
 #elif __has_include(<SDL2/SDL_events.h>)
@@ -22,7 +25,7 @@ namespace SplatPortEngine::Mods::CinemaCamera {
 
 #if SPLATPORT_CINEMA_HAS_SDL
 static std::mutex KeyStateMutex;
-static std::array<bool, SDL_NUM_SCANCODES> KeyDown{};
+static std::array<bool, SDL_SCANCODE_COUNT> KeyDown{};
 
 static bool IsKeyHeld(SDL_Scancode Code) {
     const size_t Index = static_cast<size_t>(Code);
@@ -136,13 +139,13 @@ bool OnCinemaSdlEvent(const void* SdlEventPtr, void*) {
     if (!SdlEventPtr) return false;
     const auto* Ev = static_cast<const SDL_Event*>(SdlEventPtr);
 
-    if (Ev->type == SDL_KEYDOWN) {
-        const size_t Sc = static_cast<size_t>(Ev->key.keysym.scancode);
+    if (Ev->type == SDL_EVENT_KEY_DOWN) {
+        const size_t Sc = static_cast<size_t>(Ev->key.scancode);
         if (Sc < KeyDown.size()) {
             std::lock_guard Lock(KeyStateMutex);
             KeyDown[Sc] = true;
         }
-        if (!Ev->key.repeat && Ev->key.keysym.scancode == SDL_SCANCODE_F7) {
+        if (!Ev->key.repeat && Ev->key.scancode == SDL_SCANCODE_F7) {
             const SplatModHost* Host = GetHost();
             const bool Online = Host && Host->is_online_mode && Host->is_online_mode();
             if (!Online) {
@@ -157,8 +160,8 @@ bool OnCinemaSdlEvent(const void* SdlEventPtr, void*) {
         return false;
     }
 
-    if (Ev->type == SDL_KEYUP) {
-        const size_t Sc = static_cast<size_t>(Ev->key.keysym.scancode);
+    if (Ev->type == SDL_EVENT_KEY_UP) {
+        const size_t Sc = static_cast<size_t>(Ev->key.scancode);
         if (Sc < KeyDown.size()) {
             std::lock_guard Lock(KeyStateMutex);
             KeyDown[Sc] = false;
@@ -166,21 +169,21 @@ bool OnCinemaSdlEvent(const void* SdlEventPtr, void*) {
         return false;
     }
 
-    if (Ev->type == SDL_WINDOWEVENT && Ev->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+    if (Ev->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
         ResetFlyInputState();
         return false;
     }
 
-    if (Ev->type == SDL_MOUSEMOTION && IsFlyCameraActive()) {
+    if (Ev->type == SDL_EVENT_MOUSE_MOTION && IsFlyCameraActive()) {
         const float Scale = State().MouseScale.load(std::memory_order_relaxed);
         std::lock_guard Lock(State().FlyMutex);
-        State().FlyInput.Yaw += static_cast<float>(Ev->motion.xrel) * 0.0022f * Scale;
-        State().FlyInput.Pitch -= static_cast<float>(Ev->motion.yrel) * 0.0022f * Scale;
+        State().FlyInput.Yaw += Ev->motion.xrel * 0.0022f * Scale;
+        State().FlyInput.Pitch -= Ev->motion.yrel * 0.0022f * Scale;
         return true;
     }
 
-    if (Ev->type == SDL_MOUSEWHEEL && IsFlyCameraActive()) {
-        float Steps = static_cast<float>(Ev->wheel.y);
+    if (Ev->type == SDL_EVENT_MOUSE_WHEEL && IsFlyCameraActive()) {
+        float Steps = Ev->wheel.y;
         if (Ev->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) Steps = -Steps;
         ZoomFlyFov(Steps);
         return true;

@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-#if defined(SPLATPORT_HAVE_SDL2)
-#include <SDL2/SDL.h>
+#if defined(SPLATPORT_HAVE_SDL3)
+#include <SDL3/SDL.h>
 #endif
 
 struct CPUState;
@@ -12,9 +12,9 @@ namespace SplatPortEngine::Runtime::Cafe {
 
 // Host game controller state assigned to a player slot (0 = GamePad, 1 = Pro Controller).
 struct ControllerDevice {
-#if defined(SPLATPORT_HAVE_SDL2)
-    SDL_GameController* Gc{nullptr};
-    SDL_JoystickID InstanceId{-1};
+#if defined(SPLATPORT_HAVE_SDL3)
+    SDL_Gamepad* Gc{nullptr};
+    SDL_JoystickID InstanceId{0};
     char Name[128]{};
     char GuidStr[64]{};
     bool HasGyro{false};

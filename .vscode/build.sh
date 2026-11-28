@@ -60,7 +60,7 @@ find_rpx() {
 
 build_prefix_path() {
     local prefixes=()
-    for sub in sdl2-vulkan glslang-vulkan volk; do
+    for sub in sdl3-vulkan glslang-vulkan volk; do
         if [[ -d "$DEPS_DIR/$sub" ]]; then
             prefixes+=("$DEPS_DIR/$sub")
         fi

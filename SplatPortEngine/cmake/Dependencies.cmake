@@ -26,13 +26,13 @@ if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME OR SPLATPORT_BUILD_MODS)
 endif()
 
 if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME)
-    find_package(SDL2 CONFIG REQUIRED)
-    if(TARGET SDL2::SDL2-static)
-        set(SPLATPORT_SDL2_TARGET SDL2::SDL2-static)
-    elseif(TARGET SDL2::SDL2)
-        set(SPLATPORT_SDL2_TARGET SDL2::SDL2)
+    find_package(SDL3 CONFIG REQUIRED)
+    if(TARGET SDL3::SDL3-static)
+        set(SPLATPORT_SDL3_TARGET SDL3::SDL3-static)
+    elseif(TARGET SDL3::SDL3)
+        set(SPLATPORT_SDL3_TARGET SDL3::SDL3)
     else()
-        message(FATAL_ERROR "SDL2 target not found")
+        message(FATAL_ERROR "SDL3 target not found")
     endif()
 
     # Dear ImGui (docking branch) fetched into build tree.
@@ -52,17 +52,17 @@ if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME)
         "${imgui_SOURCE_DIR}/imgui_draw.cpp"
         "${imgui_SOURCE_DIR}/imgui_tables.cpp"
         "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
-        "${imgui_SOURCE_DIR}/backends/imgui_impl_sdl2.cpp"
+        "${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp"
         "${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp"
     )
-    if(EXISTS "${SDL2_DIR}/SDL2VulkanOnly.cmake")
+    if(EXISTS "${SDL3_DIR}/SDL3VulkanOnly.cmake")
         list(APPEND SPLATPORT_IMGUI_SOURCES "${CMAKE_CURRENT_LIST_DIR}/ImGuiSdlGlStubs.cpp")
     endif()
 
     add_library(SplatPortImGui STATIC ${SPLATPORT_IMGUI_SOURCES})
     target_include_directories(SplatPortImGui PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends")
     target_compile_definitions(SplatPortImGui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK)
-    target_link_libraries(SplatPortImGui PUBLIC ${SPLATPORT_SDL2_TARGET} Vulkan::Headers volk::volk)
+    target_link_libraries(SplatPortImGui PUBLIC ${SPLATPORT_SDL3_TARGET} Vulkan::Headers volk::volk)
 endif()
 
 if(SPLATPORT_BUILD_RUNTIME)

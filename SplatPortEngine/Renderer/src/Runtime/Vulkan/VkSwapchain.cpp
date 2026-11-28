@@ -3,7 +3,7 @@
 #include "Vulkan/VkSwapchain.hpp"
 #include "Ui/DisplaySettings.hpp"
 
-#include <SDL_vulkan.h>
+#include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
 
@@ -70,7 +70,7 @@ bool CreateOrRecreateSwapchain() {
 
     int W = 0;
     int H = 0;
-    SDL_Vulkan_GetDrawableSize(Window, &W, &H);
+    SDL_GetWindowSizeInPixels(Window, &W, &H);
     VkSurfaceCapabilitiesKHR Caps{};
     if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(Physical, Surface, &Caps) != VK_SUCCESS) return false;
     VkExtent2D Extent = Caps.currentExtent;

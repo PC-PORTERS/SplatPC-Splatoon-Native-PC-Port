@@ -37,35 +37,35 @@ static uint32_t UpdateEdges(uint32_t Hold, uint32_t& Trigger, uint32_t& Release)
     return Previous;
 }
 
-#if defined(SPLATPORT_HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3)
 
 static void PollControllerInput(uint32_t& Buttons, float& Lx, float& Ly, float& Rx, float& Ry, float* PhysGyro,
                                 float* PhysAccel, bool& HasPhysGyro, bool& HasPhysAccel) {
     ControllerDevice* Dev = GetController(0);
     if (!Dev || !Dev->Gc) return;
 
-    SDL_GameController* Gc = Dev->Gc;
-    if (Dev->HasGyro && SDL_GameControllerGetSensorData(Gc, SDL_SENSOR_GYRO, PhysGyro, 3) == 0) HasPhysGyro = true;
-    if (Dev->HasAccel && SDL_GameControllerGetSensorData(Gc, SDL_SENSOR_ACCEL, PhysAccel, 3) == 0) HasPhysAccel = true;
+    SDL_Gamepad* Gc = Dev->Gc;
+    if (Dev->HasGyro && SDL_GetGamepadSensorData(Gc, SDL_SENSOR_GYRO, PhysGyro, 3)) HasPhysGyro = true;
+    if (Dev->HasAccel && SDL_GetGamepadSensorData(Gc, SDL_SENSOR_ACCEL, PhysAccel, 3)) HasPhysAccel = true;
 
     auto IsPressed = [&](int Binding) {
         if (Binding == Settings::PadTriggerLeft) {
-            return SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8000;
+            return SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 8000;
         }
         if (Binding == Settings::PadTriggerRight) {
-            return SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 8000;
+            return SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8000;
         }
-        return Binding >= 0 && SDL_GameControllerGetButton(Gc, static_cast<SDL_GameControllerButton>(Binding)) != 0;
+        return Binding >= 0 && SDL_GetGamepadButton(Gc, static_cast<SDL_GamepadButton>(Binding));
     };
 
     for (int Act = 0; Act < Settings::FirstMoveAction; ++Act) {
         if (IsPressed(Settings::GPad[Act].load(std::memory_order_relaxed))) Buttons |= ActionButtons[Act];
     }
 
-    Lx = SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
-    Ly = -SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_LEFTY) / 32767.0f;
-    Rx = SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_RIGHTX) / 32767.0f;
-    Ry = -SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_RIGHTY) / 32767.0f;
+    Lx = SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_LEFTX) / 32767.0f;
+    Ly = -SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_LEFTY) / 32767.0f;
+    Rx = SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_RIGHTX) / 32767.0f;
+    Ry = -SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_RIGHTY) / 32767.0f;
     ShapeStick(Lx, Ly);
     ShapeStick(Rx, Ry);
 }
@@ -75,17 +75,17 @@ static void PollKeyboardMouseInput(uint32_t& Buttons, float& Lx, float& Ly, floa
         return;
     }
 
-    const uint8_t* Keys = SDL_GetKeyboardState(nullptr);
-    int MxDummy = 0;
-    int MyDummy = 0;
+    const bool* Keys = SDL_GetKeyboardState(nullptr);
+    float MxDummy = 0.0f;
+    float MyDummy = 0.0f;
     const uint32_t MouseState = static_cast<uint32_t>(SDL_GetMouseState(&MxDummy, &MyDummy));
 
     auto IsBound = [&](int Act) {
         const int Binding = Settings::GKeys[Act].load(std::memory_order_relaxed);
         if (Binding >= Settings::MouseBase) {
-            return (MouseState & SDL_BUTTON(Binding - Settings::MouseBase)) != 0;
+            return (MouseState & SDL_BUTTON_MASK(Binding - Settings::MouseBase)) != 0;
         }
-        return Binding >= 0 && Binding < SDL_NUM_SCANCODES && Keys[Binding] != 0;
+        return Binding >= 0 && Binding < SDL_SCANCODE_COUNT && Keys[Binding];
     };
 
     float KbLx = 0.0f;
@@ -104,21 +104,20 @@ static void PollKeyboardMouseInput(uint32_t& Buttons, float& Lx, float& Ly, floa
         Ly = KbLy;
     }
 
-    int Mdx = 0;
-    int Mdy = 0;
+    float Mdx = 0.0f;
+    float Mdy = 0.0f;
     SDL_GetRelativeMouseState(&Mdx, &Mdy);
-    if (Mdx || Mdy)
+    if (Mdx != 0.0f || Mdy != 0.0f)
         MouseAims = true;
     else if (std::fabs(Rx) > 0.25f || std::fabs(Ry) > 0.25f)
         MouseAims = false;
 
     const float MouseScale = Settings::GMouseScale.load(std::memory_order_relaxed);
     if (Settings::GMouseDirect.load(std::memory_order_relaxed)) {
-        AccumulateMouseMotion(-static_cast<float>(Mdx) * MouseDegreesPerCount * MouseScale,
-                              static_cast<float>(Mdy) * MouseDegreesPerCount * MouseScale);
+        AccumulateMouseMotion(-Mdx * MouseDegreesPerCount * MouseScale, Mdy * MouseDegreesPerCount * MouseScale);
     } else {
-        const float Mrx = std::clamp(static_cast<float>(Mdx) * KbmMouseSensitivity * MouseScale, -1.0f, 1.0f);
-        const float Mry = std::clamp(-static_cast<float>(Mdy) * KbmMouseSensitivity * MouseScale, -1.0f, 1.0f);
+        const float Mrx = std::clamp(Mdx * KbmMouseSensitivity * MouseScale, -1.0f, 1.0f);
+        const float Mry = std::clamp(-Mdy * KbmMouseSensitivity * MouseScale, -1.0f, 1.0f);
         Rx = std::clamp(Rx + Mrx, -1.0f, 1.0f);
         Ry = std::clamp(Ry + Mry, -1.0f, 1.0f);
     }
@@ -159,7 +158,7 @@ void VPADRead(CPUState* Cpu) {
     uint16_t AutoTy = 0u;
     static bool MouseAims = false;
 
-#if defined(SPLATPORT_HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3)
     PollControllerInput(Buttons, Lx, Ly, Rx, Ry, PhysGyro, PhysAccel, HasPhysGyro, HasPhysAccel);
     PollKeyboardMouseInput(Buttons, Lx, Ly, Rx, Ry, MouseAims);
 #endif

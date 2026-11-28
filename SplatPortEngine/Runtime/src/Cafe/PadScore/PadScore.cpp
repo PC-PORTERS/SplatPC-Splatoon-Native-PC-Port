@@ -5,8 +5,8 @@
 #include "Core/OsCommon.hpp"
 #include "Mods/ModLoader.hpp"
 
-#if defined(SPLATPORT_HAVE_SDL2)
-#include <SDL2/SDL.h>
+#if defined(SPLATPORT_HAVE_SDL3)
+#include <SDL3/SDL.h>
 #endif
 
 namespace SplatPortEngine::Runtime::Cafe {
@@ -97,10 +97,10 @@ static void WPADProbe(CPUState* Cpu) {
         }
     }
 
-#if defined(SPLATPORT_HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3)
     if (Chan == 0u) {
         ControllerDevice* Dev = GetController(1);
-        if (Dev && Dev->Gc && SDL_GameControllerGetAttached(Dev->Gc)) {
+        if (Dev && Dev->Gc && SDL_GamepadConnected(Dev->Gc)) {
             WriteType(WpadExtProController);
             Ret(Cpu) = 0u;
             return;
@@ -147,47 +147,47 @@ static void KPADReadEx(CPUState* Cpu) {
         return;
     }
 
-#if defined(SPLATPORT_HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3)
     ControllerDevice* Dev = GetController(1);
-    if (Dev && Dev->Gc && SDL_GameControllerGetAttached(Dev->Gc)) {
-        SDL_GameController* Gc = Dev->Gc;
+    if (Dev && Dev->Gc && SDL_GamepadConnected(Dev->Gc)) {
+        SDL_Gamepad* Gc = Dev->Gc;
         constexpr struct {
-            SDL_GameControllerButton Button;
+            SDL_GamepadButton Button;
             uint32_t Mask;
         } SdlButtonMap[] = {
-            {SDL_CONTROLLER_BUTTON_DPAD_UP, WpadProMask::DpadUp},
-            {SDL_CONTROLLER_BUTTON_DPAD_LEFT, WpadProMask::DpadLeft},
-            {SDL_CONTROLLER_BUTTON_DPAD_DOWN, WpadProMask::DpadDown},
-            {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, WpadProMask::DpadRight},
-            {SDL_CONTROLLER_BUTTON_Y, WpadProMask::BtnY},
-            {SDL_CONTROLLER_BUTTON_B, WpadProMask::BtnB},
-            {SDL_CONTROLLER_BUTTON_X, WpadProMask::BtnX},
-            {SDL_CONTROLLER_BUTTON_A, WpadProMask::BtnA},
-            {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, WpadProMask::TriggerR},
-            {SDL_CONTROLLER_BUTTON_START, WpadProMask::Plus},
-            {SDL_CONTROLLER_BUTTON_GUIDE, WpadProMask::Home},
-            {SDL_CONTROLLER_BUTTON_BACK, WpadProMask::Minus},
-            {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, WpadProMask::TriggerL},
-            {SDL_CONTROLLER_BUTTON_RIGHTSTICK, WpadProMask::StickR},
-            {SDL_CONTROLLER_BUTTON_LEFTSTICK, WpadProMask::StickL},
+            {SDL_GAMEPAD_BUTTON_DPAD_UP, WpadProMask::DpadUp},
+            {SDL_GAMEPAD_BUTTON_DPAD_LEFT, WpadProMask::DpadLeft},
+            {SDL_GAMEPAD_BUTTON_DPAD_DOWN, WpadProMask::DpadDown},
+            {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, WpadProMask::DpadRight},
+            {SDL_GAMEPAD_BUTTON_NORTH, WpadProMask::BtnY},
+            {SDL_GAMEPAD_BUTTON_EAST, WpadProMask::BtnB},
+            {SDL_GAMEPAD_BUTTON_WEST, WpadProMask::BtnX},
+            {SDL_GAMEPAD_BUTTON_SOUTH, WpadProMask::BtnA},
+            {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, WpadProMask::TriggerR},
+            {SDL_GAMEPAD_BUTTON_START, WpadProMask::Plus},
+            {SDL_GAMEPAD_BUTTON_GUIDE, WpadProMask::Home},
+            {SDL_GAMEPAD_BUTTON_BACK, WpadProMask::Minus},
+            {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, WpadProMask::TriggerL},
+            {SDL_GAMEPAD_BUTTON_RIGHT_STICK, WpadProMask::StickR},
+            {SDL_GAMEPAD_BUTTON_LEFT_STICK, WpadProMask::StickL},
         };
 
         uint32_t ProHold = 0u;
         for (const auto& Entry : SdlButtonMap) {
-            if (SDL_GameControllerGetButton(Gc, Entry.Button) != 0) ProHold |= Entry.Mask;
+            if (SDL_GetGamepadButton(Gc, Entry.Button)) ProHold |= Entry.Mask;
         }
 
-        if (SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > TriggerDigitalThreshold) {
+        if (SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TriggerDigitalThreshold) {
             ProHold |= WpadProMask::TriggerZl;
         }
-        if (SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > TriggerDigitalThreshold) {
+        if (SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TriggerDigitalThreshold) {
             ProHold |= WpadProMask::TriggerZr;
         }
 
-        float Lx = SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_LEFTX) / AxisMaxScale;
-        float Ly = -SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_LEFTY) / AxisMaxScale;
-        float Rx = SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_RIGHTX) / AxisMaxScale;
-        float Ry = -SDL_GameControllerGetAxis(Gc, SDL_CONTROLLER_AXIS_RIGHTY) / AxisMaxScale;
+        float Lx = SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_LEFTX) / AxisMaxScale;
+        float Ly = -SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_LEFTY) / AxisMaxScale;
+        float Rx = SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_RIGHTX) / AxisMaxScale;
+        float Ry = -SDL_GetGamepadAxis(Gc, SDL_GAMEPAD_AXIS_RIGHTY) / AxisMaxScale;
         ShapeStick(Lx, Ly);
         ShapeStick(Rx, Ry);
 

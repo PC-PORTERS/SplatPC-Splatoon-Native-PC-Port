@@ -6,28 +6,27 @@
 #include "Online/OnlineIdentity.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 
-#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 
-#if defined(SPLATPORT_HAVE_SDL2) || defined(HAVE_SDL2)
-#include <SDL2/SDL.h>
+#if defined(SPLATPORT_HAVE_SDL3) || defined(HAVE_SDL3)
+#include <SDL3/SDL.h>
 #endif
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 
-#if defined(SPLATPORT_HAVE_SDL2) || defined(HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3) || defined(HAVE_SDL3)
 
 static SDL_Window* SdlWindow = nullptr;
-static SDL_threadID WindowThreadId = 0;
+static SDL_ThreadID WindowThreadId = 0;
 static bool BorderlessState = false;
 
 void* SdlWindowHandle() {
     return SdlWindow;
 }
 bool IsWindowThread() {
-    return SdlWindow && SDL_ThreadID() == WindowThreadId;
+    return SdlWindow && SDL_GetCurrentThreadID() == WindowThreadId;
 }
 bool IsBorderlessWindow() {
     return BorderlessState;
@@ -46,9 +45,9 @@ static bool ImGuiWantsCursor() {
 void SyncOverlayMouseMode() {
     if (!SdlWindow) return;
     if (CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Tv || Mods::IsRelativeMouseInGamepad()) {
-        SDL_SetRelativeMouseMode(ImGuiWantsCursor() ? SDL_FALSE : SDL_TRUE);
+        SDL_SetWindowRelativeMouseMode(SdlWindow, !ImGuiWantsCursor());
     } else {
-        SDL_SetRelativeMouseMode(SDL_FALSE);
+        SDL_SetWindowRelativeMouseMode(SdlWindow, false);
     }
 }
 
@@ -76,22 +75,22 @@ void ApplyScreenMode(int Mode) {
 }
 
 bool IsWindowFullscreen() {
-    return SdlWindow && (SDL_GetWindowFlags(SdlWindow) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+    return SdlWindow && (SDL_GetWindowFlags(SdlWindow) & SDL_WINDOW_FULLSCREEN) != 0;
 }
 
 void SetWindowBorderless(bool On) {
     if (!SdlWindow) return;
     BorderlessState = On;
-    if (IsWindowFullscreen()) SDL_SetWindowFullscreen(SdlWindow, 0);
+    if (IsWindowFullscreen()) SDL_SetWindowFullscreen(SdlWindow, false);
     if (On) {
         SDL_Rect Rect{};
-        const int Display = std::max(SDL_GetWindowDisplayIndex(SdlWindow), 0);
-        if (SDL_GetDisplayBounds(Display, &Rect) != 0) return;
-        SDL_SetWindowBordered(SdlWindow, SDL_FALSE);
+        const SDL_DisplayID Display = SDL_GetDisplayForWindow(SdlWindow);
+        if (!Display || !SDL_GetDisplayBounds(Display, &Rect)) return;
+        SDL_SetWindowBordered(SdlWindow, false);
         SDL_SetWindowPosition(SdlWindow, Rect.x, Rect.y);
         SDL_SetWindowSize(SdlWindow, Rect.w, Rect.h + 1);
     } else {
-        SDL_SetWindowBordered(SdlWindow, SDL_TRUE);
+        SDL_SetWindowBordered(SdlWindow, true);
         SDL_SetWindowSize(SdlWindow, 1280, 720);
         SDL_SetWindowPosition(SdlWindow, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     }
@@ -101,48 +100,45 @@ void SetWindowBorderless(bool On) {
 void SetWindowFullscreen(bool Full) {
     if (!SdlWindow || IsWindowFullscreen() == Full) return;
     if (!Full) {
-        SDL_SetWindowFullscreen(SdlWindow, 0);
-        SDL_SetWindowBordered(SdlWindow, SDL_TRUE);
+        SDL_SetWindowFullscreen(SdlWindow, false);
+        SDL_SetWindowBordered(SdlWindow, true);
         BorderlessState = false;
         SDL_SetWindowSize(SdlWindow, 1280, 720);
         SDL_SetWindowPosition(SdlWindow, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     } else {
         BorderlessState = false;
-        SDL_SetWindowFullscreen(SdlWindow, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        SDL_SetWindowFullscreen(SdlWindow, true);
     }
     UpdateWindowTitle();
 }
 
 bool OpenPlatformWindow() {
-    SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC | SDL_INIT_SENSOR) !=
-        0) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC | SDL_INIT_SENSOR)) {
         Utils::TraceLog(Utils::LogLevel::Error, "gx2", "SDL_Init failed: %s", SDL_GetError());
         return false;
     }
     const auto InitialSettings = Settings::Get();
     if (InitialSettings.Borderless) SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
-    SDL_DisplayMode Desktop{};
-    if (SDL_GetDesktopDisplayMode(0, &Desktop) != 0 || Desktop.w <= 0 || Desktop.h <= 0) return false;
+    const SDL_DisplayMode* Desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    if (!Desktop || Desktop->w <= 0 || Desktop->h <= 0) return false;
 
-    SdlWindow = SDL_CreateWindow("Splatoon", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, Desktop.w, Desktop.h,
-                                 SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI |
-                                     SDL_WINDOW_FULLSCREEN_DESKTOP);
+    SdlWindow = SDL_CreateWindow("Splatoon", Desktop->w, Desktop->h,
+                                 SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                     SDL_WINDOW_FULLSCREEN);
     if (!SdlWindow) {
         Utils::TraceLog(Utils::LogLevel::Error, "gx2", "SDL_CreateWindow failed: %s", SDL_GetError());
         return false;
     }
     Renderer::Gx2::SetAsyncWindow(SdlWindow);
-    WindowThreadId = SDL_ThreadID();
+    WindowThreadId = SDL_GetCurrentThreadID();
     SDL_RaiseWindow(SdlWindow);
     SDL_PumpEvents();
-    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
-    SDL_SetRelativeMouseMode(ImGuiWantsCursor() ? SDL_FALSE : SDL_TRUE);
-    if (ImGuiWantsCursor()) SDL_ShowCursor(SDL_ENABLE);
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+    SDL_SetWindowRelativeMouseMode(SdlWindow, !ImGuiWantsCursor());
+    if (ImGuiWantsCursor()) SDL_ShowCursor();
     SDL_PumpEvents();
-    SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+    SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
     CurrentScreenMode.store(ScreenMode::Tv, std::memory_order_relaxed);
     UpdateWindowTitle();
 

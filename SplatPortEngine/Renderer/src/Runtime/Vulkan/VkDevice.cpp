@@ -4,8 +4,8 @@
 #include "Vulkan/VkSwapchain.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 
-#include <SDL.h>
-#include <SDL_vulkan.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
 
 #include <cstring>
 
@@ -53,11 +53,9 @@ bool InitDevice(SDL_Window* Window, bool NativeDepth) {
 
     std::vector<const char*> Extensions;
     if (Window) {
-        unsigned Count = 0u;
-        SDL_Vulkan_GetInstanceExtensions(Window, &Count, nullptr);
-        std::vector<const char*> SdlExts(Count);
-        SDL_Vulkan_GetInstanceExtensions(Window, &Count, SdlExts.data());
-        Extensions.insert(Extensions.end(), SdlExts.begin(), SdlExts.end());
+        Uint32 Count = 0u;
+        const char* const* SdlExts = SDL_Vulkan_GetInstanceExtensions(&Count);
+        if (SdlExts) Extensions.assign(SdlExts, SdlExts + Count);
     }
 
     uint32_t ExtCount = 0u;
@@ -126,7 +124,7 @@ bool InitDevice(SDL_Window* Window, bool NativeDepth) {
         vkCreateDebugUtilsMessengerEXT(S.Instance, &Msg, nullptr, &S.Messenger);
     }
 
-    if (Window && !SDL_Vulkan_CreateSurface(Window, S.Instance, &S.Surface)) {
+    if (Window && !SDL_Vulkan_CreateSurface(Window, S.Instance, nullptr, &S.Surface)) {
         Utils::TraceLog(Utils::LogLevel::Fatal, "vk", "SDL_Vulkan_CreateSurface failed: %s", SDL_GetError());
         return false;
     }

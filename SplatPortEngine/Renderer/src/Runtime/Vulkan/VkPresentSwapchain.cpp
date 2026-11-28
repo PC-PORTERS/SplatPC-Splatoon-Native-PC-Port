@@ -3,7 +3,7 @@
 #include "Ui/DisplaySettings.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 
-#include <SDL_vulkan.h>
+#include <SDL3/SDL_vulkan.h>
 
 #include <algorithm>
 
@@ -41,7 +41,7 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
 
     int W = 0;
     int H = 0;
-    SDL_Vulkan_GetDrawableSize(GetWindow(), &W, &H);
+    SDL_GetWindowSizeInPixels(GetWindow(), &W, &H);
     if (W <= 0 || H <= 0) return false;
     const bool WantGsync = Ui::GetDisplayConfig().Gsync.load(std::memory_order_relaxed);
     if (S.Handle == VK_NULL_HANDLE || uint32_t(W) != S.Extent.width || uint32_t(H) != S.Extent.height ||

@@ -6,25 +6,23 @@
 
 namespace SplatPortEngine::Runtime::Cafe::VpadDetail {
 
-#if defined(SPLATPORT_HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3)
 
 void ApplyControllerMappings() {
-    SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4, "1");
-    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "1");
-    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_SWITCH, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_JOY_CONS, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_THREAD, "1");
 
     std::error_code Ec;
     const std::filesystem::path DbPath = ResolveUserFile("gamecontrollerdb.txt");
     if (std::filesystem::exists(DbPath, Ec)) {
-        const int Added = SDL_GameControllerAddMappingsFromFile(DbPath.string().c_str());
+        const int Added = SDL_AddGamepadMappingsFromFile(DbPath.string().c_str());
         if (Added < 0) {
             Utils::TraceLog(Utils::LogLevel::Warning, "controller", "Failed to load %s: %s", DbPath.string().c_str(),
                             SDL_GetError());
@@ -71,7 +69,7 @@ void ApplyControllerMappings() {
     };
 
     for (const char* Mapping : FallbackMappings) {
-        SDL_GameControllerAddMapping(Mapping);
+        SDL_AddGamepadMapping(Mapping);
     }
 }
 

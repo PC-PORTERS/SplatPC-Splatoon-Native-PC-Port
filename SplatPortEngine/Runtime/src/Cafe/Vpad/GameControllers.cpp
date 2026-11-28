@@ -24,7 +24,7 @@ void ShapeStick(float& X, float& Y) {
     Y *= Scale;
 }
 
-#if defined(SPLATPORT_HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3)
 
 static ControllerDevice Devices[2]{};
 static std::mutex ControllerMutex;
@@ -33,24 +33,25 @@ static int ConnectedCount = 0;
 
 static void UpdateControllersLocked() {
     for (int Player = 0; Player < 2; ++Player) {
-        if (Devices[Player].Gc && !SDL_GameControllerGetAttached(Devices[Player].Gc)) {
-            Utils::TraceLog(Utils::LogLevel::Info, "controller", "Controller detached: Player %d [%s] (instance %d)",
+        if (Devices[Player].Gc && !SDL_GamepadConnected(Devices[Player].Gc)) {
+            Utils::TraceLog(Utils::LogLevel::Info, "controller", "Controller detached: Player %d [%s] (instance %u)",
                             Player + 1, Devices[Player].Name, Devices[Player].InstanceId);
-            SDL_GameControllerClose(Devices[Player].Gc);
+            SDL_CloseGamepad(Devices[Player].Gc);
             Devices[Player] = {};
         }
     }
 
-    const int NumJoysticks = SDL_NumJoysticks();
+    int NumJoysticks = 0;
+    SDL_JoystickID* JoyIds = SDL_GetJoysticks(&NumJoysticks);
     std::vector<ControllerDevice> Available;
 
     for (int Index = 0; Index < NumJoysticks; ++Index) {
+        const SDL_JoystickID JoyId = JoyIds[Index];
         char GuidStr[64]{};
-        const SDL_JoystickGUID Guid = SDL_JoystickGetDeviceGUID(Index);
-        SDL_JoystickGetGUIDString(Guid, GuidStr, sizeof(GuidStr));
-        const char* JoyName = SDL_JoystickNameForIndex(Index);
-        const bool IsGc = SDL_IsGameController(Index) != SDL_FALSE;
-        const SDL_JoystickID JoyId = SDL_JoystickGetDeviceInstanceID(Index);
+        const SDL_GUID Guid = SDL_GetJoystickGUIDForID(JoyId);
+        SDL_GUIDToString(Guid, GuidStr, sizeof(GuidStr));
+        const char* JoyName = SDL_GetJoystickNameForID(JoyId);
+        const bool IsGc = SDL_IsGamepad(JoyId);
 
         ControllerDevice Existing{};
         bool IsOpen = false;
@@ -68,29 +69,30 @@ static void UpdateControllersLocked() {
         }
         if (!IsGc) continue;
 
-        SDL_GameController* Gc = SDL_GameControllerOpen(Index);
+        SDL_Gamepad* Gc = SDL_OpenGamepad(JoyId);
         if (!Gc) continue;
 
         ControllerDevice Dev{};
         Dev.Gc = Gc;
-        Dev.InstanceId = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(Gc));
-        const char* GcName = SDL_GameControllerName(Gc);
+        Dev.InstanceId = SDL_GetJoystickID(SDL_GetGamepadJoystick(Gc));
+        const char* GcName = SDL_GetGamepadName(Gc);
         std::snprintf(Dev.Name, sizeof(Dev.Name), "%s", GcName ? GcName : (JoyName ? JoyName : "Unknown"));
         std::snprintf(Dev.GuidStr, sizeof(Dev.GuidStr), "%s", GuidStr);
 
-        if (SDL_GameControllerHasSensor(Gc, SDL_SENSOR_GYRO)) {
-            SDL_GameControllerSetSensorEnabled(Gc, SDL_SENSOR_GYRO, SDL_TRUE);
+        if (SDL_GamepadHasSensor(Gc, SDL_SENSOR_GYRO)) {
+            SDL_SetGamepadSensorEnabled(Gc, SDL_SENSOR_GYRO, true);
             Dev.HasGyro = true;
         }
-        if (SDL_GameControllerHasSensor(Gc, SDL_SENSOR_ACCEL)) {
-            SDL_GameControllerSetSensorEnabled(Gc, SDL_SENSOR_ACCEL, SDL_TRUE);
+        if (SDL_GamepadHasSensor(Gc, SDL_SENSOR_ACCEL)) {
+            SDL_SetGamepadSensorEnabled(Gc, SDL_SENSOR_ACCEL, true);
             Dev.HasAccel = true;
         }
 
-        Utils::TraceLog(Utils::LogLevel::Info, "controller", "Device #%d: [%s] GUID=%s ID=%d Gyro=%s Accel=%s", Index,
+        Utils::TraceLog(Utils::LogLevel::Info, "controller", "Device #%d: [%s] GUID=%s ID=%u Gyro=%s Accel=%s", Index,
                         Dev.Name, Dev.GuidStr, Dev.InstanceId, Dev.HasGyro ? "YES" : "NO", Dev.HasAccel ? "YES" : "NO");
         Available.push_back(Dev);
     }
+    SDL_free(JoyIds);
 
     ConnectedCount = static_cast<int>(Available.size());
 
@@ -99,7 +101,7 @@ static void UpdateControllersLocked() {
         if (static_cast<size_t>(Player) < Available.size()) {
             if (Devices[Player].Gc != Available[Player].Gc) {
                 Devices[Player] = Available[Player];
-                Utils::TraceLog(Utils::LogLevel::Info, "controller", "Assigned Player %d -> [%s] (ID %d)", Player + 1,
+                Utils::TraceLog(Utils::LogLevel::Info, "controller", "Assigned Player %d -> [%s] (ID %u)", Player + 1,
                                 Devices[Player].Name, Devices[Player].InstanceId);
             }
         } else if (Devices[Player].Gc != nullptr) {
@@ -109,7 +111,7 @@ static void UpdateControllersLocked() {
 
     // Close extra controllers beyond Player 2 so they are not leaked across rescans.
     for (const auto& Dev : Available) {
-        if (Dev.Gc != Devices[0].Gc && Dev.Gc != Devices[1].Gc) SDL_GameControllerClose(Dev.Gc);
+        if (Dev.Gc != Devices[0].Gc && Dev.Gc != Devices[1].Gc) SDL_CloseGamepad(Dev.Gc);
     }
 }
 
@@ -118,7 +120,7 @@ void InitGameControllers() {
     if (Initialized) return;
     Initialized = true;
 
-    Utils::TraceLog(Utils::LogLevel::Info, "controller", "Initializing Game Controller subsystem (SDL2)");
+    Utils::TraceLog(Utils::LogLevel::Info, "controller", "Initializing Game Controller subsystem (SDL3)");
     VpadDetail::ApplyControllerMappings();
     UpdateControllersLocked();
 }
@@ -155,7 +157,7 @@ int GetConnectedControllerCount() {
 bool RumbleController(int Player, uint16_t LowFreq, uint16_t HighFreq, uint32_t DurationMs) {
     ControllerDevice* Dev = GetController(Player);
     if (!Dev || !Dev->Gc) return false;
-    return SDL_GameControllerRumble(Dev->Gc, LowFreq, HighFreq, DurationMs) == 0;
+    return SDL_RumbleGamepad(Dev->Gc, LowFreq, HighFreq, DurationMs);
 }
 
 #else

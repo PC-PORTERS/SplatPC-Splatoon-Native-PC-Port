@@ -2,7 +2,7 @@
 
 #include "Ui/ImGuiOverlay.hpp"
 
-#include <SDL_events.h>
+#include <SDL3/SDL_events.h>
 #include <imgui.h>
 
 #include <atomic>

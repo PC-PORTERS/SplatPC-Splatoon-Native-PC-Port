@@ -20,7 +20,7 @@ target_link_libraries(SplatPortRuntime
         SplatPortMiniaudio
         ZLIB::ZLIB
         nlohmann_json::nlohmann_json
-        ${SPLATPORT_SDL2_TARGET}
+        ${SPLATPORT_SDL3_TARGET}
         SplatPortImGui
         Threads::Threads
 )
@@ -31,7 +31,7 @@ else()
 endif()
 target_compile_definitions(SplatPortRuntime
     PUBLIC
-        SPLATPORT_HAVE_SDL2=1
+        SPLATPORT_HAVE_SDL3=1
         SPLATPORT_HAVE_MINIAUDIO=1
         SPLATPORT_HAVE_ZLIB=1
 )

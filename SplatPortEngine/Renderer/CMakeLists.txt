@@ -29,7 +29,7 @@ if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME)
             SplatPortCommon
             SplatPortModSdk
             SplatPortImGui
-            ${SPLATPORT_SDL2_TARGET}
+            ${SPLATPORT_SDL3_TARGET}
             volk::volk
     )
 endif()

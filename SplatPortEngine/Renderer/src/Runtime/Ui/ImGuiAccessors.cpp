@@ -7,8 +7,9 @@ namespace SplatPortEngine::Renderer::Ui {
 void ProcessSdlEvent(const SDL_Event& Event) {
     auto& S = Detail::GetOverlayState();
     if (S.InputCaptureActive.load(std::memory_order_acquire) && IsMenuOpen()) {
-        if (Event.type == SDL_KEYDOWN || Event.type == SDL_TEXTINPUT || Event.type == SDL_MOUSEBUTTONDOWN ||
-            Event.type == SDL_CONTROLLERBUTTONDOWN || Event.type == SDL_CONTROLLERAXISMOTION) {
+        if (Event.type == SDL_EVENT_KEY_DOWN || Event.type == SDL_EVENT_TEXT_INPUT ||
+            Event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+            Event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
             return;
         }
     }
@@ -20,31 +21,31 @@ bool HandleMenuSdlEvent(const SDL_Event& Event) {
     auto& S = Detail::GetOverlayState();
 
     bool TriggerRisingEdge = false;
-    if (Event.type == SDL_CONTROLLERAXISMOTION &&
-        (Event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || Event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
-        const int Idx = (Event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) ? 0 : 1;
-        const bool NowHeld = Event.caxis.value > 16384;
+    if (Event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION &&
+        (Event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || Event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)) {
+        const int Idx = (Event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER) ? 0 : 1;
+        const bool NowHeld = Event.gaxis.value > 16384;
         TriggerRisingEdge = (!S.PrevTriggerHeld[Idx] && NowHeld);
         S.PrevTriggerHeld[Idx] = NowHeld;
     }
 
-    if (Event.type == SDL_WINDOWEVENT && Event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+    if (Event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
         if (S.InputCaptureActive.load(std::memory_order_relaxed)) SetInputCaptureActive(false);
     }
 
     if (S.InputCaptureActive.load(std::memory_order_acquire) && IsMenuOpen()) {
-        const bool IsKeyDown = Event.type == SDL_KEYDOWN && !Event.key.repeat;
-        const bool IsMouseDown = Event.type == SDL_MOUSEBUTTONDOWN;
-        const bool IsPadDown = Event.type == SDL_CONTROLLERBUTTONDOWN;
+        const bool IsKeyDown = Event.type == SDL_EVENT_KEY_DOWN && !Event.key.repeat;
+        const bool IsMouseDown = Event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        const bool IsPadDown = Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
         if (IsKeyDown || IsMouseDown || IsPadDown || TriggerRisingEdge) {
             std::lock_guard Lock(S.CaptureMutex);
             if (S.CapturedEvents.size() < 64u) S.CapturedEvents.push_back(Event);
             return true;
         }
-        return Event.type == SDL_KEYDOWN || Event.type == SDL_CONTROLLERBUTTONDOWN;
+        return Event.type == SDL_EVENT_KEY_DOWN || Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     }
 
-    if (Event.type == SDL_KEYDOWN && !Event.key.repeat && Event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+    if (Event.type == SDL_EVENT_KEY_DOWN && !Event.key.repeat && Event.key.scancode == SDL_SCANCODE_ESCAPE) {
         if (S.QuitConfirmOpen.load(std::memory_order_relaxed)) {
             S.CancelQuitConfirm.store(true, std::memory_order_relaxed);
             return true;
@@ -52,11 +53,11 @@ bool HandleMenuSdlEvent(const SDL_Event& Event) {
         SetMenuOpen(!IsMenuOpen());
         return true;
     }
-    if (Event.type == SDL_KEYDOWN && !Event.key.repeat && Event.key.keysym.scancode == SDL_SCANCODE_F3) {
+    if (Event.type == SDL_EVENT_KEY_DOWN && !Event.key.repeat && Event.key.scancode == SDL_SCANCODE_F3) {
         SetPerfOverlayVisible(!IsPerfOverlayVisible());
         return true;
     }
-    return IsMenuOpen() && (Event.type == SDL_KEYDOWN || Event.type == SDL_CONTROLLERBUTTONDOWN);
+    return IsMenuOpen() && (Event.type == SDL_EVENT_KEY_DOWN || Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
 }
 
 void SetInputCaptureActive(bool Active) {

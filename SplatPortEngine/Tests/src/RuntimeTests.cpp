@@ -10,7 +10,7 @@
 #include "Mods/ModLoader.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 
-#include <SDL2/SDL.h>
+#include <SDL3/SDL.h>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
@@ -169,34 +169,34 @@ TEST_CASE("Overlay input capture intercepts Escape and trigger edges without clo
     REQUIRE(IsInputCaptureActive());
 
     SDL_Event Esc{};
-    Esc.type = SDL_KEYDOWN;
-    Esc.key.repeat = 0;
-    Esc.key.keysym.scancode = SDL_SCANCODE_ESCAPE;
+    Esc.type = SDL_EVENT_KEY_DOWN;
+    Esc.key.repeat = false;
+    Esc.key.scancode = SDL_SCANCODE_ESCAPE;
     REQUIRE(HandleMenuSdlEvent(Esc));
     // Menu must remain open while input capture is active.
     REQUIRE(IsMenuOpen());
 
     SDL_Event Captured{};
     REQUIRE(PollCapturedSdlEvent(Captured));
-    REQUIRE(Captured.type == SDL_KEYDOWN);
-    REQUIRE(Captured.key.keysym.scancode == SDL_SCANCODE_ESCAPE);
+    REQUIRE(Captured.type == SDL_EVENT_KEY_DOWN);
+    REQUIRE(Captured.key.scancode == SDL_SCANCODE_ESCAPE);
 
     // Trigger rising edge captures once, while repeat motion while held does not duplicate.
     SDL_Event Trig{};
-    Trig.type = SDL_CONTROLLERAXISMOTION;
-    Trig.caxis.axis = SDL_CONTROLLER_AXIS_TRIGGERRIGHT;
-    Trig.caxis.value = 20000;
+    Trig.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    Trig.gaxis.axis = SDL_GAMEPAD_AXIS_RIGHT_TRIGGER;
+    Trig.gaxis.value = 20000;
     REQUIRE(HandleMenuSdlEvent(Trig));
     REQUIRE(PollCapturedSdlEvent(Captured));
-    REQUIRE(Captured.type == SDL_CONTROLLERAXISMOTION);
-    REQUIRE(Captured.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+    REQUIRE(Captured.type == SDL_EVENT_GAMEPAD_AXIS_MOTION);
+    REQUIRE(Captured.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
 
-    Trig.caxis.value = 25000;
+    Trig.gaxis.value = 25000;
     HandleMenuSdlEvent(Trig);
     REQUIRE_FALSE(PollCapturedSdlEvent(Captured));
 
     // Releasing trigger resets edge detection; closing menu disables capture.
-    Trig.caxis.value = 0;
+    Trig.gaxis.value = 0;
     HandleMenuSdlEvent(Trig);
     SetMenuOpen(false);
     REQUIRE_FALSE(IsInputCaptureActive());

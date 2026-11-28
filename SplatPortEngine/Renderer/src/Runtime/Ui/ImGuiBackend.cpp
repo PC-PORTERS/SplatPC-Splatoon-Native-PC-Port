@@ -3,7 +3,7 @@
 #include "HostBridge.hpp"
 #include "Utils.hpp"
 
-#include <imgui_impl_sdl2.h>
+#include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
 
 #include <algorithm>
@@ -38,7 +38,7 @@ bool EnsureOverlayReady(SDL_Window* Window, VkInstance Instance, VkPhysicalDevic
     Io.IniFilename = nullptr;
     ImGui::StyleColorsDark();
 
-    if (!ImGui_ImplSDL2_InitForVulkan(Window)) {
+    if (!ImGui_ImplSDL3_InitForVulkan(Window)) {
         ImGui::DestroyContext();
         return false;
     }
@@ -60,7 +60,7 @@ bool EnsureOverlayReady(SDL_Window* Window, VkInstance Instance, VkPhysicalDevic
     Info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     Info.CheckVkResultFn = Detail::CheckVkResult;
     if (!ImGui_ImplVulkan_Init(&Info)) {
-        ImGui_ImplSDL2_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
         ImGui::DestroyContext();
         return false;
     }
@@ -79,7 +79,7 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
         std::lock_guard Lock(S.EventMutex);
         Queued.swap(S.Events);
     }
-    for (const SDL_Event& Ev : Queued) ImGui_ImplSDL2_ProcessEvent(&Ev);
+    for (const SDL_Event& Ev : Queued) ImGui_ImplSDL3_ProcessEvent(&Ev);
 
     const bool ShowMenu = IsMenuOpen();
     const bool ShowPerf = IsPerfOverlayVisible();
@@ -88,7 +88,7 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     if (!ShowMenu && !ShowPerf && !ShowSimple && !ShowStartup && !S.QuitConfirmRequested.load()) return nullptr;
 
     ImGui_ImplVulkan_NewFrame();
-    ImGui_ImplSDL2_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     Detail::UpdateShaderActivity(S);
 
@@ -149,7 +149,7 @@ void ShutdownOverlay() {
     auto& S = Detail::GetOverlayState();
     if (!S.Ready) return;
     ImGui_ImplVulkan_Shutdown();
-    ImGui_ImplSDL2_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     S.Ready = false;
     S.Format = VK_FORMAT_UNDEFINED;

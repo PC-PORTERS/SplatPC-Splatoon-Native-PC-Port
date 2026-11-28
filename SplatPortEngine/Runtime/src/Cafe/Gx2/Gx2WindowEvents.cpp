@@ -13,13 +13,13 @@
 #include <cstdio>
 #include <cstdlib>
 
-#if defined(SPLATPORT_HAVE_SDL2) || defined(HAVE_SDL2)
-#include <SDL2/SDL.h>
+#if defined(SPLATPORT_HAVE_SDL3) || defined(HAVE_SDL3)
+#include <SDL3/SDL.h>
 #endif
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 
-#if defined(SPLATPORT_HAVE_SDL2) || defined(HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3) || defined(HAVE_SDL3)
 
 static void MapMouseToTouch(int Mx, int My) {
     auto* Win = static_cast<SDL_Window*>(SdlWindowHandle());
@@ -43,12 +43,12 @@ static void MapMouseToTouch(int Mx, int My) {
 
 void PumpWindowMessages() {
     if (!IsWindowThread()) return;
-    static Uint32 LastPump = 0;
-    const Uint32 Now = SDL_GetTicks();
+    static Uint64 LastPump = 0;
+    const Uint64 Now = SDL_GetTicks();
     if (Now - LastPump < 50u) return;
     LastPump = Now;
     SDL_PumpEvents();
-    if (SDL_PeepEvents(nullptr, 0, SDL_PEEKEVENT, SDL_QUIT, SDL_QUIT) > 0) CloseRequested();
+    if (SDL_PeepEvents(nullptr, 0, SDL_PEEKEVENT, SDL_EVENT_QUIT, SDL_EVENT_QUIT) > 0) CloseRequested();
 }
 
 void PollPlatformEvents() {
@@ -65,57 +65,57 @@ void PollPlatformEvents() {
         Renderer::Ui::ProcessSdlEvent(Ev);
         if (Renderer::Ui::HandleMenuSdlEvent(Ev)) continue;
         switch (Ev.type) {
-        case SDL_CONTROLLERDEVICEADDED: OnControllerDeviceAdded(Ev.cdevice.which); break;
-        case SDL_CONTROLLERDEVICEREMOVED: OnControllerDeviceRemoved(Ev.cdevice.which); break;
-        case SDL_QUIT:
+        case SDL_EVENT_GAMEPAD_ADDED: OnControllerDeviceAdded(static_cast<int>(Ev.gdevice.which)); break;
+        case SDL_EVENT_GAMEPAD_REMOVED: OnControllerDeviceRemoved(static_cast<int>(Ev.gdevice.which)); break;
+        case SDL_EVENT_QUIT:
             if (!Settings::GConfirmQuit.load(std::memory_order_relaxed) || Renderer::Ui::IsQuitConfirmationOpen()) {
                 CloseRequested();
             } else {
                 Renderer::Ui::OpenQuitConfirmation();
             }
             break;
-        case SDL_KEYDOWN:
+        case SDL_EVENT_KEY_DOWN:
             if (Ev.key.repeat) break;
-            if (Ev.key.keysym.scancode == SDL_SCANCODE_TAB) {
+            if (Ev.key.scancode == SDL_SCANCODE_TAB) {
                 const bool IsTv = CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Tv;
                 ApplyScreenMode(IsTv ? SPLATMOD_SCREEN_GAMEPAD : SPLATMOD_SCREEN_TV);
-            } else if (Ev.key.keysym.scancode == SDL_SCANCODE_F11) {
+            } else if (Ev.key.scancode == SDL_SCANCODE_F11) {
                 auto S = Settings::Get();
                 S.Fullscreen = !IsWindowFullscreen();
                 S.Borderless = false;
                 Renderer::Ui::NoteBorderlessState(false);
                 SetWindowFullscreen(S.Fullscreen);
                 Settings::Set(S);
-            } else if (Ev.key.keysym.scancode == SDL_SCANCODE_F3) {
+            } else if (Ev.key.scancode == SDL_SCANCODE_F3) {
                 auto S = Settings::Get();
                 S.FpsOverlay = !Renderer::Ui::IsPerfOverlayVisible();
                 Renderer::Ui::SetPerfOverlayVisible(S.FpsOverlay);
                 SyncOverlayMouseMode();
                 Settings::Set(S);
-            } else if (Ev.key.keysym.scancode == SDL_SCANCODE_F4) {
+            } else if (Ev.key.scancode == SDL_SCANCODE_F4) {
                 Renderer::Ui::ToggleSettingsTab("Friends");
                 Renderer::Ui::SetMenuOpen(!Renderer::Ui::IsMenuOpen());
-            } else if (Ev.key.keysym.scancode == SDL_SCANCODE_F12) {
+            } else if (Ev.key.scancode == SDL_SCANCODE_F12) {
                 Renderer::Gx2::RequestPhoto();
             }
             break;
-        case SDL_MOUSEBUTTONDOWN:
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
             if (CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Gamepad &&
                 !Mods::IsRelativeMouseInGamepad() && Ev.button.button == SDL_BUTTON_LEFT) {
-                MapMouseToTouch(Ev.button.x, Ev.button.y);
+                MapMouseToTouch(static_cast<int>(Ev.button.x), static_cast<int>(Ev.button.y));
                 CurrentTouchState.Touched = true;
             }
             break;
-        case SDL_MOUSEBUTTONUP:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
             if (CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Gamepad &&
                 !Mods::IsRelativeMouseInGamepad() && Ev.button.button == SDL_BUTTON_LEFT) {
                 CurrentTouchState.Touched = false;
             }
             break;
-        case SDL_MOUSEMOTION:
+        case SDL_EVENT_MOUSE_MOTION:
             if (CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Gamepad &&
                 !Mods::IsRelativeMouseInGamepad() && CurrentTouchState.Touched) {
-                MapMouseToTouch(Ev.motion.x, Ev.motion.y);
+                MapMouseToTouch(static_cast<int>(Ev.motion.x), static_cast<int>(Ev.motion.y));
             }
             break;
         default: break;

@@ -20,8 +20,8 @@
 #include <atomic>
 #include <chrono>
 
-#if defined(SPLATPORT_HAVE_SDL2) || defined(HAVE_SDL2)
-#include <SDL2/SDL.h>
+#if defined(SPLATPORT_HAVE_SDL3) || defined(HAVE_SDL3)
+#include <SDL3/SDL.h>
 #endif
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
@@ -117,11 +117,11 @@ static void GX2SwapScanBuffers(CPUState* Cpu) {
 
     if (SwapNum == 1u) {
         Utils::TraceLog(Utils::LogLevel::Info, "gx2", "GX2SwapScanBuffers called for the first time\n");
-#if defined(SPLATPORT_HAVE_SDL2) || defined(HAVE_SDL2)
+#if defined(SPLATPORT_HAVE_SDL3) || defined(HAVE_SDL3)
         if (SdlWindowHandle() && Online::NeedsStartupLogin()) {
             SyncStartupLoginModal();
-            SDL_SetRelativeMouseMode(SDL_FALSE);
-            SDL_ShowCursor(SDL_ENABLE);
+            SDL_SetWindowRelativeMouseMode(static_cast<SDL_Window*>(SdlWindowHandle()), false);
+            SDL_ShowCursor();
             while (Renderer::Ui::IsStartupModalActive()) {
                 PollPlatformEvents();
                 PresentToWindow(false);
