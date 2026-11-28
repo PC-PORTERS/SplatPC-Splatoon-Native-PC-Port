@@ -3091,6 +3091,9 @@ struct WarmState {
     bool started = false;
     std::deque<WarmPipelineRecord> pending;
     std::unordered_set<uint64_t> programs, masks, pipelines; // already recorded (hash of record)
+    // Startup preparation awaits the pipeline jobs warm_poll posts while this is set.
+    bool collect_jobs = false;
+    std::vector<gx2vk::CompileQueue::Job<VkPipeline>> posted;
 };
 WarmState s_warm;
 uint64_t warm_hash(const void* data, size_t bytes) {
@@ -3187,8 +3190,11 @@ void warm_poll() {
         const auto key = pipeline_key(r, switches);
         if (!s_pipelines.count(key.view())) {
             (void)gx2vk::pipeline_cache();
-            s_pipelines.emplace(std::string(key.view()),
-                                post_compile([r, switches] { return create_pipeline(r, switches); }, true));
+            const auto entry = s_pipelines
+                                   .emplace(std::string(key.view()),
+                                            post_compile([r, switches] { return create_pipeline(r, switches); }, true))
+                                   .first;
+            if (s_warm.collect_jobs) s_warm.posted.push_back(entry->second.pending);
         }
         it = s_warm.pending.erase(it);
     }
@@ -6369,12 +6375,71 @@ bool gx2r::depth_to_depth_pass(DepthTarget& source, gx2vk::Image& destination, u
                                layer);
 }
 
-// Startup, on the render thread ahead of every game command: the shader
-// warm-up the first draw would run, reporting progress for the splash.
+namespace {
+// Share of the splash bar for reading and linking cached programs; the rest
+// covers finishing their shader modules and recorded pipelines.
+constexpr double kStartupLinkShare = 0.6;
+void (*s_startup_progress)(double) = nullptr;
+double s_startup_reported = 0;
+void report_startup_progress(double fraction) {
+    if (!s_startup_progress) return;
+    s_startup_reported = std::clamp(fraction, s_startup_reported, 1.0); // never moves backwards
+    s_startup_progress(s_startup_reported);
+}
+// Wait, on the render thread, until every cached program and every recorded
+// pipeline the warm-up queued has compiled, so gameplay starts with them
+// ready instead of building them at their first draw. Compiler workers create
+// the Vulkan objects; this thread only publishes pipelines and polls.
+void finish_startup_preparation() {
+    if (!s_warm.started) return;
+    const auto clock = std::chrono::steady_clock::now();
+    std::vector<const Program*> programs; // distinct: several exact keys share one program
+    {
+        std::unordered_set<const Program*> seen;
+        for (const auto& [key, program] : s_prog_cache)
+            if (program && seen.insert(program).second) programs.push_back(program);
+    }
+    // Recorded pipelines: those warm_start already posted plus those still waiting for their program.
+    const size_t records = s_warm.posted.size() + s_warm.pending.size();
+    // Jobs finish roughly in queue order: advance a cursor past ready ones.
+    size_t programs_ready = 0, pipelines_ready = 0;
+    for (;;) {
+        warm_poll(); // publish pipelines whose program is ready; drop unusable records
+        while (programs_ready < programs.size() &&
+               (!programs[programs_ready]->compiled.pending || programs[programs_ready]->compiled.ready()))
+            ++programs_ready;
+        while (pipelines_ready < s_warm.posted.size() && s_warm.posted[pipelines_ready].ready()) ++pipelines_ready;
+        const size_t unresolved = s_warm.pending.size() + (s_warm.posted.size() - pipelines_ready);
+        const size_t total = programs.size() + records;
+        const size_t done = programs_ready + (records - std::min(records, unresolved));
+        report_startup_progress(kStartupLinkShare +
+                                (1.0 - kStartupLinkShare) * (total ? double(done) / double(total) : 1.0));
+        if (programs_ready == programs.size() && unresolved == 0) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    const size_t posted = s_warm.posted.size();
+    RBREW_LOG_INFO("warm", "startup preparation: %zu programs ready, %zu of %zu recorded pipelines built, %.2f s\n",
+                   programs.size(), posted, records,
+                   std::chrono::duration<double>(std::chrono::steady_clock::now() - clock).count());
+}
+} // namespace
+
+// Startup, on the render thread ahead of every game command: build every
+// cached program and recorded pipeline before gameplay, reporting progress
+// for the splash. Unrecorded variants still compile at their first draw.
 void gx2_render_vk_startup_warmup(void (*progress)(double)) {
-    s_warm_progress = progress;
+    s_startup_progress = progress;
+    s_startup_reported = 0;
+    s_warm_progress = progress ? +[](double f) { report_startup_progress(kStartupLinkShare * f); } : nullptr;
+    // Collect from the first warm_poll: warm_start posts pipelines whose program is already built.
+    s_warm.collect_jobs = true;
+    s_warm.posted.clear();
     warm_start();
     s_warm_progress = nullptr;
+    finish_startup_preparation();
+    s_warm.collect_jobs = false;
+    s_warm.posted = {};
+    s_startup_progress = nullptr;
 }
 
 #ifdef RBREW_ADVANCED_TESTS
