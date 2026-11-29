@@ -1,6 +1,8 @@
 #include "Addresses/Gx2Addrs.hpp"
 #include "Cafe/Gx2/Gx2Detail.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "GameManager/Vsync.hpp"
+#include "GameManager/Window.hpp"
 
 #include <array>
 #include <cstring>
@@ -104,7 +106,7 @@ static void SaveActiveContext(CPUState* Cpu, uint32_t State) {
 }
 
 static void GX2Init(CPUState* Cpu) {
-    if (!Renderer::Gx2::GetAsyncWindow()) OpenPlatformWindow();
+    if (!Renderer::Gx2::GetAsyncWindow()) GameManager::OpenPlatformWindow();
     Ret(Cpu) = 1u;
 }
 
@@ -135,7 +137,7 @@ static void GX2SetContextStateCall(CPUState* Cpu) {
         if (!V || !*V) V = std::getenv("RBREW_CONTEXT_STATE_SYNC");
         return V && V[0] == '1';
     }();
-    if (!Sync && SwapCountAtomic().load(std::memory_order_relaxed) >= 120u && !DisplayListOpen() &&
+    if (!Sync && GameManager::SwapCountAtomic().load(std::memory_order_relaxed) >= 120u && !DisplayListOpen() &&
         Renderer::Gx2::IsAsyncQueueActive()) {
         DisplayListRecord(GX2SetContextState, Cpu);
         return;

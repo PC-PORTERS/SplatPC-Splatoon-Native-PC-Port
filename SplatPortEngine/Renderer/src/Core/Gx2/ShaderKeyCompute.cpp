@@ -1,12 +1,71 @@
 #include "Gx2/ShaderKeyCompute.hpp"
 #include "Gx2/Attrib.hpp"
 #include "Gx2/ShaderKey.hpp"
-#include "Gx2/R700ToGlsl.hpp"
+#include "Standalone.h"
+#include "Cafe/HW/Latte/Core/LatteConst.h"
+#include "Cafe/HW/Latte/Core/LatteShaderAssembly.h"
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 
 namespace SplatPortEngine::Renderer::Gx2 {
+
+namespace Detail {
+
+uint32_t ReadLe32(const uint8_t* Data, uint64_t Offset) {
+    uint32_t Word = 0u;
+    std::memcpy(&Word, Data + Offset, sizeof(Word));
+    return Word;
+}
+
+R700TranslationReads ScanShaderReads(const uint8_t* Data, uint32_t Size, bool IsPixel) {
+    R700TranslationReads Reads{};
+    if (!Data || Size == 0u || (Size & 7u) != 0u) return Reads;
+    const uint32_t CfCount = Size / 8u;
+    bool EndOfProgram = false;
+    for (uint32_t I = 0u; I < CfCount; ++I) {
+        const uint32_t CfWord0 = ReadLe32(Data, uint64_t(I) * 8u);
+        const uint32_t CfWord1 = ReadLe32(Data, uint64_t(I) * 8u + 4u);
+        const uint32_t CfInst = (CfWord1 >> 23) & 0x7Fu;
+        if (CfInst < 0x40u) {
+            EndOfProgram = ((CfWord1 >> 21) & 1u) != 0u;
+            if (!IsPixel && (CfInst == GPU7_CF_INST_EXPORT || CfInst == GPU7_CF_INST_EXPORT_DONE)) {
+                const uint32_t EdType = (CfWord0 >> 13) & 3u;
+                const uint32_t Base = CfWord0 & 0x1FFFu;
+                const uint32_t Burst = (CfWord1 >> 17) & 0xFu;
+                if (EdType == 2u && Base < 32u) {
+                    const uint32_t EndParam = std::min(31u, Base + Burst);
+                    for (uint32_t P = Base; P <= EndParam; ++P) Reads.VsParameterMask |= 1u << P;
+                }
+            } else if (CfInst == GPU7_CF_INST_TEX) {
+                const uint32_t Addr = CfWord0;
+                uint32_t Count = (CfWord1 >> 10) & 7u;
+                if (((CfWord1 >> 19) & 1u) != 0u) Count |= 0x8u;
+                ++Count;
+                for (uint32_t K = 0u; K < Count; ++K) {
+                    const uint64_t TexOff = uint64_t(Addr) * 8ull + uint64_t(K) * 16ull;
+                    if (TexOff + 16ull > Size) return R700TranslationReads{};
+                    const uint32_t Word0 = ReadLe32(Data, TexOff);
+                    const uint32_t Op = Word0 & 0x1Fu;
+                    if (Op == GPU7_TEX_INST_SAMPLE || Op == GPU7_TEX_INST_SAMPLE_L || Op == GPU7_TEX_INST_SAMPLE_LB ||
+                        Op == GPU7_TEX_INST_SAMPLE_LZ || Op == GPU7_TEX_INST_SAMPLE_C ||
+                        Op == GPU7_TEX_INST_SAMPLE_C_L || Op == GPU7_TEX_INST_SAMPLE_C_LZ ||
+                        Op == GPU7_TEX_INST_FETCH4 || Op == GPU7_TEX_INST_SAMPLE_G || Op == GPU7_TEX_INST_LD ||
+                        Op == GPU7_TEX_INST_GET_COMP_TEX_LOD || Op == GPU7_TEX_INST_GET_TEXTURE_RESINFO) {
+                        const uint32_t Unit = (Word0 >> 8) & 0xFFu;
+                        if (Unit < LATTE_NUM_MAX_TEX_UNITS && Unit < 32u) Reads.TextureUnitMask |= 1u << Unit;
+                    }
+                }
+            }
+            if (EndOfProgram) break;
+        }
+    }
+    Reads.Valid = EndOfProgram;
+    return Reads;
+}
+
+} // namespace Detail
 
 ShaderProgramKeys ComputeShaderKeys(std::span<const uint8_t> VsBc, std::span<const uint8_t> PsBc,
                                     std::span<const uint32_t> Regs, std::span<const R700FetchAttribute> Attributes,
@@ -57,8 +116,8 @@ ShaderProgramKeys ComputeShaderKeys(std::span<const uint8_t> VsBc, std::span<con
     BaseHash.Add(&FetchHash, sizeof(FetchHash));
     Out.ExactBase = BaseHash.Finish();
 
-    Out.VsReads = ScanShaderReads(VsBc.data(), static_cast<uint32_t>(VsBc.size()), false);
-    Out.PsReads = ScanShaderReads(PsBc.data(), static_cast<uint32_t>(PsBc.size()), true);
+    Out.VsReads = Detail::ScanShaderReads(VsBc.data(), static_cast<uint32_t>(VsBc.size()), false);
+    Out.PsReads = Detail::ScanShaderReads(PsBc.data(), static_cast<uint32_t>(PsBc.size()), true);
     uint32_t Known = 0u;
     if (Out.VsReads.Valid && Out.PsReads.Valid) {
         Known = 1u;

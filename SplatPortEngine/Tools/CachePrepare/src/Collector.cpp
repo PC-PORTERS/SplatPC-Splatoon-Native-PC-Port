@@ -21,88 +21,12 @@ bool AotCollector::SubmitProgram(std::span<const uint8_t> VsBc, std::span<const 
     if (Keys.Reads.VsParameterMask || Keys.Reads.VsTextureMask || Keys.Reads.PsTextureMask) {
         Masks.try_emplace(Keys.ExactBase, Keys.Reads);
     }
-    if (CanonToBody.find(Keys.CanonKey) != CanonToBody.end()) return true;
-
-    std::unique_ptr<std::array<uint32_t, 0x10000>> PointRegs;
-    const uint32_t* ActiveRegs = Regs.data();
-    if (Points != 0u && Regs[0x2256u] != 1u) {
-        PointRegs = std::make_unique<std::array<uint32_t, 0x10000>>(Regs);
-        (*PointRegs)[0x2256u] = 1u;
-        ActiveRegs = PointRegs->data();
-    }
-
-    std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
-    std::string VsGlsl;
-    if (CachedVs && CachedVs->Valid) {
-        VsGlsl = CachedVs->Glsl;
-        Info[0] = CachedVs->Info;
-    } else {
-        Renderer::Gx2::R700TranslateInput Vi{};
-        Vi.Data = VsBc.data();
-        Vi.Size = static_cast<uint32_t>(VsBc.size());
-        Vi.IsPixel = false;
-        Vi.NumAttribs = NumAttribs;
-        Vi.ContextRegisters = ActiveRegs;
-        Vi.Attributes = Attributes;
-        Vi.Info = &Info[0];
-        Vi.Vulkan = true;
-        Vi.VulkanNegativeOneToOne = true;
-        VsGlsl = Renderer::Gx2::TranslateR700ToGlsl(Vi);
-        if (!VsGlsl.empty() && CachedVs) {
-            CachedVs->Valid = true;
-            CachedVs->Glsl = VsGlsl;
-            CachedVs->Info = Info[0];
-        }
-    }
-
-    std::string PsGlsl;
-    if (!VsGlsl.empty()) {
-        Renderer::Gx2::R700TranslateInput Pi{};
-        Pi.Data = PsBc.data();
-        Pi.Size = static_cast<uint32_t>(PsBc.size());
-        Pi.IsPixel = true;
-        Pi.ContextRegisters = ActiveRegs;
-        Pi.Info = &Info[1];
-        Pi.Vulkan = true;
-        PsGlsl = Renderer::Gx2::TranslateR700ToGlsl(Pi);
-    }
-
-    if (VsGlsl.empty() || PsGlsl.empty()) {
-        if (VsGlsl.empty())
-            ++Stats.VsFailures;
-        else
-            ++Stats.PsFailures;
-        if (std::string_view(Origin) == "FSHA")
-            ++Stats.FshaFailures;
-        else if (std::string_view(Origin) == "BAHS")
-            ++Stats.BahsFailures;
-        else if (std::string_view(Origin) == "Gfx2")
-            ++Stats.Gfx2Failures;
-        if (Stats.TranslationFailures < 16u) {
-            Utils::TraceLog(Utils::LogLevel::Error, "aot",
-                            "Translation failed (%s %.*s): stage=%s vs_sz=%zu ps_sz=%zu attribs=%u rect=%u", Origin,
-                            int(Label.size()), Label.data(), VsGlsl.empty() ? "VS" : "PS", VsBc.size(), PsBc.size(),
-                            NumAttribs, Rect);
-        }
-        ++Stats.TranslationFailures;
-        return false;
-    }
-
-    ++Stats.TranslatedPrograms;
-    AddSpirvStage(VK_SHADER_STAGE_VERTEX_BIT, VsGlsl);
-    AddSpirvStage(VK_SHADER_STAGE_FRAGMENT_BIT, PsGlsl);
-    if (Rect != 0u) {
-        AddSpirvStage(VK_SHADER_STAGE_GEOMETRY_BIT, Renderer::Gx2::BuildRectGeometryShader(VsGlsl.c_str(), Rect == 2u));
-    }
-
-    std::vector<uint8_t> Blob = SerializeTranslationBlob(0u, VsGlsl, PsGlsl, Info);
-    const uint32_t BodyId = InternBody(std::move(Blob));
-    CanonToBody.emplace(Keys.CanonKey, BodyId);
-    KeyToBody.try_emplace(Keys.CanonKey, BodyId);
-
-    const uint64_t WarmDedupKey = BytesHash(&Keys.CanonKey, 8u) ^ (uint64_t(Rect) << 1) ^ Points;
-    if (WarmDedup.insert(WarmDedupKey).second) WarmPrograms.push_back(WarmProgramRecord{Keys.CanonKey, Rect, Points});
-    return true;
+    (void)Rect;
+    (void)Points;
+    (void)Origin;
+    (void)Label;
+    (void)CachedVs;
+    return false;
 }
 
 void AotCollector::ImportExistingV2Blob(uint64_t Key, std::span<const uint8_t> Blob, uint32_t Rect, uint32_t Points,
@@ -113,9 +37,7 @@ void AotCollector::ImportExistingV2Blob(uint64_t Key, std::span<const uint8_t> B
     if (!ParseTranslationBlob(Blob, Key, Preloaded, Vs, Ps, Info)) return;
     AddSpirvStage(VK_SHADER_STAGE_VERTEX_BIT, Vs);
     AddSpirvStage(VK_SHADER_STAGE_FRAGMENT_BIT, Ps);
-    if (Rect != 0u) {
-        AddSpirvStage(VK_SHADER_STAGE_GEOMETRY_BIT, Renderer::Gx2::BuildRectGeometryShader(Vs.c_str(), Rect == 2u));
-    }
+    (void)Rect;
 
     std::vector<uint8_t> Zeroed(Blob.begin(), Blob.end());
     if (Zeroed.size() >= 16u) std::memset(Zeroed.data() + 8u, 0, 8u);

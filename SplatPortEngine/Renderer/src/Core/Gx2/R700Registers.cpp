@@ -1,4 +1,4 @@
-#include "Gx2/R700ToGlsl.hpp"
+#include "Gx2/R700Types.hpp"
 #include "Standalone.h"
 #include "Cafe/HW/Latte/Core/LatteShader.h"
 #include "Cafe/HW/Latte/LegacyShaderDecompiler/LatteDecompiler.h"

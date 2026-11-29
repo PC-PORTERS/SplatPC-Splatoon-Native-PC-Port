@@ -66,32 +66,6 @@ CommandFn QueryBeginCommand();
 void QueryListIssued(uint32_t Address);
 bool QueryListCounting();
 
-bool OpenPlatformWindow();
-void ClosePlatformWindow();
-void PumpWindowMessages();
-[[noreturn]] void CloseRequested();
-void SyncOverlayMouseMode();
-void ApplyScreenMode(int Mode);
-void SetWindowFullscreen(bool Full);
-void SetWindowBorderless(bool Borderless);
-bool IsWindowFullscreen();
-void UpdateWindowTitle();
-void PollPlatformEvents();
-void PresentToWindow(bool GamepadMode);
-void* SdlWindowHandle();
-bool IsWindowThread();
-bool IsBorderlessWindow();
-
-std::atomic<uint32_t>& SwapCountAtomic();
-std::atomic<uint32_t>& FlipCountAtomic();
-std::atomic<uint64_t>& LastFlipTicksAtomic();
-std::atomic<uint64_t>& LastVsyncTicksAtomic();
-std::atomic<uint32_t>& PacerFlagAddressAtomic();
-std::atomic<uint32_t>& SwapIntervalAtomic();
-std::atomic<float>& LastVsyncWaitMsAtomic();
-std::atomic<float>& LastPresentWaitMsAtomic();
-void PaceFlip();
-
 template <CommandFn Function, bool Command, bool RecordsItself, bool AccessNone, bool Sync>
 void Gx2Call(CPUState* Cpu) {
     if constexpr (Command || RecordsItself) {

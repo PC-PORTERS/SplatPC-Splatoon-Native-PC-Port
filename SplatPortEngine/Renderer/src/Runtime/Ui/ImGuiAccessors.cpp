@@ -4,6 +4,15 @@
 
 namespace SplatPortEngine::Renderer::Ui {
 
+namespace Detail {
+
+OverlayState& GetOverlayState() {
+    static OverlayState State;
+    return State;
+}
+
+} // namespace Detail
+
 void ProcessSdlEvent(const SDL_Event& Event) {
     auto& S = Detail::GetOverlayState();
     if (S.InputCaptureActive.load(std::memory_order_acquire) && IsMenuOpen()) {

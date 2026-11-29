@@ -2,16 +2,10 @@
 
 #include "SplatModApi.hpp"
 
-#ifndef VK_NO_PROTOTYPES
-#define VK_NO_PROTOTYPES
-#endif
-#include <volk.h>
-
 #include <cstdint>
 
 union SDL_Event;
 struct SDL_Window;
-struct ImDrawData;
 
 namespace SplatPortEngine::Renderer::Ui {
 
@@ -58,12 +52,5 @@ void SetStartupModal(SplatModMenuPageCallback Draw, void* User, bool Active);
 bool IsStartupModalActive();
 bool ConsumeStartupModalChanged();
 void SetGameDisplayTitle(const char* Title);
-
-bool EnsureOverlayReady(SDL_Window* Window, VkInstance Instance, VkPhysicalDevice Physical, VkDevice Device,
-                        uint32_t QueueFamily, VkQueue Queue, VkFormat Format, uint32_t ImageCount);
-ImDrawData* BeginOverlayFrame(VkExtent2D Extent);
-void RenderOverlayDrawData(ImDrawData* DrawData, VkCommandBuffer Cb, VkImage Target, VkImageView TargetView,
-                           VkExtent2D Extent);
-void ShutdownOverlay();
 
 } // namespace SplatPortEngine::Renderer::Ui

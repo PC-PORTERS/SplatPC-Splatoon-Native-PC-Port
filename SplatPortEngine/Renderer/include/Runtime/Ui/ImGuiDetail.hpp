@@ -23,7 +23,7 @@ struct ExtensionPage {
 
 struct OverlayState {
     bool Ready{false};
-    VkFormat Format{VK_FORMAT_UNDEFINED};
+    uint32_t Format{0};
     std::vector<float> FrameHistory;
     float MaxFps{0.0f};
     std::chrono::steady_clock::time_point LastPresentTime{};
@@ -86,7 +86,7 @@ const SplatModUi& GetModUiAdapter();
 
 void UpdateShaderActivity(OverlayState& S);
 void RecordFrameInterval(OverlayState& S);
-void BuildPerformanceAndDebugWindows(OverlayState& S, VkExtent2D Extent);
+void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t Height);
 void BuildSimpleFpsOverlay(OverlayState& S);
 void BuildSettingsMenuWindow(OverlayState& S);
 void BuildQuitConfirmationPopup(OverlayState& S);

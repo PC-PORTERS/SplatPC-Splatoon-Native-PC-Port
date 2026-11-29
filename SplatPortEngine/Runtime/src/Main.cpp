@@ -153,7 +153,6 @@ static void RegisterOsModules(CPUState* Cpu, uint8_t* Arena, OverlayHostMapping*
     Hooks::InstallBranchTables(Cpu);
     Hooks::InstallBroadcastGuard();
     Hooks::InstallCameraStabilityHooks();
-    Hooks::InstallPlazaFrameRateHook();
     Cafe::InstallNetProbes(Cpu);
     Mods::InitMods(Cpu);
     Cafe::RegisterErrEula(Cpu);

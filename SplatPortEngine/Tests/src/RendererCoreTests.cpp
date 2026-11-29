@@ -1,6 +1,6 @@
 #include "Gx2/BlendState.hpp"
 #include "Gx2/FrameInterp.hpp"
-#include "Gx2/Resolution.hpp"
+#include "Backends/Vulkan/Resolution.hpp"
 #include "Gx2/SurfaceLayout.hpp"
 
 #include <catch2/catch_test_macros.hpp>

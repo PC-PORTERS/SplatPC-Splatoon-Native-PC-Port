@@ -1,7 +1,6 @@
 #include "Hooks/Hooks.hpp"
 #include "Hooks/CameraNanGuard.hpp"
 #include "Hooks/MouseCamera.hpp"
-#include "Hooks/PlazaFrameRate.hpp"
 #include "Hooks/PlayerNanGuard.hpp"
 #include "Core/ControlDefaults.hpp"
 #include "Core/RuntimeApi.hpp"
@@ -40,16 +39,6 @@ void SetCameraFollowRate(uint8_t* Mem, bool MouseAims) {
     (void)Mem;
     (void)MouseAims;
 #endif
-}
-
-bool StaffRollEncodeBurst(uint8_t* Mem) {
-    static EncodeBurst Burst;
-    const bool Encoded = GStaffRollEncodeSeen.exchange(false, std::memory_order_relaxed);
-    return Burst.Update(Encoded, ControlDefaults::ActiveSceneType(Mem) == StaffRollSceneKind);
-}
-
-void InstallPlazaFrameRateHook() {
-    RegisterPlazaFrameRateHook();
 }
 
 #if SPLATPORT_GAME_REVISION == 288

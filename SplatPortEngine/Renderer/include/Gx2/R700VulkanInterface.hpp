@@ -48,6 +48,4 @@ struct R700TranslationReads {
     uint32_t TextureUnitMask{0};
 };
 
-R700TranslationReads LastTranslationReads();
-
 } // namespace SplatPortEngine::Renderer::Gx2

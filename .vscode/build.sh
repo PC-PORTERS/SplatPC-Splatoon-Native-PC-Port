@@ -15,6 +15,7 @@ STAMP_FILE="$GEN_DIR/.codegen.stamp"
 
 MODE="game"
 FORCE_CODEGEN=0
+BACKEND="${SPLATPORT_BACKEND:-Vulkan}"
 
 for arg in "$@"; do
     case "$arg" in
@@ -33,12 +34,23 @@ for arg in "$@"; do
         --game)
             MODE="game"
             ;;
+        --backend=*)
+            BACKEND="${arg#--backend=}"
+            ;;
         *)
             echo "Unknown option: $arg" >&2
             exit 2
             ;;
     esac
 done
+
+case "$BACKEND" in
+    Vulkan|Null) ;;
+    *)
+        echo "Unknown backend: $BACKEND (use --backend=Vulkan or --backend=Null)" >&2
+        exit 2
+        ;;
+esac
 
 find_rpx() {
     local candidates=()
@@ -79,6 +91,7 @@ configure_cmake() {
         -DCMAKE_BUILD_TYPE=Release
         -DSPLATPORT_BUILD_TESTS=ON
         -DSPLATPORT_HOST_DEBUG_INFO=ON
+        -DSPLATPORT_RENDERER_BACKEND="$BACKEND"
     )
     if [[ -n "$prefix_path" ]]; then
         args+=("-DCMAKE_PREFIX_PATH=$prefix_path")
@@ -88,8 +101,18 @@ configure_cmake() {
 }
 
 ensure_configured() {
+    local backend_stamp="$GEN_DIR/.backend"
     if [[ ! -f "$BUILD_DIR/build.ninja" ]]; then
         configure_cmake
+        mkdir -p "$GEN_DIR"
+        printf '%s\n' "$BACKEND" > "$backend_stamp"
+        return 0
+    fi
+    if [[ ! -f "$backend_stamp" ]] || [[ "$(cat "$backend_stamp")" != "$BACKEND" ]]; then
+        echo "[SplatPC] Backend changed -> reconfiguring (backend=$BACKEND)..."
+        configure_cmake
+        mkdir -p "$GEN_DIR"
+        printf '%s\n' "$BACKEND" > "$backend_stamp"
     fi
 }
 
@@ -213,7 +236,8 @@ cmake --build "$BUILD_DIR" --target \
     SplatPortAtmosphereMod \
     SplatPortCinemaCameraMod \
     SplatPortDiscordRpcMod \
-    SplatPortIdleLookAroundMod
+    SplatPortIdleLookAroundMod \
+    SplatPortPlazaSixtyFpsMod
 
 sync_to_game_dir
 echo "[SplatPC] Ready: $GAME_DIR/Splatoon"

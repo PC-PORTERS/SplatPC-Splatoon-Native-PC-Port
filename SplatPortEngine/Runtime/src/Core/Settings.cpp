@@ -94,7 +94,6 @@ void Normalize(Values& V) {
 }
 
 static void PublishValues(const Values& V) {
-    GPlaza60Fps.store(V.Plaza60Fps, std::memory_order_relaxed);
     GFps120.store(V.FrameRate >= 120, std::memory_order_relaxed);
     GFps180.store(V.FrameRate == 180, std::memory_order_relaxed);
     GFps30.store(V.FrameRate == 30, std::memory_order_relaxed);

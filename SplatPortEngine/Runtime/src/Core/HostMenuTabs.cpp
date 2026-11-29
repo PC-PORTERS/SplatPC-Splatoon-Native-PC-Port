@@ -133,7 +133,6 @@ static int DrawControlsTab(const SplatModUi* Ui, void*) {
     Dirty |= Ui->slider_int(Ui->user, "Master Volume", &V.Volume, 0, 100, "%d %%");
     Dirty |= Ui->checkbox(Ui->user, "Controller Rumble", &V.Rumble);
     Dirty |= Ui->checkbox(Ui->user, "Confirm on Quit", &V.ConfirmQuit);
-    Dirty |= Ui->checkbox(Ui->user, "60 FPS Plaza Mode", &V.Plaza60Fps);
 
     Ui->separator(Ui->user);
     if (Ui->button(Ui->user, "Edit Key & Controller Bindings...", 0.0f)) {

@@ -4,12 +4,14 @@
 #include "Core/ControlDefaults.hpp"
 #include "Core/HostBridgeWiring.hpp"
 #include "Core/HostTiming.hpp"
+#include "GameManager/Events.hpp"
+#include "GameManager/Vsync.hpp"
+#include "GameManager/Window.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Core/ScreenMode.hpp"
 #include "GameRevision.hpp"
 #include "Gx2/FrameInterp.hpp"
 #include "Gx2/Surface.hpp"
-#include "Hooks/PlazaFrameRate.hpp"
 #include "Mods/ModLoader.hpp"
 #include "Online/OnlineBoot.hpp"
 #include "Ui/ImGuiOverlay.hpp"
@@ -26,48 +28,14 @@
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 
-static std::atomic<uint32_t> SwapCounter{0};
-static std::atomic<uint32_t> FlipCounter{0};
-static std::atomic<uint64_t> LastFlipTicks{0};
-static std::atomic<uint64_t> LastVsyncTicks{0};
-static std::atomic<uint32_t> PacerFlagAddr{0};
-static std::atomic<uint32_t> SwapIntervalVal{1};
-static std::atomic<float> LastVsyncWaitMs{0.0f};
-static std::atomic<float> LastPresentWaitMs{0.0f};
-
-std::atomic<uint32_t>& SwapCountAtomic() {
-    return SwapCounter;
-}
-std::atomic<uint32_t>& FlipCountAtomic() {
-    return FlipCounter;
-}
-std::atomic<uint64_t>& LastFlipTicksAtomic() {
-    return LastFlipTicks;
-}
-std::atomic<uint64_t>& LastVsyncTicksAtomic() {
-    return LastVsyncTicks;
-}
-std::atomic<uint32_t>& PacerFlagAddressAtomic() {
-    return PacerFlagAddr;
-}
-std::atomic<uint32_t>& SwapIntervalAtomic() {
-    return SwapIntervalVal;
-}
-std::atomic<float>& LastVsyncWaitMsAtomic() {
-    return LastVsyncWaitMs;
-}
-std::atomic<float>& LastPresentWaitMsAtomic() {
-    return LastPresentWaitMs;
-}
-
 static void GX2DrawDone(CPUState* Cpu) {
-    PumpWindowMessages();
+    GameManager::PumpWindowMessages();
     Ret(Cpu) = Renderer::Gx2::FinishGpuSync() ? 1u : 0u;
 }
 
 static void GX2Flush(CPUState* Cpu) {
     (void)Cpu;
-    PumpWindowMessages();
+    GameManager::PumpWindowMessages();
     Renderer::Gx2::FlushGpuAsync();
 }
 
@@ -92,14 +60,6 @@ static void GX2CopyColorBufferToScanBuffer(CPUState* Cpu) {
 }
 
 static void GX2SwapScanBuffers(CPUState* Cpu) {
-    static const bool RegulatorReady = [] {
-        Hooks::RegisterPlazaFrameRateHook();
-        return true;
-    }();
-    (void)RegulatorReady;
-    static float PrevGuestWorkMs = 0.0f;
-    Hooks::PlazaFrameRateUpdate(Cpu->mem, PrevGuestWorkMs);
-
     if (Cpu) {
         const bool Plaza = ControlDefaults::ActiveSceneType(Cpu->mem) == 2;
         Renderer::Gx2::FrameInterp::SetWanted(true);
@@ -108,54 +68,35 @@ static void GX2SwapScanBuffers(CPUState* Cpu) {
     Renderer::Gx2::FlushPerfFrame();
 
     static std::chrono::steady_clock::time_point PrevSwapTp{};
-    const uint64_t SwapNum = SwapCounter.fetch_add(1u) + 1u;
+    const uint64_t SwapNum = GameManager::SwapCountAtomic().fetch_add(1u) + 1u;
     Benchmark::FrameCounter.store(static_cast<uint32_t>(SwapNum), std::memory_order_relaxed);
     Benchmark::FrameDraws.store(Benchmark::GuestDraws.exchange(0u, std::memory_order_relaxed),
                                 std::memory_order_relaxed);
     if (Cpu) Mods::OnFrameSwap(Cpu->mem, SwapNum);
-    PollPlatformEvents();
+    GameManager::PollPlatformEvents();
 
     if (SwapNum == 1u) {
         Utils::TraceLog(Utils::LogLevel::Info, "gx2", "GX2SwapScanBuffers called for the first time\n");
 #if defined(SPLATPORT_HAVE_SDL3) || defined(HAVE_SDL3)
-        if (SdlWindowHandle() && Online::NeedsStartupLogin()) {
+        if (GameManager::SdlWindowHandle() && Online::NeedsStartupLogin()) {
             SyncStartupLoginModal();
-            SDL_SetWindowRelativeMouseMode(static_cast<SDL_Window*>(SdlWindowHandle()), false);
+            SDL_SetWindowRelativeMouseMode(static_cast<SDL_Window*>(GameManager::SdlWindowHandle()), false);
             SDL_ShowCursor();
             while (Renderer::Ui::IsStartupModalActive()) {
-                PollPlatformEvents();
-                PresentToWindow(false);
+                GameManager::PollPlatformEvents();
+                GameManager::PresentToWindow(false);
                 SDL_Delay(16u);
             }
-            SyncOverlayMouseMode();
+            GameManager::SyncOverlayMouseMode();
         }
 #endif
     }
 
-    const auto PresStart = std::chrono::steady_clock::now();
-    PresentToWindow(CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Gamepad);
-    LastPresentWaitMs.store(
-        std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - PresStart).count(),
-        std::memory_order_relaxed);
+    GameManager::PresentToWindow(CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Gamepad);
 
-    uint32_t TimingFlags = 0;
-    const uint32_t Owner = Read32(Cpu->mem, Manifest::Globals::RenderManager);
-    if (Owner && MemoryAccessible(Cpu->mem, Owner + 0x304u, 4u)) TimingFlags = Read32(Cpu->mem, Owner + 0x304u);
-
-    PaceFlip();
-    FlipCounter.store(SwapCounter.load());
-    LastFlipTicks.store(SystemTicks());
-
-    const auto SwapEndTp = std::chrono::steady_clock::now();
-    const float FrameDeltaMs = PrevSwapTp == std::chrono::steady_clock::time_point{}
-                                   ? 0.0f
-                                   : std::chrono::duration<float, std::milli>(SwapEndTp - PrevSwapTp).count();
-    PrevSwapTp = SwapEndTp;
-    const float VsyncWait = LastVsyncWaitMs.exchange(0.0f, std::memory_order_relaxed);
-    const float PresentWait = LastPresentWaitMs.exchange(0.0f, std::memory_order_relaxed);
-    const float GuestWork = std::max(0.0f, FrameDeltaMs - (VsyncWait + PresentWait));
-    Hooks::SpeedKeeperUpdate(Cpu->mem, FrameDeltaMs, TimingFlags, SwapIntervalVal.load(std::memory_order_relaxed));
-    PrevGuestWorkMs = GuestWork;
+    GameManager::PaceFlip();
+    GameManager::FlipCountAtomic().store(GameManager::SwapCountAtomic().load());
+    GameManager::LastFlipTicksAtomic().store(SystemTicks());
 }
 
 static void GX2SetTVEnable(CPUState* Cpu) {

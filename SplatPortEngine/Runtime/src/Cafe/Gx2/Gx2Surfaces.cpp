@@ -4,7 +4,6 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/Surface.hpp"
 #include "Gx2/SurfaceLayout.hpp"
-#include "Hooks/StaffRollPages.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,9 +23,6 @@ static void ApplyDepthBuffer(CPUState* Cpu, const uint8_t* Desc) {
     Renderer::Gx2::SetDepthBuffer(Arg(Cpu, 0), Cpu->mem, Desc);
 }
 static void GX2SetColorBuffer(CPUState* Cpu) {
-    if (Arg(Cpu, 0) && MemoryAccessible(Cpu->mem, Arg(Cpu, 0) + SurfOff::Format, 4u)) {
-        Hooks::StaffRollNoteColorBuffer(Read32(Cpu->mem, Arg(Cpu, 0) + SurfOff::Format));
-    }
     DescriptorCommand(Cpu, ApplyColorBuffer, CbOff::SizeOf);
 }
 static void GX2SetDepthBuffer(CPUState* Cpu) {

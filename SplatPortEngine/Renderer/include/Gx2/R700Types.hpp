@@ -29,5 +29,8 @@ struct R700NativeAttribute {
 };
 
 R700NativeAttribute GetNativeAttribute(uint32_t Gx2Format);
+const uint32_t* FetchHardwareFormatTable();
+void ExtractShaderRegisters(uint32_t* Regs, const uint8_t* Descriptor, bool Pixel);
+void ExtractTextureRegisters(uint32_t* Regs, const uint8_t* Texture, uint32_t NativeSlot);
 
 } // namespace SplatPortEngine::Renderer::Gx2

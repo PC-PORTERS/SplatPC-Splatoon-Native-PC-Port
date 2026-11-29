@@ -1,8 +1,8 @@
 #pragma once
 
 #include "Types.hpp"
-#include "Gx2/R700ToGlsl.hpp"
-#include "Vulkan/VkShader.hpp"
+#include "Gx2/R700VulkanInterface.hpp"
+#include "Backends/Vulkan/VkShader.hpp"
 
 #include <array>
 #include <filesystem>

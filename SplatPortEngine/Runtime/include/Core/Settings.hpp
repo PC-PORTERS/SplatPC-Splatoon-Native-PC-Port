@@ -43,7 +43,6 @@ inline constexpr int PadTouchpad = 20;
 
 struct Values {
     int ResolutionIndex{0};
-    bool Plaza60Fps{true};
     int FrameRate{60};
     bool Gsync{false};
     bool Fullscreen{true};
@@ -74,7 +73,6 @@ void Set(const Values& NewValues);
 void Normalize(Values& Target);
 int ActiveResolution();
 
-inline std::atomic<bool> GPlaza60Fps{true};
 inline std::atomic<bool> GFps120{false};
 inline std::atomic<bool> GFps180{false};
 inline std::atomic<bool> GFps30{false};

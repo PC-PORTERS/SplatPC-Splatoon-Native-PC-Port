@@ -8,6 +8,7 @@ target_include_directories(SplatPortCachePrepare PRIVATE "${CMAKE_CURRENT_SOURCE
 target_link_libraries(SplatPortCachePrepare
     PRIVATE
         SplatPortRendererCore
+        SplatPortRendererBackend
         SplatPortCommon
         volk::volk_headers
 )

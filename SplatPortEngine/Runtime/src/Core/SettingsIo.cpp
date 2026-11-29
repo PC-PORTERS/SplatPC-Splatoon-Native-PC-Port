@@ -31,27 +31,12 @@ int& StoredActiveResolution() {
 }
 
 static bool IsOwnedKey(const std::string& Key) {
-    static constexpr const char* Owned[] = {"resolution",
-                                            "plaza_60fps",
-                                            "frame_rate",
-                                            "fps120",
-                                            "gsync",
-                                            "fullscreen",
-                                            "borderless",
-                                            "rumble",
-                                            "fps_overlay",
-                                            "confirm_quit",
-                                            "simple_overlay",
-                                            "gyro",
-                                            "gyro_sensitivity",
-                                            "gyro_invert_pitch",
-                                            "mouse_sensitivity",
-                                            "mouse_direct",
-                                            "volume",
-                                            "camera_fov",
-                                            "camera_distance",
-                                            "camera_height",
-                                            "bindings"};
+    static constexpr const char* Owned[] = {
+        "resolution",        "frame_rate",        "fps120",        "gsync",
+        "fullscreen",        "borderless",        "rumble",        "fps_overlay",
+        "confirm_quit",      "simple_overlay",    "gyro",          "gyro_sensitivity",
+        "gyro_invert_pitch", "mouse_sensitivity", "mouse_direct",  "volume",
+        "camera_fov",        "camera_distance",   "camera_height", "bindings"};
     for (const char* Name : Owned) {
         if (Key == Name) return true;
     }
@@ -79,7 +64,6 @@ void WriteIni(const Values& V) {
     if (!Out) return;
     Out << "# Splatoon PC port settings\n"
         << "resolution=" << ResolutionNames[V.ResolutionIndex] << "\n"
-        << "plaza_60fps=" << V.Plaza60Fps << "\n"
         << "frame_rate=" << V.FrameRate << "\n"
         << "gsync=" << V.Gsync << "\n"
         << "fullscreen=" << V.Fullscreen << "\n"
@@ -122,9 +106,7 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
         if (Key == "resolution") {
             for (int I = 0; I < static_cast<int>(Resolution::Count); ++I)
                 if (Val == ResolutionNames[I]) V.ResolutionIndex = I;
-        } else if (Key == "plaza_60fps")
-            V.Plaza60Fps = Num != 0;
-        else if (Key == "fps120")
+        } else if (Key == "fps120")
             LegacyFps120 = Num != 0;
         else if (Key == "frame_rate") {
             V.FrameRate = Num;
@@ -171,7 +153,6 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
         }
     }
     if (!SawFrameRate && LegacyFps120) V.FrameRate = 120;
-    if (EnvPresent("RBREW_PLAZA_60FPS")) V.Plaza60Fps = std::getenv("RBREW_PLAZA_60FPS")[0] != '0';
     if (EnvPresent("RBREW_FRAME_RATE")) V.FrameRate = std::atoi(std::getenv("RBREW_FRAME_RATE"));
     if (EnvPresent("RBREW_FPS_OVERLAY")) V.FpsOverlay = std::getenv("RBREW_FPS_OVERLAY")[0] != '0';
     if (EnvPresent("RBREW_SIMPLE_OVERLAY")) V.SimpleOverlay = std::getenv("RBREW_SIMPLE_OVERLAY")[0] != '0';
