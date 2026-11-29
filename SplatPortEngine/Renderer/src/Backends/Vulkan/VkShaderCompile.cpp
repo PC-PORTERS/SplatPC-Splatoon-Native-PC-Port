@@ -1,12 +1,9 @@
 #include "Backends/Vulkan/VkShaderDetail.hpp"
+#include "Backends/Vulkan/SpirvCompiler.hpp"
 #include "Utils.hpp"
 #include "Utils/Binary.hpp"
 
-#include <glslang/Include/glslang_c_interface.h>
-#include <glslang/Public/resource_limits_c.h>
-
 #include <cstdio>
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 
@@ -18,21 +15,8 @@ inline constexpr uint32_t CacheRevision = 1u;
 inline constexpr uint64_t MagicHeader = (0x52425350ull << 32) | CacheRevision; // "RBSP" | revision
 
 std::string GlobalCacheDir;
-ShaderDeviceHooks DeviceHooks{};
-std::atomic<bool> GlslangInitialized{false};
-std::mutex GlslangMutex;
 std::atomic<uint64_t> CompileCount{0};
 std::atomic<uint64_t> DiskHitCount{0};
-
-static glslang_stage_t ToGlslangStage(VkShaderStageFlagBits Stage) {
-    switch (Stage) {
-    case VK_SHADER_STAGE_VERTEX_BIT: return GLSLANG_STAGE_VERTEX;
-    case VK_SHADER_STAGE_GEOMETRY_BIT: return GLSLANG_STAGE_GEOMETRY;
-    case VK_SHADER_STAGE_FRAGMENT_BIT: return GLSLANG_STAGE_FRAGMENT;
-    case VK_SHADER_STAGE_COMPUTE_BIT: return GLSLANG_STAGE_COMPUTE;
-    default: return GLSLANG_STAGE_VERTEX;
-    }
-}
 
 ShaderModuleKey MakeModuleKey(VkShaderStageFlagBits Stage, const std::string& Source) {
     ShaderModuleKey Key;
@@ -51,14 +35,14 @@ ShaderModuleKey MakeModuleKey(VkShaderStageFlagBits Stage, const std::string& So
     return Key;
 }
 
-static std::string SpirvDiskPath(const ShaderModuleKey& Key) {
+std::string SpirvDiskPath(const ShaderModuleKey& Key) {
     char Name[64];
     std::snprintf(Name, sizeof(Name), "%016llx%016llx.spv", static_cast<unsigned long long>(Key.A),
                   static_cast<unsigned long long>(Key.B));
     return (std::filesystem::path(GlobalCacheDir) / "spirv" / Name).string();
 }
 
-static bool LoadSpirvFromDisk(const std::string& Path, size_t SourceSize, std::vector<uint32_t>& OutSpirv) {
+bool LoadSpirvFromDisk(const std::string& Path, size_t SourceSize, std::vector<uint32_t>& OutSpirv) {
     std::ifstream File(Path, std::ios::binary | std::ios::ate);
     if (!File) return false;
     const auto Bytes = File.tellg();
@@ -75,7 +59,7 @@ static bool LoadSpirvFromDisk(const std::string& Path, size_t SourceSize, std::v
     return !OutSpirv.empty() && OutSpirv[0] == 0x07230203u;
 }
 
-static void StoreSpirvToDisk(const std::string& Path, size_t SourceSize, const std::vector<uint32_t>& Spirv) {
+void StoreSpirvToDisk(const std::string& Path, size_t SourceSize, const std::vector<uint32_t>& Spirv) {
     std::error_code Error;
     const std::string TempPath = Path + ".tmp";
     {
@@ -97,65 +81,16 @@ bool CompileGlslCached(VkShaderStageFlagBits Stage, const std::string& Source, c
         ++DiskHitCount;
         return true;
     }
-    if (!GlslangInitialized.load(std::memory_order_acquire)) {
-        std::lock_guard Lock(GlslangMutex);
-        if (!GlslangInitialized.load(std::memory_order_relaxed)) {
-            if (!glslang_initialize_process()) return false;
-            GlslangInitialized.store(true, std::memory_order_release);
-        }
-    }
 
-    glslang_input_t Input{};
-    Input.language = GLSLANG_SOURCE_GLSL;
-    Input.stage = ToGlslangStage(Stage);
-    Input.client = GLSLANG_CLIENT_VULKAN;
-    Input.client_version = GLSLANG_TARGET_VULKAN_1_3;
-    Input.target_language = GLSLANG_TARGET_SPV;
-    Input.target_language_version = GLSLANG_TARGET_SPV_1_6;
-    Input.code = Source.c_str();
-    Input.default_version = 450;
-    Input.default_profile = GLSLANG_NO_PROFILE;
-    Input.messages = static_cast<glslang_messages_t>(GLSLANG_MSG_SPV_RULES_BIT | GLSLANG_MSG_VULKAN_RULES_BIT);
-    Input.resource = glslang_default_resource();
-
-    glslang_shader_t* Shader = glslang_shader_create(&Input);
-    if (Shader) glslang_shader_set_preprocessed_code(Shader, Source.c_str());
-    bool Ok = Shader && glslang_shader_parse(Shader, &Input);
-    if (!Ok && Shader && std::strstr(glslang_shader_get_info_log(Shader), "include")) {
-        glslang_shader_delete(Shader);
-        Shader = glslang_shader_create(&Input);
-        Ok = Shader && glslang_shader_preprocess(Shader, &Input) && glslang_shader_parse(Shader, &Input);
-    }
-
-    glslang_program_t* Program = nullptr;
-    if (Ok) {
-        Program = glslang_program_create();
-        glslang_program_add_shader(Program, Shader);
-        Ok = glslang_program_link(Program, GLSLANG_MSG_SPV_RULES_BIT | GLSLANG_MSG_VULKAN_RULES_BIT) != 0;
-    }
-    if (Ok) {
-        glslang_program_SPIRV_generate(Program, Input.stage);
-        OutSpirv.resize(glslang_program_SPIRV_get_size(Program));
-        glslang_program_SPIRV_get(Program, OutSpirv.data());
-        Ok = !OutSpirv.empty();
-    }
-    if (!Ok && OutLog) {
-        *OutLog = Shader ? glslang_shader_get_info_log(Shader) : "glslang_shader_create failed";
-        if (Program) *OutLog += glslang_program_get_info_log(Program);
-    }
-    if (Program) glslang_program_delete(Program);
-    if (Shader) glslang_shader_delete(Shader);
-
+    SpirvCompileResult Fresh = CompileGlslToSpirv(Stage, Source);
     ++CompileCount;
-    if (Ok && !Path.empty()) StoreSpirvToDisk(Path, Source.size(), OutSpirv);
-    return Ok;
-}
-
-void FinalizeGlslangIfNeeded() {
-    if (GlslangInitialized.load(std::memory_order_acquire)) {
-        glslang_finalize_process();
-        GlslangInitialized.store(false, std::memory_order_release);
+    if (!Fresh.Ok) {
+        if (OutLog) *OutLog = Fresh.Log;
+        return false;
     }
+    OutSpirv = std::move(Fresh.Words);
+    if (!Path.empty()) StoreSpirvToDisk(Path, Source.size(), OutSpirv);
+    return true;
 }
 
 } // namespace Detail
@@ -181,23 +116,9 @@ bool CompileGlslToSpirv(VkShaderStageFlagBits Stage, const std::string& Source, 
 uint64_t GetShaderCompileCount() {
     return Detail::CompileCount.load();
 }
+
 uint64_t GetShaderDiskHits() {
     return Detail::DiskHitCount.load();
-}
-
-uint64_t StableContentHash(const void* Data, size_t Bytes, uint64_t Seed) {
-    uint64_t Hash = Seed;
-    const uint64_t Length = Bytes;
-    for (unsigned I = 0u; I < 8u; ++I) {
-        Hash ^= (Length >> (I * 8u)) & 0xFFu;
-        Hash *= 0x100000001B3ull;
-    }
-    const auto* Ptr = static_cast<const uint8_t*>(Data);
-    for (size_t I = 0u; I < Bytes; ++I) {
-        Hash ^= Ptr[I];
-        Hash *= 0x100000001B3ull;
-    }
-    return Hash;
 }
 
 } // namespace SplatPortEngine::Renderer::Vulkan

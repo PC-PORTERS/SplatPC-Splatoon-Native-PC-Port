@@ -1,5 +1,6 @@
 #include "Gx2/BlendState.hpp"
 #include "Gx2/FrameInterp.hpp"
+#include "Gx2/ShaderTranslator.hpp"
 #include "Backends/Vulkan/Resolution.hpp"
 #include "Gx2/SurfaceLayout.hpp"
 
@@ -53,6 +54,24 @@ TEST_CASE("GX2 resolution scaling and frame interpolation toggles", "[renderer][
     REQUIRE(FrameInterp::IsPlazaMode());
     FrameInterp::SetWanted(false);
     REQUIRE_FALSE(FrameInterp::IsReplaying());
+}
+
+TEST_CASE("GX2 shader translator rejects bad input and builds rect geometry", "[renderer][shader]") {
+    using namespace Renderer::Gx2;
+
+    const std::array<uint32_t, 0x10000> Regs{};
+    const std::array<uint8_t, 8> ShortBytecode{};
+    REQUIRE_FALSE(TranslateGx2VertexShader(ShortBytecode, Regs, {}, 0u).Ok);
+    REQUIRE_FALSE(TranslateGx2PixelShader(ShortBytecode, Regs).Ok);
+    REQUIRE_FALSE(TranslateGx2Program(ShortBytecode, ShortBytecode, Regs, {}, 0u).Vertex.Ok);
+
+    const char* Vs = "#version 450\nlayout(location = 0) out vec4 passColor;\nvoid main(){}\n";
+    const std::string Gs = BuildRectGeometryShader(Vs, false);
+    REQUIRE(Gs.find("triangle_strip") != std::string::npos);
+    REQUIRE(Gs.find("EmitVertex()") != std::string::npos);
+    REQUIRE(Gs.find("splat_rect_passColor") != std::string::npos);
+    const std::string QuadGs = BuildRectGeometryShader(Vs, true);
+    REQUIRE(QuadGs.find("lines_adjacency") != std::string::npos);
 }
 
 } // namespace SplatPortEngine::Tests

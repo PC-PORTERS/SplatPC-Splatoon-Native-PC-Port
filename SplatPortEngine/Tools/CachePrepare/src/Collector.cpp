@@ -1,4 +1,5 @@
 #include "CollectorDetail.hpp"
+#include "Gx2/ShaderTranslator.hpp"
 #include "Utils.hpp"
 
 #include <algorithm>
@@ -21,12 +22,79 @@ bool AotCollector::SubmitProgram(std::span<const uint8_t> VsBc, std::span<const 
     if (Keys.Reads.VsParameterMask || Keys.Reads.VsTextureMask || Keys.Reads.PsTextureMask) {
         Masks.try_emplace(Keys.ExactBase, Keys.Reads);
     }
-    (void)Rect;
-    (void)Points;
-    (void)Origin;
-    (void)Label;
-    (void)CachedVs;
-    return false;
+    if (CanonToBody.find(Keys.CanonKey) != CanonToBody.end()) return true;
+
+    std::unique_ptr<std::array<uint32_t, 0x10000>> PointRegs;
+    std::span<const uint32_t> ActiveRegs(Regs.data(), Regs.size());
+    if (Points != 0u && Regs[0x2256u] != 1u) {
+        PointRegs = std::make_unique<std::array<uint32_t, 0x10000>>(Regs);
+        (*PointRegs)[0x2256u] = 1u;
+        ActiveRegs = std::span<const uint32_t>(PointRegs->data(), PointRegs->size());
+    }
+
+    std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
+    std::string VsGlsl;
+    if (CachedVs && CachedVs->Valid) {
+        VsGlsl = CachedVs->Glsl;
+        Info[0] = CachedVs->Info;
+    } else {
+        const auto VsStage = Renderer::Gx2::TranslateGx2VertexShader(VsBc, ActiveRegs, Attributes, NumAttribs);
+        if (VsStage.Ok) {
+            VsGlsl = VsStage.Source;
+            Info[0] = VsStage.Info;
+            if (CachedVs) {
+                CachedVs->Valid = true;
+                CachedVs->Glsl = VsGlsl;
+                CachedVs->Info = Info[0];
+            }
+        }
+    }
+
+    std::string PsGlsl;
+    if (!VsGlsl.empty()) {
+        const auto PsStage = Renderer::Gx2::TranslateGx2PixelShader(PsBc, ActiveRegs);
+        if (PsStage.Ok) {
+            PsGlsl = PsStage.Source;
+            Info[1] = PsStage.Info;
+        }
+    }
+
+    if (VsGlsl.empty() || PsGlsl.empty()) {
+        if (VsGlsl.empty())
+            ++Stats.VsFailures;
+        else
+            ++Stats.PsFailures;
+        if (std::string_view(Origin) == "FSHA")
+            ++Stats.FshaFailures;
+        else if (std::string_view(Origin) == "BAHS")
+            ++Stats.BahsFailures;
+        else if (std::string_view(Origin) == "Gfx2")
+            ++Stats.Gfx2Failures;
+        if (Stats.TranslationFailures < 16u) {
+            Utils::TraceLog(Utils::LogLevel::Error, "aot",
+                            "Translation failed (%s %.*s): stage=%s vs_sz=%zu ps_sz=%zu attribs=%u rect=%u", Origin,
+                            int(Label.size()), Label.data(), VsGlsl.empty() ? "VS" : "PS", VsBc.size(), PsBc.size(),
+                            NumAttribs, Rect);
+        }
+        ++Stats.TranslationFailures;
+        return false;
+    }
+
+    ++Stats.TranslatedPrograms;
+    AddSpirvStage(VK_SHADER_STAGE_VERTEX_BIT, VsGlsl);
+    AddSpirvStage(VK_SHADER_STAGE_FRAGMENT_BIT, PsGlsl);
+    if (Rect != 0u) {
+        AddSpirvStage(VK_SHADER_STAGE_GEOMETRY_BIT, Renderer::Gx2::BuildRectGeometryShader(VsGlsl.c_str(), Rect == 2u));
+    }
+
+    std::vector<uint8_t> Blob = SerializeTranslationBlob(0u, VsGlsl, PsGlsl, Info);
+    const uint32_t BodyId = InternBody(std::move(Blob));
+    CanonToBody.emplace(Keys.CanonKey, BodyId);
+    KeyToBody.try_emplace(Keys.CanonKey, BodyId);
+
+    const uint64_t WarmDedupKey = BytesHash(&Keys.CanonKey, 8u) ^ (uint64_t(Rect) << 1) ^ Points;
+    if (WarmDedup.insert(WarmDedupKey).second) WarmPrograms.push_back(WarmProgramRecord{Keys.CanonKey, Rect, Points});
+    return true;
 }
 
 void AotCollector::ImportExistingV2Blob(uint64_t Key, std::span<const uint8_t> Blob, uint32_t Rect, uint32_t Points,

@@ -27,13 +27,11 @@ struct ShaderModuleKeyHash {
 };
 
 extern std::string GlobalCacheDir;
-extern ShaderDeviceHooks DeviceHooks;
 extern std::atomic<uint64_t> CompileCount;
 extern std::atomic<uint64_t> DiskHitCount;
 
 ShaderModuleKey MakeModuleKey(VkShaderStageFlagBits Stage, const std::string& Source);
 bool CompileGlslCached(VkShaderStageFlagBits Stage, const std::string& Source, const ShaderModuleKey& Key,
                        std::vector<uint32_t>& OutSpirv, std::string* OutLog);
-void FinalizeGlslangIfNeeded();
 
 } // namespace SplatPortEngine::Renderer::Vulkan::Detail
