@@ -1,6 +1,7 @@
 #include "Core/Relocation.hpp"
 #include "Core/ElfConstants.hpp"
 #include "Utils.hpp"
+#include "Utils/Binary.hpp"
 
 namespace SplatPortEngine::Recompiler::Core::Relocation {
 
@@ -27,10 +28,7 @@ const char* RelocTypeName(uint32_t Type) noexcept {
 
 namespace Detail {
 
-uint32_t ReadBe32(const std::vector<uint8_t>& Data, uint32_t Offset) {
-    return (uint32_t(Data[Offset]) << 24) | (uint32_t(Data[Offset + 1]) << 16) | (uint32_t(Data[Offset + 2]) << 8) |
-           uint32_t(Data[Offset + 3]);
-}
+using Utils::ReadBe32;
 
 } // namespace Detail
 
@@ -123,15 +121,11 @@ RelocResult RelocationProcessor::Apply(uint32_t Type, uint32_t Offset, uint32_t 
 }
 
 void RelocationProcessor::PatchBe32(std::vector<uint8_t>& Data, uint32_t Offset, uint32_t Value) {
-    Data[Offset] = static_cast<uint8_t>(Value >> 24);
-    Data[Offset + 1] = static_cast<uint8_t>(Value >> 16);
-    Data[Offset + 2] = static_cast<uint8_t>(Value >> 8);
-    Data[Offset + 3] = static_cast<uint8_t>(Value);
+    Utils::WriteBe32(Data.data() + Offset, Value);
 }
 
 void RelocationProcessor::PatchBe16(std::vector<uint8_t>& Data, uint32_t Offset, uint16_t Value) {
-    Data[Offset] = static_cast<uint8_t>(Value >> 8);
-    Data[Offset + 1] = static_cast<uint8_t>(Value);
+    Utils::WriteBe16(Data.data() + Offset, Value);
 }
 
 } // namespace SplatPortEngine::Recompiler::Core::Relocation

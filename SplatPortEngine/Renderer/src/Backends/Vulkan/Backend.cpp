@@ -12,14 +12,8 @@
 #include <SDL3/SDL.h>
 
 #include <array>
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
-#if defined(__linux__)
-#include <sys/sysinfo.h>
-#include <unistd.h>
-#endif
 
 namespace SplatPortEngine::Renderer::Gx2::Internal {
 
@@ -54,23 +48,12 @@ void GuestMemWrite(uint8_t* Mem, uint32_t Addr, const void* Bytes, uint32_t Size
 } // namespace Detail
 
 Gx2::HostMemoryStats Backend::QueryHostMemoryStats() {
+    const Utils::HostMemoryStats Host = Utils::QueryHostMemoryStats();
     Gx2::HostMemoryStats Stats{};
-#if defined(__linux__)
-    struct sysinfo Info{};
-    if (sysinfo(&Info) == 0) {
-        Stats.TotalBytes = uint64_t(Info.totalram) * Info.mem_unit;
-        Stats.AvailableBytes = uint64_t(Info.freeram) * Info.mem_unit;
-    }
-    if (FILE* File = std::fopen("/proc/self/statm", "r")) {
-        unsigned long long SizePages = 0, ResidentPages = 0;
-        if (std::fscanf(File, "%llu %llu", &SizePages, &ResidentPages) == 2) {
-            const uint64_t Page = static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
-            Stats.WorkingSetBytes = ResidentPages * Page;
-            Stats.PrivateBytes = SizePages * Page;
-        }
-        std::fclose(File);
-    }
-#endif
+    Stats.WorkingSetBytes = Host.WorkingSetBytes;
+    Stats.PrivateBytes = Host.PrivateBytes;
+    Stats.AvailableBytes = Host.AvailableBytes;
+    Stats.TotalBytes = Host.TotalBytes;
     return Stats;
 }
 

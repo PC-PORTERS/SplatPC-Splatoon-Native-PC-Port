@@ -53,8 +53,32 @@ inline uint32_t ReadLe32(const uint8_t* Ptr) {
     return Word;
 }
 
+inline uint32_t ReadLe32(std::span<const uint8_t> Bytes, size_t Offset) {
+    return ReadLe32(Bytes.data() + Offset);
+}
+
+inline uint32_t ReadLe32(const uint8_t* Base, uint64_t Offset) {
+    return ReadLe32(Base + Offset);
+}
+
+inline float ReadBeFloat(const uint8_t* Ptr) {
+    const uint32_t Raw = ReadBe32(Ptr);
+    float Out = 0.0f;
+    std::memcpy(&Out, &Raw, sizeof(Out));
+    return Out;
+}
+
+inline void WriteBe16(uint8_t* Ptr, uint16_t Value) {
+    Ptr[0] = static_cast<uint8_t>(Value >> 8);
+    Ptr[1] = static_cast<uint8_t>(Value);
+}
+
 inline void WriteBe32(uint8_t* Ptr, uint32_t Value) {
     for (unsigned I = 0u; I < 4u; ++I) Ptr[I] = static_cast<uint8_t>(Value >> (24u - I * 8u));
+}
+
+inline void WriteBe32(std::span<uint8_t> Bytes, size_t Offset, uint32_t Value) {
+    WriteBe32(Bytes.data() + Offset, Value);
 }
 
 inline uint64_t Fnv1a64Inline(const void* Data, size_t Size) {

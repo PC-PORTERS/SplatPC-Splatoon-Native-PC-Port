@@ -1,5 +1,6 @@
 #include "Manifest/ManifestParser.hpp"
 #include "Utils.hpp"
+#include "Utils/Binary.hpp"
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -94,10 +95,10 @@ uint64_t ComputeSectionHash(const std::map<std::string, std::string>& Pairs) {
         if (Key != "hash") Ordered.emplace_back(Key, Detail::NormalizeValue(Value));
     }
     std::sort(Ordered.begin(), Ordered.end());
-    uint64_t Hash = 0xCBF29CE484222325ull;
+    uint64_t Hash = Utils::Fnv1a64Basis;
     auto Mix = [&Hash](unsigned char Byte) {
         Hash ^= Byte;
-        Hash *= 0x100000001B3ull;
+        Hash *= Utils::Fnv1a64Prime;
     };
     for (const auto& [Key, Value] : Ordered) {
         for (char Ch : Key) Mix(static_cast<unsigned char>(Ch));

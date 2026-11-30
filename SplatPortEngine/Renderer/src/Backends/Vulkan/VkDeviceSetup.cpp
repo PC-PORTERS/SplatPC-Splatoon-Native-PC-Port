@@ -14,9 +14,7 @@ static bool GpuMatchesRequest(std::string_view Request, uint32_t Index, std::str
     uint32_t RequestedIndex = 0u;
     const auto Parsed = std::from_chars(Request.data(), Request.data() + Request.size(), RequestedIndex);
     if (Parsed.ec == std::errc{} && Parsed.ptr == Request.data() + Request.size()) return RequestedIndex == Index;
-    return std::search(Name.begin(), Name.end(), Request.begin(), Request.end(), [](unsigned char A, unsigned char B) {
-               return std::tolower(A) == std::tolower(B);
-           }) != Name.end();
+    return Utils::ToLower(Name).find(Utils::ToLower(Request)) != std::string::npos;
 }
 
 static int DeviceTypeScore(VkPhysicalDeviceType Type) {

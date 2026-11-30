@@ -1,4 +1,5 @@
 #include "Gx2/Pm4State.hpp"
+#include "Utils/Binary.hpp"
 
 namespace SplatPortEngine::Renderer::Gx2 {
 
@@ -6,9 +7,7 @@ namespace Detail {
 
 inline constexpr uint32_t OpcodeNop = 0x10u;
 
-static uint32_t ReadBe32(const uint8_t* Ptr) {
-    return (uint32_t(Ptr[0]) << 24) | (uint32_t(Ptr[1]) << 16) | (uint32_t(Ptr[2]) << 8) | uint32_t(Ptr[3]);
-}
+using Utils::ReadBe32;
 
 static bool GetRegisterBase(uint32_t Opcode, uint32_t& OutBase) {
     switch (Opcode) {

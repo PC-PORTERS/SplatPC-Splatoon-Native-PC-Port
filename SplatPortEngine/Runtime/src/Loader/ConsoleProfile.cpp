@@ -1,7 +1,7 @@
 #include "Loader/ConsoleProfile.hpp"
+#include "Utils.hpp"
 
 #include <charconv>
-#include <fstream>
 #include <stdexcept>
 #include <string>
 
@@ -15,13 +15,6 @@ static bool SupportedMask(uint32_t V) {
 }
 static bool SingleRegion(uint32_t V) {
     return SupportedMask(V) && !(V & (V - 1u));
-}
-
-static std::string_view TrimView(std::string_view Text) {
-    const auto B = Text.find_first_not_of(" \t\r\n");
-    if (B == Text.npos) return {};
-    const auto E = Text.find_last_not_of(" \t\r\n");
-    return Text.substr(B, E - B + 1u);
 }
 
 static uint32_t ParseNumber(std::string_view Text, int Base) {
@@ -59,8 +52,8 @@ uint32_t ParseTitleRegions(std::string_view Metadata) {
     const size_t Body = Metadata.find('>', Begin);
     const size_t End = Metadata.find("</region>", Body == Metadata.npos ? Begin : Body + 1);
     if (Body == Metadata.npos || End == Metadata.npos) throw std::runtime_error("Malformed region element");
-    const uint32_t Value =
-        ProfileDetail::ParseNumber(ProfileDetail::TrimView(Metadata.substr(Body + 1, End - Body - 1)), 16);
+    const std::string Token = Utils::Trim(Metadata.substr(Body + 1, End - Body - 1));
+    const uint32_t Value = ProfileDetail::ParseNumber(Token, 16);
     if (!ProfileDetail::SupportedMask(Value)) throw std::runtime_error("Unsupported title region bits");
     return Value;
 }
@@ -73,36 +66,34 @@ NativeRegions SelectNativeRegions(uint32_t TitleRegions, std::optional<uint32_t>
 }
 
 uint32_t ParseConsoleRegion(std::string_view Text) {
-    Text = ProfileDetail::TrimView(Text);
+    const std::string Cleaned = Utils::Trim(Text);
+    std::string_view View(Cleaned);
     int Base = 10;
-    if (Text.starts_with("0x") || Text.starts_with("0X")) {
-        Text.remove_prefix(2);
+    if (View.starts_with("0x") || View.starts_with("0X")) {
+        View.remove_prefix(2);
         Base = 16;
     }
-    const uint32_t Value = ProfileDetail::ParseNumber(Text, Base);
+    const uint32_t Value = ProfileDetail::ParseNumber(View, Base);
     if (!ProfileDetail::SingleRegion(Value)) throw std::runtime_error("Invalid console region mask");
     return Value;
 }
 
 NativeRegions ReadNativeRegions(const std::filesystem::path& Path, std::optional<uint32_t> ConsoleRegion) {
-    std::ifstream Stream(Path, std::ios::binary);
-    if (!Stream) throw std::runtime_error("Cannot read title metadata");
-    std::string Bytes;
-    for (char B; Stream.get(B);) {
-        if (Bytes.size() == 64u * 1024u) throw std::runtime_error("Title metadata exceeds 64 KiB limit");
-        Bytes.push_back(B);
-    }
-    return SelectNativeRegions(ParseTitleRegions(Bytes), ConsoleRegion);
+    const auto Bytes = Utils::ReadTextFile(Path.string(), nullptr);
+    if (!Bytes) throw std::runtime_error("Cannot read title metadata");
+    if (Bytes->size() > 64u * 1024u) throw std::runtime_error("Title metadata exceeds 64 KiB limit");
+    return SelectNativeRegions(ParseTitleRegions(*Bytes), ConsoleRegion);
 }
 
 uint32_t ParseNativeUcScalar(std::string_view Text, uint32_t Maximum) {
-    Text = ProfileDetail::TrimView(Text);
+    const std::string Cleaned = Utils::Trim(Text);
+    std::string_view View(Cleaned);
     int Base = 10;
-    if (Text.starts_with("0x") || Text.starts_with("0X")) {
-        Text.remove_prefix(2);
+    if (View.starts_with("0x") || View.starts_with("0X")) {
+        View.remove_prefix(2);
         Base = 16;
     }
-    const uint32_t Value = ProfileDetail::ParseNumber(Text, Base);
+    const uint32_t Value = ProfileDetail::ParseNumber(View, Base);
     if (Value > Maximum) throw std::runtime_error("Native UC scalar out of range");
     return Value;
 }

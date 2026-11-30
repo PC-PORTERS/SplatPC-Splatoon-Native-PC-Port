@@ -10,7 +10,6 @@
 #include <array>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -30,13 +29,10 @@ struct SplashState {
 SplashState State;
 
 static bool ReadFileBytes(const std::filesystem::path& Path, std::vector<uint8_t>& Out) {
-    std::ifstream In(Path, std::ios::binary | std::ios::ate);
-    if (!In.is_open()) return false;
-    const auto Size = In.tellg();
-    if (Size < 18) return false;
-    Out.resize(static_cast<size_t>(Size));
-    In.seekg(0);
-    return static_cast<bool>(In.read(reinterpret_cast<char*>(Out.data()), Size));
+    const auto Bytes = Utils::ReadBinaryFile(Path.string(), nullptr);
+    if (!Bytes || Bytes->size() < 18u) return false;
+    Out = *Bytes;
+    return true;
 }
 
 static bool DecodeTgaRgba(const std::filesystem::path& Path, std::vector<uint8_t>& OutRgba, uint32_t& OutW,

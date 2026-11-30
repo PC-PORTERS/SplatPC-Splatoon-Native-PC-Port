@@ -4,6 +4,7 @@
 #include "Standalone.h"
 #include "Cafe/HW/Latte/Core/LatteConst.h"
 #include "Cafe/HW/Latte/Core/LatteShaderAssembly.h"
+#include "Utils/Binary.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,11 +14,7 @@ namespace SplatPortEngine::Renderer::Gx2 {
 
 namespace Detail {
 
-uint32_t ReadLe32(const uint8_t* Data, uint64_t Offset) {
-    uint32_t Word = 0u;
-    std::memcpy(&Word, Data + Offset, sizeof(Word));
-    return Word;
-}
+using Utils::ReadLe32;
 
 R700TranslationReads ScanShaderReads(const uint8_t* Data, uint32_t Size, bool IsPixel) {
     R700TranslationReads Reads{};

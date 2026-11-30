@@ -77,15 +77,3 @@ if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME)
             ${SPLATPORT_SDL3_TARGET}
     )
 endif()
-
-file(GLOB_RECURSE RENDERER_HEADLESS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/Headless/*.cpp")
-add_library(SplatPortRendererHeadless STATIC ${RENDERER_HEADLESS_SOURCES})
-SplatPortSetCompilerOptions(SplatPortRendererHeadless)
-target_include_directories(SplatPortRendererHeadless
-    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
-)
-target_link_libraries(SplatPortRendererHeadless
-    PUBLIC
-        SplatPortRendererCore
-        SplatPortCommon
-)

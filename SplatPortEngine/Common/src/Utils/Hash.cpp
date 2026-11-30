@@ -1,4 +1,5 @@
 #include "Utils.hpp"
+#include "Utils/Binary.hpp"
 #include "Utils/CryptoHash.hpp"
 
 #include <array>
@@ -7,9 +8,6 @@
 #include <fstream>
 
 namespace SplatPortEngine::Utils::Detail {
-
-constexpr uint64_t FnvOffsetBasis = 14695981039346656037ull;
-constexpr uint64_t FnvPrime = 1099511628211ull;
 
 constexpr std::array<uint32_t, 64> Sha256K = {
     0x428A2F98u, 0x71374491u, 0xB5C0FBCFu, 0xE9B5DBA5u, 0x3956C25Bu, 0x59F111F1u, 0x923F82A4u, 0xAB1C5ED5u,
@@ -31,9 +29,7 @@ struct Sha256Context {
     void Transform(const uint8_t* Chunk) {
         std::array<uint32_t, 64> W{};
         for (size_t Index = 0; Index < 16; ++Index) {
-            const size_t Offset = Index * 4;
-            W[Index] = (uint32_t(Chunk[Offset]) << 24) | (uint32_t(Chunk[Offset + 1]) << 16) |
-                       (uint32_t(Chunk[Offset + 2]) << 8) | uint32_t(Chunk[Offset + 3]);
+            W[Index] = ReadBe32(Chunk + Index * 4);
         }
         for (size_t Index = 16; Index < 64; ++Index) {
             const uint32_t S0 = std::rotr(W[Index - 15], 7) ^ std::rotr(W[Index - 15], 18) ^ (W[Index - 15] >> 3);
@@ -115,12 +111,7 @@ uint64_t Fnv1a64(std::string_view Data) {
 }
 
 uint64_t Fnv1a64Bytes(const uint8_t* Data, size_t Size) {
-    uint64_t Hash = Detail::FnvOffsetBasis;
-    for (size_t Index = 0; Index < Size; ++Index) {
-        Hash ^= Data[Index];
-        Hash *= Detail::FnvPrime;
-    }
-    return Hash;
+    return Fnv1a64Inline(Data, Size);
 }
 
 std::string Sha256Hex(const uint8_t* Data, size_t Size) {

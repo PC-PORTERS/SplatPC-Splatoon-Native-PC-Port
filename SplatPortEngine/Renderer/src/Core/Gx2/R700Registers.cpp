@@ -2,6 +2,7 @@
 #include "Standalone.h"
 #include "Cafe/HW/Latte/Core/LatteShader.h"
 #include "Cafe/HW/Latte/LegacyShaderDecompiler/LatteDecompiler.h"
+#include "Utils/Binary.hpp"
 
 #include <algorithm>
 
@@ -12,9 +13,7 @@ namespace Detail {
 inline constexpr uint32_t FetchFormats[20] = {1u,    2u,    5u,    6u,    7u,    0xDu,  0xEu,  0xFu,  0x10u, 0x16u,
                                               0x1Au, 0x19u, 0x1Du, 0x1Eu, 0x1Fu, 0x20u, 0x2Fu, 0x30u, 0x22u, 0x23u};
 
-static uint32_t ReadBe32(const uint8_t* Ptr) {
-    return (uint32_t(Ptr[0]) << 24) | (uint32_t(Ptr[1]) << 16) | (uint32_t(Ptr[2]) << 8) | Ptr[3];
-}
+using Utils::ReadBe32;
 
 } // namespace Detail
 

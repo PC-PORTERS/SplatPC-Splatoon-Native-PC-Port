@@ -1,6 +1,7 @@
 #include "Log.hpp"
 #include "ShaderCompiler.hpp"
 #include "ShaderSources.hpp"
+#include "Utils/Binary.hpp"
 #include "Utils/Math.hpp"
 #include "WeatherState.hpp"
 
@@ -18,12 +19,7 @@ static bool IsGuestRangeValid(uint32_t Addr, uint32_t Size) {
     return Addr != 0u && Size != 0u && (uint64_t(Addr) + Size) <= ArenaLimitBytes;
 }
 
-static float ReadBeFloat(const uint8_t* Ptr) {
-    const uint32_t Raw = (uint32_t(Ptr[0]) << 24) | (uint32_t(Ptr[1]) << 16) | (uint32_t(Ptr[2]) << 8) | Ptr[3];
-    float Out = 0.0f;
-    std::memcpy(&Out, &Raw, sizeof(Out));
-    return Out;
-}
+using Utils::ReadBeFloat;
 
 static bool IsDomeVertexBuffer(const uint8_t* Mem, uint32_t Addr, uint32_t Size, uint32_t Stride) {
     struct DomeMru {

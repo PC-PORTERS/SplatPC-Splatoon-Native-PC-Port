@@ -117,6 +117,15 @@ bool GetEnvFlag(const char* Name, bool Fallback = false);
 bool IsValidIpv4(std::string_view Address);
 bool IsValidUrl(std::string_view Url);
 
+struct HostMemoryStats {
+    uint64_t WorkingSetBytes{0};
+    uint64_t PrivateBytes{0};
+    uint64_t AvailableBytes{0};
+    uint64_t TotalBytes{0};
+};
+
+HostMemoryStats QueryHostMemoryStats();
+
 // Byte-swap helpers.
 inline uint16_t ByteSwap16(uint16_t Value) {
     return static_cast<uint16_t>((Value << 8) | (Value >> 8));

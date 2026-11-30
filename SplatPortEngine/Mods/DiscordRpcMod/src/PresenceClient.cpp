@@ -3,7 +3,7 @@
 #include "Utils.hpp"
 
 #include <chrono>
-#include <fstream>
+#include <sstream>
 
 namespace SplatPortEngine::Mods::DiscordRpc {
 
@@ -31,20 +31,14 @@ static std::string EscapeJson(const std::string& Input) {
     return Output;
 }
 
-static std::string TrimLine(std::string Line) {
-    while (!Line.empty() && (Line.back() == '\r' || Line.back() == '\n' || Line.back() == ' ' || Line.back() == '\t'))
-        Line.pop_back();
-    while (!Line.empty() && (Line.front() == ' ' || Line.front() == '\t')) Line.erase(Line.begin());
-    return Line;
-}
-
 static std::string ReadClientIdFile(const std::string& FilePath) {
-    std::ifstream File(FilePath);
-    if (!File.is_open()) return {};
+    const auto Text = Utils::ReadTextFile(FilePath, nullptr);
+    if (!Text) return {};
 
+    std::istringstream Stream(*Text);
     std::string Line;
-    while (std::getline(File, Line)) {
-        Line = TrimLine(std::move(Line));
+    while (std::getline(Stream, Line)) {
+        Line = Utils::Trim(Line);
         if (Line.empty() || Line[0] == '#' || (Line.size() >= 2 && Line[0] == '/' && Line[1] == '/')) continue;
         if (Line != ForbiddenLegacyClientId) return Line;
     }

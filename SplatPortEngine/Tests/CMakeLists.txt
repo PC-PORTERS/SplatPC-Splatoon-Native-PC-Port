@@ -18,7 +18,7 @@ target_link_libraries(SplatPortTests
         Catch2::Catch2WithMain
         SplatPortCommon
         SplatPortRecompilerLib
-        SplatPortRendererHeadless
+        SplatPortRendererCore
         SplatPortRuntime
 )
 target_compile_definitions(SplatPortTests PRIVATE
