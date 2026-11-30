@@ -2,8 +2,8 @@
 #include "Cafe/CoreInit/CoreInitDetail.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Core/Paths.hpp"
+#include "Utils.hpp"
 
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 
@@ -13,11 +13,10 @@ const char* RemapGuestPath(const char* Guest, char* Out, size_t OutSize);
 
 static std::filesystem::path MlcRoot(bool IsSystem) {
     if (IsSystem) {
-        if (const char* Env = std::getenv("SPLATPORT_SYSTEM_MLC_DIR"); Env && *Env) return std::filesystem::path(Env);
-        if (const char* Env = std::getenv("RBREW_SYSTEM_MLC_DIR"); Env && *Env) return std::filesystem::path(Env);
+        if (const std::string Env = Utils::GetEnv("SPLATPORT_SYSTEM_MLC_DIR"); !Env.empty())
+            return std::filesystem::path(Env);
     }
-    if (const char* Env = std::getenv("SPLATPORT_MLC_DIR"); Env && *Env) return std::filesystem::path(Env);
-    if (const char* Env = std::getenv("RBREW_MLC_DIR"); Env && *Env) return std::filesystem::path(Env);
+    if (const std::string Env = Utils::GetEnv("SPLATPORT_MLC_DIR"); !Env.empty()) return std::filesystem::path(Env);
     return ExeDirectory() / "mlc01";
 }
 

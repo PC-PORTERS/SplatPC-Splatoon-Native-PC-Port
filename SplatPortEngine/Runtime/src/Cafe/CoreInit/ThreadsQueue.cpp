@@ -2,12 +2,12 @@
 #include "Cafe/CoreInit/CoreInitDetail.hpp"
 #include "Core/HostTiming.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Utils.hpp"
 
 #include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
-#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <memory>
@@ -56,11 +56,8 @@ void UnregisterLiveThreadForDump(uint32_t Address, const CPUState* ThreadCpu) {
 }
 
 static void TraceSleep(const CPUState* Cpu, uint64_t Us) {
-    static const char* const Path = [] {
-        const char* Env = std::getenv("SPLATPORT_SLEEP_TRACE");
-        return (Env && *Env) ? Env : std::getenv("RBREW_SLEEP_TRACE");
-    }();
-    if (!Path || !*Path) return;
+    static const std::string Path = Utils::GetEnv("SPLATPORT_SLEEP_TRACE");
+    if (Path.empty()) return;
 
     std::array<uint32_t, 4> Chain{};
     CaptureGuestChain(Cpu, Chain.data(), 4);

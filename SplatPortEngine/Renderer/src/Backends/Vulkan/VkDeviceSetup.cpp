@@ -51,7 +51,6 @@ const char* FindMissingRequiredFeature(const VkPhysicalDeviceFeatures&, const Vk
 
 bool PickPhysicalAndLogicalDevice(DeviceState& S, bool NativeDepth) {
     std::string GpuReq = Utils::GetEnv("SPLAT_GPU");
-    if (GpuReq.empty()) GpuReq = Utils::GetEnv("RBREW_GPU");
 
     uint32_t Count = 0u;
     vkEnumeratePhysicalDevices(S.Instance, &Count, nullptr);

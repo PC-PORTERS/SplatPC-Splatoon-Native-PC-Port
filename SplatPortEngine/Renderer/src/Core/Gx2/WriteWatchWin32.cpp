@@ -37,16 +37,13 @@ thread_local const uint8_t* WinThreadObservedMem{nullptr};
 thread_local FastRangeMru WinThreadFastMru[16]{};
 
 bool WinTrackingDisabled() {
-    static const bool Disabled = [] {
-        return Utils::GetEnvFlag("SPLAT_WRITE_WATCH_DISABLE") || Utils::GetEnvFlag("RBREW_WRITE_WATCH_DISABLE");
-    }();
+    static const bool Disabled = [] { return Utils::GetEnvFlag("SPLAT_WRITE_WATCH_DISABLE"); }();
     return Disabled;
 }
 
 static uint64_t WindowPages() {
     static const uint64_t Pages = [] {
         std::string Val = Utils::GetEnv("SPLAT_WRITE_WATCH_WINDOW");
-        if (Val.empty()) Val = Utils::GetEnv("RBREW_WRITE_WATCH_WINDOW");
         const uint64_t N = !Val.empty() ? std::strtoull(Val.c_str(), nullptr, 10) : 16u;
         return (N != 0u && !(N & (N - 1u))) ? N : 16u;
     }();

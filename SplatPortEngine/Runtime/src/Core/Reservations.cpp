@@ -4,7 +4,6 @@
 #include "Utils.hpp"
 
 #include <atomic>
-#include <cstdlib>
 #include <mutex>
 #include <unordered_set>
 
@@ -70,9 +69,8 @@ static void InvalidateReservations(uint8_t* Mem, uint32_t Addr, uint32_t Size) {
 }
 
 static const bool StrictInitFromEnv = [] {
-    const char* V = std::getenv("SPLATPORT_STRICT_RESERVATIONS");
-    if (!V || !*V) V = std::getenv("RBREW_STRICT_RESERVATIONS");
-    if (V && *V && *V != '0') StrictReservationsActive.store(true);
+    const std::string V = Utils::GetEnv("SPLATPORT_STRICT_RESERVATIONS");
+    if (!V.empty() && V[0] != '0') StrictReservationsActive.store(true);
     return true;
 }();
 

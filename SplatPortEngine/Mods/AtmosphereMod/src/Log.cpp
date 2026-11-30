@@ -1,4 +1,5 @@
 #include "Log.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <cstdarg>
@@ -57,28 +58,26 @@ void LogDebug(const char* Tag, const char* Fmt, ...) {
 }
 
 bool GetEnvFlag(const char* Name, bool DefaultValue) {
-    const char* Value = Name ? std::getenv(Name) : nullptr;
-    if (!Value || !*Value) return DefaultValue;
-    if (Value[0] == '0' && Value[1] == '\0') return false;
-    if (Value[0] == '1' && Value[1] == '\0') return true;
+    const std::string Value = Utils::GetEnv(Name);
+    if (Value == "0") return false;
+    if (Value == "1") return true;
     return DefaultValue;
 }
 
 float GetEnvFloat(const char* Name, float DefaultValue) {
-    const char* Value = Name ? std::getenv(Name) : nullptr;
-    if (!Value || !*Value) return DefaultValue;
-    return static_cast<float>(std::atof(Value));
+    const std::string Value = Utils::GetEnv(Name);
+    if (Value.empty()) return DefaultValue;
+    return static_cast<float>(std::atof(Value.c_str()));
 }
 
 uint64_t GetEnvU64(const char* Name, uint64_t DefaultValue) {
-    const char* Value = Name ? std::getenv(Name) : nullptr;
-    if (!Value || !*Value) return DefaultValue;
-    return static_cast<uint64_t>(std::strtoull(Value, nullptr, 10));
+    const std::string Value = Utils::GetEnv(Name);
+    if (Value.empty()) return DefaultValue;
+    return static_cast<uint64_t>(std::strtoull(Value.c_str(), nullptr, 10));
 }
 
 std::string GetEnvString(const char* Name) {
-    const char* Value = Name ? std::getenv(Name) : nullptr;
-    return Value ? std::string(Value) : std::string();
+    return Utils::GetEnv(Name);
 }
 
 } // namespace SplatPortEngine::Mods::Atmosphere

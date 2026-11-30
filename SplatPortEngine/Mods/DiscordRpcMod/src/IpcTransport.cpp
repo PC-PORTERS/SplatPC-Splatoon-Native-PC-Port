@@ -1,7 +1,7 @@
 #include "IpcTransport.hpp"
+#include "Utils.hpp"
 
 #include <chrono>
-#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -50,12 +50,12 @@ static std::vector<std::string> CollectRuntimeDirectories() {
     const char* EnvVars[] = {"XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"};
 
     for (const char* VarName : EnvVars) {
-        const char* Value = std::getenv(VarName);
-        if (!Value || !*Value) continue;
+        const std::string Value = Utils::GetEnv(VarName);
+        if (Value.empty()) continue;
         Dirs.emplace_back(Value);
         if (std::strcmp(VarName, "XDG_RUNTIME_DIR") == 0) {
-            Dirs.emplace_back(std::string(Value) + "/app/com.discordapp.Discord");
-            Dirs.emplace_back(std::string(Value) + "/snap.discord");
+            Dirs.emplace_back(Value + "/app/com.discordapp.Discord");
+            Dirs.emplace_back(Value + "/snap.discord");
         }
     }
 

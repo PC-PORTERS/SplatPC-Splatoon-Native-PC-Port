@@ -8,7 +8,6 @@
 
 #include <atomic>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -143,8 +142,8 @@ static void GetAccountId(CPUState* Cpu) {
 
 static void AcquireNexServiceToken(CPUState* Cpu) {
     static const bool StubMode = [] {
-        const char* Value = std::getenv("SPLATPORT_NEX_TOKEN");
-        return Value && std::string_view(Value) == "stub";
+        const std::string Value = Utils::GetEnv("SPLATPORT_NEX_TOKEN");
+        return Value == "stub";
     }();
     if (StubMode) return;
 

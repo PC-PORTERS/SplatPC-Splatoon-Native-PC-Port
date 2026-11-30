@@ -2,7 +2,6 @@
 #include "Core/Paths.hpp"
 #include "Utils.hpp"
 
-#include <cstdlib>
 #include <fstream>
 #include <vector>
 
@@ -33,9 +32,7 @@ std::filesystem::path SettingsFilePath() {
 }
 
 std::string ResolveSetting(const char* EnvName, const std::string& Key, const std::string& Fallback) {
-    if (EnvName && *EnvName) {
-        if (const char* Env = std::getenv(EnvName); Env && *Env) return Env;
-    }
+    if (const std::string Env = Utils::GetEnv(EnvName); !Env.empty()) return Env;
     std::ifstream In(SettingsFilePath());
     if (In) {
         const SettingMap File = ParseSettingsStream(In);

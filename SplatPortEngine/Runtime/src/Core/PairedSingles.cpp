@@ -6,7 +6,6 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -15,9 +14,8 @@
 namespace SplatPortEngine::Runtime {
 
 const bool PairedInlineEnabled = [] {
-    const char* V = std::getenv("SPLATPORT_PAIRED_INLINE");
-    if (!V || !*V) V = std::getenv("RBREW_PAIRED_INLINE");
-    return !(V && V[0] == '0');
+    const std::string V = Utils::GetEnv("SPLATPORT_PAIRED_INLINE");
+    return V.empty() || V[0] != '0';
 }();
 
 namespace PsDetail {

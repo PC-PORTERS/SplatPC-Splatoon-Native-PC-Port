@@ -7,7 +7,6 @@
 
 #include <array>
 #include <cstdint>
-#include <cstdlib>
 
 namespace SplatPortEngine::Runtime::Cafe::VpadDetail {
 
@@ -64,17 +63,6 @@ inline constexpr float TpOffsetX = 92.0f;
 inline constexpr float TpOffsetY = 254.0f;
 inline constexpr float TpRangeX = 3883.0f;
 inline constexpr float TpRangeY = 3694.0f;
-
-inline const char* EnvWithFallback(const char* Primary, const char* Legacy) {
-    if (const char* Value = std::getenv(Primary); Value && *Value) return Value;
-    if (const char* Value = std::getenv(Legacy); Value && *Value) return Value;
-    return nullptr;
-}
-
-inline bool EnvFlagWithFallback(const char* Primary, const char* Legacy) {
-    const char* Value = EnvWithFallback(Primary, Legacy);
-    return Value && Value[0] == '1';
-}
 
 inline void WriteTouchData(uint8_t* Mem, uint32_t Base, uint16_t X, uint16_t Y, uint16_t Touched, uint16_t Validity) {
     Write16(Mem, Base + 0u, X);

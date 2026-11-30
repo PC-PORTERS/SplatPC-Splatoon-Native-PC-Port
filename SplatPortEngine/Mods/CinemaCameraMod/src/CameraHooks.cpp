@@ -2,6 +2,7 @@
 #include "CameraState.hpp"
 #include "CameraTransforms.hpp"
 #include "GuestMemory.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -26,8 +27,8 @@ SPLAT_DEFINE_GUEST_HOOK(FovHook)
 
 static bool ShouldLogCameraDebug() {
     static const bool Enabled = [] {
-        const char* V = std::getenv("SPLATPORT_WEATHER_LOG");
-        return V && V[0] != '\0' && V[0] != '0';
+        const std::string V = Utils::GetEnv("SPLATPORT_WEATHER_LOG");
+        return !V.empty() && V[0] != '0';
     }();
     return Enabled;
 }
@@ -143,13 +144,13 @@ void FovHook::Callback(CPUState* Cpu, uint32_t) {
 }
 
 bool InstallCameraHooks(const SplatModHost* Host) {
-    const char* OffEnv = std::getenv("SPLATPORT_CAMERA_HOOK");
-    if (OffEnv && OffEnv[0] == '0') return true;
+    const std::string OffEnv = Utils::GetEnv("SPLATPORT_CAMERA_HOOK");
+    if (!OffEnv.empty() && OffEnv[0] == '0') return true;
 
     bool Ok = true;
     if (Host->game_revision == 288u) {
-        const char* Env288 = std::getenv("SPLATPORT_CAMERA_HOOK_288");
-        if (!(Env288 && Env288[0] == '0')) {
+        const std::string Env288 = Utils::GetEnv("SPLATPORT_CAMERA_HOOK_288");
+        if (Env288.empty() || Env288[0] != '0') {
             if (!LookAtCamera288Hook::InstallAt(Host, AddrLookAtCamera288, HookPriority::MEDIUM)) {
                 if (Host->log) Host->log(SPLATMOD_LOG_WARN, "camera", "look-at hook (028E6D2C) unavailable");
             }

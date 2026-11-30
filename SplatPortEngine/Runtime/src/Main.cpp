@@ -23,10 +23,10 @@
 #include "Online/OnlineIdentity.hpp"
 #include "Online/OnlineSettings.hpp"
 #include "Ui/ImGuiOverlay.hpp"
+#include "Utils.hpp"
 
 #include <array>
 #include <atomic>
-#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <utility>
@@ -69,17 +69,15 @@ static HostFunc AcquireBlankLogger(unsigned Slot, uint32_t Addr) {
 }
 
 static std::filesystem::path ResolveMetadataPath() {
-    if (const char* Env = std::getenv("SPLATPORT_TITLE_METADATA"); Env && *Env) return Env;
-    if (const char* Legacy = std::getenv("RBREW_TITLE_METADATA"); Legacy && *Legacy) return Legacy;
+    if (const std::string Env = Utils::GetEnv("SPLATPORT_TITLE_METADATA"); !Env.empty()) return Env;
     return ResolveContentRoot().parent_path() / "meta" / "meta.xml";
 }
 
 static bool ConfigureProfile(CPUState* Cpu) {
     try {
         std::optional<uint32_t> Selected;
-        const char* RegEnv = std::getenv("SPLATPORT_CONSOLE_REGION");
-        if (!RegEnv || !*RegEnv) RegEnv = std::getenv("RBREW_CONSOLE_REGION");
-        if (RegEnv && *RegEnv) Selected = Loader::ParseConsoleRegion(RegEnv);
+        if (const std::string RegEnv = Utils::GetEnv("SPLATPORT_CONSOLE_REGION"); !RegEnv.empty())
+            Selected = Loader::ParseConsoleRegion(RegEnv);
 
         const auto Regions = Loader::ReadNativeRegions(ResolveMetadataPath(), Selected);
         Cafe::McpSystemProfile Profile{};
@@ -89,11 +87,10 @@ static bool ConfigureProfile(CPUState* Cpu) {
         Cafe::SysAppConfigureTitle(Cpu, Regions.ConsoleRegion);
 
         Cafe::UcSystemProfile Uc{1u, 0u};
-        const std::string Lang = Online::GetOnlineConfig().Online
-                                     ? Online::ResolveSetting("SPLATPORT_CONSOLE_LANGUAGE", "language", "1")
-                                     : Online::ResolveSetting("RBREW_CONSOLE_LANGUAGE", "language", "");
+        const std::string Fallback = Online::GetOnlineConfig().Online ? "1" : "";
+        const std::string Lang = Online::ResolveSetting("SPLATPORT_CONSOLE_LANGUAGE", "language", Fallback);
         if (!Lang.empty()) Uc.Language = Loader::ParseNativeUcScalar(Lang, 11u);
-        if (const char* Country = std::getenv("SPLATPORT_COUNTRY_REGISTRATION"); Country && *Country) {
+        if (const std::string Country = Utils::GetEnv("SPLATPORT_COUNTRY_REGISTRATION"); !Country.empty()) {
             Uc.CountryRegistration = Loader::ParseNativeUcScalar(Country, 255u);
         }
         Cafe::UcConfigureProfile(Cpu, Uc);

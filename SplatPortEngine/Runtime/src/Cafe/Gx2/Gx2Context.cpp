@@ -3,10 +3,10 @@
 #include "Core/MemoryAccess.hpp"
 #include "GameManager/Vsync.hpp"
 #include "GameManager/Window.hpp"
+#include "Utils.hpp"
 
 #include <array>
 #include <cstring>
-#include <cstdlib>
 #include <span>
 #include <vector>
 
@@ -133,9 +133,8 @@ static void GX2SetContextStateCall(CPUState* Cpu) {
     const uint32_t Core = CurrentCore();
     if (Core < ActiveContextState.size() && ActiveContextState[Core] == Arg(Cpu, 0)) return;
     static const bool Sync = [] {
-        const char* V = std::getenv("SPLATPORT_CONTEXT_STATE_SYNC");
-        if (!V || !*V) V = std::getenv("RBREW_CONTEXT_STATE_SYNC");
-        return V && V[0] == '1';
+        const std::string V = Utils::GetEnv("SPLATPORT_CONTEXT_STATE_SYNC");
+        return !V.empty() && V[0] == '1';
     }();
     if (!Sync && GameManager::SwapCountAtomic().load(std::memory_order_relaxed) >= 120u && !DisplayListOpen() &&
         Renderer::Gx2::IsAsyncQueueActive()) {

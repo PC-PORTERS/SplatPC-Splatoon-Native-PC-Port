@@ -1,4 +1,5 @@
 #include "CameraState.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -30,16 +31,16 @@ CameraRuntimeState& State() {
 
 void LoadSettingsFromEnv() {
     CameraSettings Loaded;
-    if (const char* V = std::getenv("SPLATPORT_CAMERA_FOV"); V && *V) {
-        Loaded.CameraFov = std::clamp(std::atoi(V), 40, 90);
+    if (const std::string V = Utils::GetEnv("SPLATPORT_CAMERA_FOV"); !V.empty()) {
+        Loaded.CameraFov = std::clamp(std::atoi(V.c_str()), 40, 90);
     }
-    if (const char* V = std::getenv("SPLATPORT_CAMERA_DISTANCE"); V && *V) {
-        Loaded.CameraDistance = std::clamp(std::atoi(V), 50, 250);
+    if (const std::string V = Utils::GetEnv("SPLATPORT_CAMERA_DISTANCE"); !V.empty()) {
+        Loaded.CameraDistance = std::clamp(std::atoi(V.c_str()), 50, 250);
     }
-    if (const char* V = std::getenv("SPLATPORT_CAMERA_HEIGHT"); V && *V) {
-        Loaded.CameraHeight = std::clamp(std::atoi(V), -20, 60);
+    if (const std::string V = Utils::GetEnv("SPLATPORT_CAMERA_HEIGHT"); !V.empty()) {
+        Loaded.CameraHeight = std::clamp(std::atoi(V.c_str()), -20, 60);
     }
-    if (const char* V = std::getenv("SPLATPORT_CINEMA"); V && V[0] == '1') {
+    if (const std::string V = Utils::GetEnv("SPLATPORT_CINEMA"); !V.empty() && V[0] == '1') {
         Loaded.CinemaMode = true;
     }
 

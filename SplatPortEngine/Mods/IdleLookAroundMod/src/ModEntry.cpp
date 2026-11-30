@@ -1,12 +1,11 @@
 #include "IdleLookAroundState.hpp"
-
-#include <cstdlib>
+#include "Utils.hpp"
 
 namespace SplatPortEngine::Mods::IdleLookAround {
 
 static bool ParseEnvEnabled(const char* EnvName, bool DefaultValue) {
-    const char* Value = std::getenv(EnvName);
-    if (!Value) return DefaultValue;
+    const std::string Value = Utils::GetEnv(EnvName);
+    if (Value.empty()) return DefaultValue;
     return Value[0] != '0';
 }
 
@@ -80,9 +79,9 @@ SPLATMOD_EXPORT bool splatmod_init(const SplatModHost* Host) {
         return true;
     }
 
-    if (const char* Path = std::getenv("SPLATPORT_ANIM_LOG"); Path && *Path) {
+    if (const std::string Path = SplatPortEngine::Utils::GetEnv("SPLATPORT_ANIM_LOG"); !Path.empty()) {
         std::lock_guard Lock(State.LogMutex);
-        State.LogFile = std::fopen(Path, "w");
+        State.LogFile = std::fopen(Path.c_str(), "w");
     }
 
     if (Enabled || State.LogFile) ArmGuestHooks();

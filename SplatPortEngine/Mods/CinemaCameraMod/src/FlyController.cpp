@@ -1,11 +1,11 @@
 #include "FlyController.hpp"
 #include "CameraSearch.hpp"
 #include "CameraState.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdlib>
 #include <mutex>
 
 #if __has_include(<SDL3/SDL_events.h>)
@@ -61,8 +61,8 @@ static void RunPendingRequests() {
 static void UpdateFlyStep(uint64_t SwapCount, bool Plaza) {
 #if SPLATPORT_CINEMA_HAS_SDL
     static const int FlyTestMode = [] {
-        const char* Env = std::getenv("SPLATPORT_FLY_TEST");
-        if (!Env) return 0;
+        const std::string Env = Utils::GetEnv("SPLATPORT_FLY_TEST");
+        if (Env.empty()) return 0;
         if (Env[0] == '2') return 2;
         return Env[0] == '1' ? 1 : 0;
     }();

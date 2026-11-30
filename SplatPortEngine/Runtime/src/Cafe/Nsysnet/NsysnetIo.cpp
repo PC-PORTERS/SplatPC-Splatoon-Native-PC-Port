@@ -1,6 +1,7 @@
 #include "Addresses/StubsAddrs.hpp"
 #include "Cafe/Nsysnet/NsysnetDetail.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -97,8 +98,8 @@ static void SocketRecvFrom(CPUState* Cpu) {
     sockaddr_in Sa{};
     socklen_t Size = sizeof(Sa);
     static const bool StrictIn = [] {
-        const char* Value = GetNetEnv("SPLATPORT_STRICT_UDP_IN", "RBREW_STRICT_UDP_IN");
-        return Value && Value[0] == '1';
+        const std::string Value = Utils::GetEnv("SPLATPORT_STRICT_UDP_IN");
+        return !Value.empty() && Value[0] == '1';
     }();
 
     const int Received = SocketIo(Fd, Flags, [&](HostSocket S, int HostFlags) {

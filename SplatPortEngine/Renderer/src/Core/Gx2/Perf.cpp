@@ -26,7 +26,6 @@ std::vector<PerfNameEntry>& NamesRegistry() {
 FILE* PerfOutputFile() {
     static FILE* File = [] {
         std::string Path = Utils::GetEnv("SPLAT_PERF");
-        if (Path.empty()) Path = Utils::GetEnv("RBREW_PERF");
         return !Path.empty() ? std::fopen(Path.c_str(), "a") : nullptr;
     }();
     return File;

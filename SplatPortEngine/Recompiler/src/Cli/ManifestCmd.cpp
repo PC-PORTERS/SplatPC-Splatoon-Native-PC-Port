@@ -63,7 +63,7 @@ static std::optional<Manifest::ManifestDocument> ResolveBaseDoc(const Manifest::
 std::vector<std::string> ManifestRoots(const CliOptions& Opts, const char* Argv0) {
     std::vector<std::string> Roots;
     for (const auto& Dir : Opts.ManifestDirs) Roots.push_back(Dir.string());
-    if (const std::string EnvDir = Utils::GetEnv("RBREW_MANIFEST_DIR"); !EnvDir.empty()) Roots.push_back(EnvDir);
+    if (const std::string EnvDir = Utils::GetEnv("SPLATPORT_MANIFEST_DIR"); !EnvDir.empty()) Roots.push_back(EnvDir);
 
     std::error_code Ec;
     auto AddAncestors = [&Roots](std::filesystem::path Directory) {

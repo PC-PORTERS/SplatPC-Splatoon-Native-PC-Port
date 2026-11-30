@@ -3,9 +3,9 @@
 #include "Core/MemoryAccess.hpp"
 #include "Core/Paths.hpp"
 #include "MemoryLayout.hpp"
+#include "Utils.hpp"
 
 #include <array>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -63,11 +63,8 @@ static bool LookupSharedData(const uint8_t* Area, uint32_t Type, uint32_t* Guest
 
 static void LoadSharedFonts(uint8_t* Mem) {
     static const char* const Names[4] = {"CafeCn.ttf", "CafeKr.ttf", "CafeStd.ttf", "CafeTw.ttf"};
-    const char* Root = std::getenv("SPLATPORT_SYSTEM_MLC_DIR");
-    if (!Root || !*Root) Root = std::getenv("RBREW_SYSTEM_MLC_DIR");
-    if (!Root || !*Root) Root = std::getenv("SPLATPORT_MLC_DIR");
-    if (!Root || !*Root) Root = std::getenv("RBREW_MLC_DIR");
-    const std::filesystem::path MlcBase = (Root && *Root) ? std::filesystem::path(Root) : (ExeDirectory() / "mlc01");
+    const std::string Root = Utils::GetEnv({"SPLATPORT_SYSTEM_MLC_DIR", "SPLATPORT_MLC_DIR"});
+    const std::filesystem::path MlcBase = !Root.empty() ? std::filesystem::path(Root) : (ExeDirectory() / "mlc01");
 
     std::array<std::vector<uint8_t>, 4> Fonts;
     for (int I = 0; I < 4; ++I) {

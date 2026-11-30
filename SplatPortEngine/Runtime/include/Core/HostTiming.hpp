@@ -1,10 +1,10 @@
 #pragma once
 
+#include "Utils.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <thread>
 
 #if defined(_WIN32)
@@ -85,10 +85,9 @@ inline void HostSleepFor(uint64_t Microseconds) {
 inline std::chrono::microseconds HostSpinCap() {
     static const std::chrono::microseconds Cap = [] {
         constexpr auto Full = std::chrono::microseconds::max();
-        const char* Env = std::getenv("SPLATPORT_HOST_SPIN");
-        if (!Env || !*Env) Env = std::getenv("RBREW_HOST_SPIN");
-        if (Env && *Env) {
-            return std::strcmp(Env, "full") == 0 ? Full : std::chrono::microseconds(std::strtoull(Env, nullptr, 10));
+        const std::string Env = Utils::GetEnv("SPLATPORT_HOST_SPIN");
+        if (!Env.empty()) {
+            return Env == "full" ? Full : std::chrono::microseconds(std::strtoull(Env.c_str(), nullptr, 10));
         }
         unsigned Cpus = 0;
 #if defined(_WIN32)

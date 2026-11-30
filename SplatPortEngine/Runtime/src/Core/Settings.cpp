@@ -5,7 +5,6 @@
 #include "Utils.hpp"
 
 #include <algorithm>
-#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -172,9 +171,8 @@ int ActiveResolution() {
 namespace SplatPortEngine::Runtime::Benchmark {
 
 bool QueryScriptedInput(ScriptInput& Out) {
-    const char* Path = std::getenv("SPLATPORT_INPUT_SCRIPT");
-    if (!Path || !*Path) Path = std::getenv("RBREW_INPUT_SCRIPT");
-    if (!Path || !*Path) return false;
+    const std::string Path = Utils::GetEnv("SPLATPORT_INPUT_SCRIPT");
+    if (Path.empty()) return false;
     (void)Out;
     return false;
 }

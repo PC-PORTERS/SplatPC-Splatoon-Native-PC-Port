@@ -127,7 +127,7 @@ int GetActiveSceneType() {
 }
 
 int LoadAndEarlyInit(int Argc, char** Argv, uint32_t GameRevision) {
-    if (Utils::GetEnvFlag("SPLATPORT_NO_MODS", false) || Utils::GetEnvFlag("RBREW_NO_MODS", false)) return -1;
+    if (Utils::GetEnvFlag("SPLATPORT_NO_MODS", false)) return -1;
     std::vector<std::filesystem::path> Files;
     {
         std::lock_guard Lock(ModDetail::ModMutex());

@@ -1,8 +1,8 @@
 #include "Core/Settings.hpp"
 #include "Core/Paths.hpp"
+#include "Utils.hpp"
 
 #include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <string>
@@ -89,11 +89,6 @@ void WriteIni(const Values& V) {
     Out << Foreign;
 }
 
-static bool EnvPresent(const char* Name) {
-    const char* V = std::getenv(Name);
-    return V && *V;
-}
-
 void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
     bool LegacyFps120 = false;
     std::ifstream In(ResolveSettingsPath());
@@ -153,10 +148,13 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
         }
     }
     if (!SawFrameRate && LegacyFps120) V.FrameRate = 120;
-    if (EnvPresent("RBREW_FRAME_RATE")) V.FrameRate = std::atoi(std::getenv("RBREW_FRAME_RATE"));
-    if (EnvPresent("RBREW_FPS_OVERLAY")) V.FpsOverlay = std::getenv("RBREW_FPS_OVERLAY")[0] != '0';
-    if (EnvPresent("RBREW_SIMPLE_OVERLAY")) V.SimpleOverlay = std::getenv("RBREW_SIMPLE_OVERLAY")[0] != '0';
-    if (EnvPresent("RBREW_GYRO")) V.Gyro = std::getenv("RBREW_GYRO")[0] != '0';
+    if (const std::string FrameRate = Utils::GetEnv("SPLATPORT_FRAME_RATE"); !FrameRate.empty())
+        V.FrameRate = std::atoi(FrameRate.c_str());
+    if (const std::string FpsOverlay = Utils::GetEnv("SPLATPORT_FPS_OVERLAY"); !FpsOverlay.empty())
+        V.FpsOverlay = FpsOverlay[0] != '0';
+    if (const std::string SimpleOverlay = Utils::GetEnv("SPLATPORT_SIMPLE_OVERLAY"); !SimpleOverlay.empty())
+        V.SimpleOverlay = SimpleOverlay[0] != '0';
+    if (const std::string Gyro = Utils::GetEnv("SPLATPORT_GYRO"); !Gyro.empty()) V.Gyro = Gyro[0] != '0';
 }
 
 } // namespace SplatPortEngine::Runtime::Settings::Detail

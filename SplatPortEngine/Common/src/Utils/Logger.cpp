@@ -1,7 +1,6 @@
 #include "Utils.hpp"
 
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <mutex>
 
@@ -45,12 +44,9 @@ void EnableVirtualTerminal() {
 }
 
 bool DetectColor() {
-    if (const char* NoColor = std::getenv("NO_COLOR"); NoColor && *NoColor) return false;
-    if (const char* Forced = std::getenv("SPLATPORT_COLOR"); Forced && *Forced) return std::strcmp(Forced, "0") != 0;
-    if (const char* LegacyForced = std::getenv("RBREW_COLOR"); LegacyForced && *LegacyForced) {
-        return std::strcmp(LegacyForced, "0") != 0;
-    }
-    if (const char* Term = std::getenv("TERM"); Term && std::strcmp(Term, "dumb") == 0) return false;
+    if (IsEnv("NO_COLOR")) return false;
+    if (const std::string Forced = GetEnv("SPLATPORT_COLOR"); !Forced.empty()) return Forced != "0";
+    if (GetEnv("TERM") == "dumb") return false;
     EnableVirtualTerminal();
     return IsTerminal(stderr);
 }
@@ -73,10 +69,7 @@ bool& ColorFlag() {
 
 LogLevel& MinimumLevel() {
     static LogLevel Level = [] {
-        if (const char* Env = std::getenv("SPLATPORT_LOG_LEVEL"); Env && *Env) return ParseLogLevel(Env);
-        if (const char* LegacyEnv = std::getenv("RBREW_LOG_LEVEL"); LegacyEnv && *LegacyEnv) {
-            return ParseLogLevel(LegacyEnv);
-        }
+        if (const std::string Env = GetEnv("SPLATPORT_LOG_LEVEL"); !Env.empty()) return ParseLogLevel(Env.c_str());
         return LogLevel::Info;
     }();
     return Level;

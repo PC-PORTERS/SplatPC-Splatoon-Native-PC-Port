@@ -48,7 +48,8 @@ static std::filesystem::path BossStorageDir(const std::string& Task) {
 #if defined(_WIN32)
         const wchar_t* Dir = _wgetenv(L"SPLATPORT_BOSS_DIR");
 #else
-        const char* Dir = std::getenv("SPLATPORT_BOSS_DIR");
+        const std::string DirEnv = Utils::GetEnv("SPLATPORT_BOSS_DIR");
+        const char* Dir = DirEnv.empty() ? nullptr : DirEnv.c_str();
 #endif
         return (Dir && *Dir) ? std::filesystem::path(Dir) : (Online::SettingsFilePath().parent_path() / "boss");
     }();

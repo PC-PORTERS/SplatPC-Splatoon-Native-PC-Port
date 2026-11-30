@@ -1,6 +1,7 @@
 #include "Cafe/Vpad/VpadDetail.hpp"
 #include "Core/ControlDefaults.hpp"
 #include "Hooks/MouseCamera.hpp"
+#include "Utils.hpp"
 #include "Utils/Math.hpp"
 
 #include <algorithm>
@@ -59,10 +60,10 @@ static Mat3 RotationY(float Radians) {
 static float RestPitch() {
     static const float Value = [] {
         constexpr float DefaultPitch = -24.5f;
-        const char* Env = EnvWithFallback("SPLATPORT_GYRO_REST_PITCH", "RBREW_GYRO_REST_PITCH");
-        if (!Env) return DefaultPitch;
+        const std::string Env = Utils::GetEnv("SPLATPORT_GYRO_REST_PITCH");
+        if (Env.empty()) return DefaultPitch;
         char* End = nullptr;
-        const float Parsed = std::strtof(Env, &End);
+        const float Parsed = std::strtof(Env.c_str(), &End);
         return (End && !*End && Parsed >= -80.0f && Parsed <= 80.0f) ? Parsed : DefaultPitch;
     }();
     return Value;
@@ -88,9 +89,9 @@ void UpdateVpadMotion(uint8_t* Mem, uint32_t Buf, float Rx, float Ry, float Dt, 
     std::lock_guard Lock(MotionLock);
     VirtualMotion& V = MotionState;
 
-    static const bool StickYaw = EnvFlagWithFallback("SPLATPORT_STICK_GYRO_YAW", "RBREW_STICK_GYRO_YAW");
-    static const bool StickPitchWithGyro = EnvFlagWithFallback("SPLATPORT_STICK_GYRO_PITCH", "RBREW_STICK_GYRO_PITCH");
-    static const bool InvertYaw = EnvFlagWithFallback("SPLATPORT_GYRO_INVERT_YAW", "RBREW_GYRO_INVERT_YAW");
+    static const bool StickYaw = Utils::GetEnvFlag("SPLATPORT_STICK_GYRO_YAW");
+    static const bool StickPitchWithGyro = Utils::GetEnvFlag("SPLATPORT_STICK_GYRO_PITCH");
+    static const bool InvertYaw = Utils::GetEnvFlag("SPLATPORT_GYRO_INVERT_YAW");
 
     const bool UseGyro = PhysGyro && Settings::GGyro.load(std::memory_order_relaxed);
     float CurrentYawRate = StickYaw ? -Rx * std::fabs(Rx) * YawRate : 0.0f;

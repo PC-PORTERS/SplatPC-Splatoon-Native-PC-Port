@@ -1,7 +1,5 @@
 #include "PlazaSixtyFpsState.hpp"
-
-#include <cstdlib>
-#include <cstring>
+#include "Utils.hpp"
 
 namespace SplatPortEngine::Mods::PlazaSixtyFps {
 
@@ -11,9 +9,8 @@ ModState& GetModState() {
 }
 
 int ReadEnvMode() {
-    const char* Value = std::getenv("SPLATPORT_PLAZA_60FPS");
-    if (!Value || !*Value) Value = std::getenv("RBREW_PLAZA_60FPS");
-    if (!Value || !*Value) return 2;
+    const std::string Value = Utils::GetEnv("SPLATPORT_PLAZA_60FPS");
+    if (Value.empty()) return 2;
     if (Value[0] == '0') return 0;
     if (Value[0] == '1') return 1;
     return 2;

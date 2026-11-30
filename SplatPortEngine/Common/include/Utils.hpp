@@ -2,6 +2,8 @@
 
 #include <cstdarg>
 #include <cstdint>
+#include <cstdlib>
+#include <initializer_list>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -22,7 +24,8 @@ public:
 #if defined(__GNUC__) || defined(__clang__)
     __attribute__((format(printf, 3, 4)))
 #endif
-    static void TraceLog(LogLevel Level, const char* Tag, const char* Format, ...);
+    static void
+    TraceLog(LogLevel Level, const char* Tag, const char* Format, ...);
     static void TraceLogArgs(LogLevel Level, const char* Tag, const char* Format, std::va_list Args);
     static void WriteLine(LogLevel Level, const char* Tag, std::string_view Message);
 };
@@ -51,7 +54,8 @@ private:
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((format(printf, 3, 4)))
 #endif
-inline void TraceLog(LogLevel Level, const char* Tag, const char* Format, ...) {
+inline void
+TraceLog(LogLevel Level, const char* Tag, const char* Format, ...) {
     std::va_list Args;
     va_start(Args, Format);
     Logger::TraceLogArgs(Level, Tag, Format, Args);
@@ -81,7 +85,34 @@ std::optional<std::string> ReadTextFile(const std::string& Path, std::string* Ou
 std::optional<std::vector<uint8_t>> ReadBinaryFile(const std::string& Path, std::string* OutError = nullptr);
 bool WriteTextFile(const std::string& Path, std::string_view Content, std::string* OutError = nullptr);
 bool WriteFileIfChanged(const std::string& Path, std::string_view Content, std::string* OutError = nullptr);
-std::string GetEnv(const char* Name, std::string_view Fallback = {});
+
+// Environment utilities: IsEnv reports a variable set to a non-empty value, GetEnv returns that value.
+inline bool IsEnv(const char* Name) {
+    if (!Name || !*Name) return false;
+    const char* Value = std::getenv(Name);
+    return Value && *Value;
+}
+
+inline bool IsEnv(std::initializer_list<const char*> Names) {
+    for (const char* Name : Names) {
+        if (IsEnv(Name)) return true;
+    }
+    return false;
+}
+
+inline std::string GetEnv(const char* Name, std::string_view Fallback = {}) {
+    if (!Name || !*Name) return std::string(Fallback);
+    const char* Value = std::getenv(Name);
+    return (Value && *Value) ? std::string(Value) : std::string(Fallback);
+}
+
+inline std::string GetEnv(std::initializer_list<const char*> Names) {
+    for (const char* Name : Names) {
+        if (const std::string Value = GetEnv(Name); !Value.empty()) return Value;
+    }
+    return {};
+}
+
 bool GetEnvFlag(const char* Name, bool Fallback = false);
 bool IsValidIpv4(std::string_view Address);
 bool IsValidUrl(std::string_view Url);

@@ -38,24 +38,24 @@ bool FetchAccountNexToken(const std::string& AccountUrl, uint32_t GameServerId, 
 
 bool NeedsStartupLogin() {
     if (IsSessionOffline() || GetOnlineConfig().Account) return false;
-    if (ResolveSetting("RBREW_ONLINE_SERVER", "online_server", "").empty()) return false;
+    if (ResolveSetting("SPLATPORT_ONLINE_SERVER", "online_server", "").empty()) return false;
     std::lock_guard Lock(BootDetail::StateMutex());
     return !BootDetail::Status().LoggedIn;
 }
 
 LoginFormValues CurrentLoginForm() {
     LoginFormValues Form;
-    Form.Pseudo = ResolveSetting("RBREW_PSEUDO", "pseudo", "");
-    if (Form.Pseudo.empty()) Form.Pseudo = ResolveSetting("RBREW_PLAYER_NAME", "player_name", "");
+    Form.Pseudo = ResolveSetting("SPLATPORT_PSEUDO", "pseudo", "");
+    if (Form.Pseudo.empty()) Form.Pseudo = ResolveSetting("SPLATPORT_PLAYER_NAME", "player_name", "");
     if (Form.Pseudo == "default") Form.Pseudo.clear();
-    Form.Server = ResolveSetting("RBREW_ONLINE_SERVER", "online_server", std::string(PublicServer));
+    Form.Server = ResolveSetting("SPLATPORT_ONLINE_SERVER", "online_server", std::string(PublicServer));
 
     OnlineConfig Cfg;
     Cfg.Online = ParseServerAddress(Form.Server, Cfg.Host, Cfg.Port);
     Form.RegisterUrl = ResolveRegisterUrl(Cfg);
     if (Form.RegisterUrl.empty()) Form.RegisterUrl = std::string(PublicRegister);
-    Form.Nncs1 = ResolveSetting("RBREW_ONLINE_NNCS1", "online_nncs1", "");
-    Form.Nncs2 = ResolveSetting("RBREW_ONLINE_NNCS2", "online_nncs2", "");
+    Form.Nncs1 = ResolveSetting("SPLATPORT_ONLINE_NNCS1", "online_nncs1", "");
+    Form.Nncs2 = ResolveSetting("SPLATPORT_ONLINE_NNCS2", "online_nncs2", "");
     if (Form.Nncs1.empty() || Form.Nncs2.empty()) {
         if (Cfg.Host == "173.249.46.125" || Form.Server == PublicServer) {
             if (Form.Nncs1.empty()) Form.Nncs1 = std::string(PublicNncs1);

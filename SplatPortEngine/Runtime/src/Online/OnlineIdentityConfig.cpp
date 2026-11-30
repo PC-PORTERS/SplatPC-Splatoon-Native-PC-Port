@@ -5,7 +5,6 @@
 #include <atomic>
 #include <charconv>
 #include <cstdio>
-#include <cstdlib>
 #include <fstream>
 #include <mutex>
 
@@ -31,14 +30,14 @@ void NotifyOnlineConfigChanged() {
 }
 
 std::string ResolveAccountUrl() {
-    const std::string Url = ResolveSetting("RBREW_ONLINE_ACCOUNT", "online_account", "");
+    const std::string Url = ResolveSetting("SPLATPORT_ONLINE_ACCOUNT", "online_account", "");
     return Url.rfind("https://", 0) == 0 ? Url : std::string();
 }
 
 static OnlineConfig ReadUncachedConfig() {
     OnlineConfig Cfg;
-    if (Utils::GetEnvFlag("SPLATPORT_OFFLINE", false) || Utils::GetEnvFlag("RBREW_OFFLINE", false)) return Cfg;
-    const std::string Server = ResolveSetting("RBREW_ONLINE_SERVER", "online_server", "");
+    if (Utils::GetEnvFlag("SPLATPORT_OFFLINE", false)) return Cfg;
+    const std::string Server = ResolveSetting("SPLATPORT_ONLINE_SERVER", "online_server", "");
     Cfg.Online = !Server.empty() && ParseServerAddress(Server, Cfg.Host, Cfg.Port);
     Cfg.AccountUrl = ResolveAccountUrl();
     Cfg.Account = Cfg.Online && !Cfg.AccountUrl.empty();
@@ -76,13 +75,13 @@ const Identity& GetLocalIdentity() {
 }
 
 std::string GetPseudo() {
-    return ResolveSetting("RBREW_PSEUDO", "pseudo", "");
+    return ResolveSetting("SPLATPORT_PSEUDO", "pseudo", "");
 }
 
 std::string ResolveRegisterUrl(const OnlineConfig& Cfg) {
-    if (const char* Env = std::getenv("RBREW_SOCIAL_URL"); Env && *Env) return Env;
+    if (const std::string Env = Utils::GetEnv("SPLATPORT_SOCIAL_URL"); !Env.empty()) return Env;
     if (Cfg.Account) return {};
-    const std::string Configured = ResolveSetting("RBREW_ONLINE_REGISTER", "online_register", "");
+    const std::string Configured = ResolveSetting("SPLATPORT_ONLINE_REGISTER", "online_register", "");
     if (!Configured.empty()) return Configured;
     if (!Cfg.Online) return {};
     const std::string Server = Cfg.Host + ":" + std::to_string(Cfg.Port);
@@ -100,10 +99,10 @@ std::string ResolveRegisterUrl(const OnlineConfig& Cfg) {
 }
 
 std::string ResolveDnsOverride(const OnlineConfig& Cfg) {
-    if (const char* Env = std::getenv("RBREW_DNS_OVERRIDE"); Env && *Env) return Env;
+    if (const std::string Env = Utils::GetEnv("SPLATPORT_DNS_OVERRIDE"); !Env.empty()) return Env;
     if (!Cfg.Online) return {};
-    std::string N1 = ResolveSetting("RBREW_ONLINE_NNCS1", "online_nncs1", "");
-    std::string N2 = ResolveSetting("RBREW_ONLINE_NNCS2", "online_nncs2", "");
+    std::string N1 = ResolveSetting("SPLATPORT_ONLINE_NNCS1", "online_nncs1", "");
+    std::string N2 = ResolveSetting("SPLATPORT_ONLINE_NNCS2", "online_nncs2", "");
     if (N1.empty() || N2.empty()) {
         if (Cfg.Host == "173.249.46.125") {
             if (N1.empty()) N1 = std::string(PublicNncs1);
@@ -120,7 +119,7 @@ std::string ResolveDnsOverride(const OnlineConfig& Cfg) {
 }
 
 std::filesystem::path GetFriendsDirectory() {
-    if (const char* Env = std::getenv("RBREW_FRIENDS_DIR"); Env && *Env) return std::filesystem::path(Env);
+    if (const std::string Env = Utils::GetEnv("SPLATPORT_FRIENDS_DIR"); !Env.empty()) return std::filesystem::path(Env);
     if (!GetOnlineConfig().Online) return {};
     return SettingsFilePath().parent_path() / "friends";
 }

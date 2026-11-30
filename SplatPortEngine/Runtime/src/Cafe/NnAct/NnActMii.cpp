@@ -1,9 +1,9 @@
 #include "Cafe/NnAct.hpp"
 #include "Core/Paths.hpp"
 #include "Online/OnlineIdentity.hpp"
+#include "Utils.hpp"
 #include "Utils/Binary.hpp"
 
-#include <cstdlib>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -11,11 +11,10 @@
 namespace SplatPortEngine::Runtime::Cafe {
 
 static std::u16string ResolveOfflineMiiName() {
-    const char* EnvPlayer = std::getenv("SPLATPORT_PLAYER_NAME");
-    if (!EnvPlayer || !*EnvPlayer) EnvPlayer = std::getenv("SPLATPORT_MII_NAME");
+    const std::string EnvPlayer = Utils::GetEnv({"SPLATPORT_PLAYER_NAME", "SPLATPORT_MII_NAME"});
 
     std::string Candidate;
-    if (EnvPlayer && *EnvPlayer) {
+    if (!EnvPlayer.empty()) {
         Candidate = EnvPlayer;
     } else {
         std::ifstream In(ResolveSettingsPath());

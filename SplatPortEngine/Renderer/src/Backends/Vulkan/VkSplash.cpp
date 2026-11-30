@@ -4,10 +4,10 @@
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSwapchain.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -97,9 +97,9 @@ static bool DecodeTgaRgba(const std::filesystem::path& Path, std::vector<uint8_t
 }
 
 static bool LoadSplashSource(std::vector<uint8_t>& Rgba, uint32_t& W, uint32_t& H) {
-    for (const char* Name : {"SPLATPORT_LOADING_IMAGE", "RBREW_LOADING_IMAGE"}) {
-        if (const char* Env = std::getenv(Name); Env && *Env && DecodeTgaRgba(Env, Rgba, W, H)) return true;
-    }
+    std::string Env = Utils::GetEnv("SPLATPORT_LOADING_IMAGE");
+    if (!Env.empty() && DecodeTgaRgba(Env, Rgba, W, H)) return true;
+
     if (const auto& Host = GetHostCallbacks(); Host.ResolveRuntimeDir) {
         if (const char* Meta = Host.ResolveRuntimeDir("meta", Host.User); Meta && *Meta) {
             if (DecodeTgaRgba(std::filesystem::path(Meta) / "bootTvTex.tga", Rgba, W, H)) return true;

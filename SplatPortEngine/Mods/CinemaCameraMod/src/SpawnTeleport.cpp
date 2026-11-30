@@ -1,4 +1,5 @@
 #include "CameraSearch.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -31,8 +32,8 @@ static std::vector<uint32_t> CollectPlayerCopies(const SplatModHost* Host, const
 
 void RunSpawnDiagnosticTest(const SplatModHost* Host, uint64_t SwapCount) {
     static const uint64_t SpawnTestFrame = [] {
-        const char* Env = std::getenv("SPLATPORT_SPAWN_TEST");
-        return (Env && *Env) ? std::strtoull(Env, nullptr, 10) : 0ull;
+        const std::string Env = Utils::GetEnv("SPLATPORT_SPAWN_TEST");
+        return Env.empty() ? 0ull : std::strtoull(Env.c_str(), nullptr, 10);
     }();
     if (!SpawnTestFrame) return;
 

@@ -110,7 +110,6 @@ void NetResult(CPUState* Cpu, int Rc);
 void GuestToHostSockaddr(const uint8_t* Mem, uint32_t Ptr, sockaddr_in* Out);
 void HostToGuestSockaddr(uint8_t* Mem, uint32_t Ptr, const sockaddr_in* In, uint32_t Capacity = 16u);
 
-const char* GetNetEnv(const char* Primary, const char* Legacy);
 FILE* NetTraceFile();
 std::mutex& NetTraceMutex();
 double NetTraceTime();

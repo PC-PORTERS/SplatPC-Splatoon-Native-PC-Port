@@ -1,6 +1,5 @@
 #include "Utils.hpp"
 
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -66,15 +65,8 @@ bool WriteFileIfChanged(const std::string& Path, std::string_view Content, std::
     return WriteTextFile(Path, Content, OutError);
 }
 
-std::string GetEnv(const char* Name, std::string_view Fallback) {
-    if (!Name || !*Name) return std::string(Fallback);
-    const char* Value = std::getenv(Name);
-    if (!Value || !*Value) return std::string(Fallback);
-    return std::string(Value);
-}
-
 bool GetEnvFlag(const char* Name, bool Fallback) {
-    const std::string Value = ToLower(Trim(GetEnv(Name)));
+    const std::string Value = ToLower(Trim(Utils::GetEnv(Name)));
     if (Value.empty()) return Fallback;
     return Value == "1" || Value == "true" || Value == "on" || Value == "yes";
 }

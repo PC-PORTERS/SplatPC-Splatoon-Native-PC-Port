@@ -1,8 +1,7 @@
 #include "Online/IntegrityProof.hpp"
+#include "Utils.hpp"
 #include "Utils/CryptoHash.hpp"
 
-#include <cstdlib>
-#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -61,8 +60,8 @@ static std::optional<std::vector<std::pair<std::string, std::string>>> ReadManif
 
 std::filesystem::path ResolveIntegrityRoot(const std::filesystem::path& GameDir,
                                            const std::filesystem::path& DefaultRoot) {
-    if (const char* Env = std::getenv("RBREW_INTEGRITY_ROOT"); Env && *Env) {
-        return std::filesystem::path(std::u8string(Env, Env + std::strlen(Env)));
+    if (const std::string Env = Utils::GetEnv("SPLATPORT_INTEGRITY_ROOT"); !Env.empty()) {
+        return std::filesystem::path(std::u8string(Env.begin(), Env.end()));
     }
     const std::filesystem::path Parent = GameDir.parent_path();
     for (const auto& Dir : {Parent, GameDir, DefaultRoot}) {

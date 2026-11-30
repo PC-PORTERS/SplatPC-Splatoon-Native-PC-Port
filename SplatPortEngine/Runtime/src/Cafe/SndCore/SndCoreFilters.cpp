@@ -1,18 +1,18 @@
 #include "Addresses/SndCoreAddrs.hpp"
 #include "Cafe/SndCore/SndCoreDetail.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Utils.hpp"
 #include "Utils/Math.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 
 namespace SplatPortEngine::Runtime::Cafe::SndCoreDetail {
 
 static bool AxFiltersEnabled() {
     static const bool On = [] {
-        const char* Value = std::getenv("SPLATPORT_AX_FILTERS");
-        return !(Value && Value[0] == '0');
+        const std::string Value = Utils::GetEnv("SPLATPORT_AX_FILTERS");
+        return Value.empty() || Value[0] != '0';
     }();
     return On;
 }

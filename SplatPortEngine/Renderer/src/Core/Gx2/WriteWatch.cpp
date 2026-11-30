@@ -13,7 +13,6 @@ WriteObserverInstallerFn ObserverInstallerHook{nullptr};
 bool WriteWatchReuseEnabled() {
     static const bool Enabled = [] {
         std::string Value = Utils::GetEnv("SPLAT_WRITE_WATCH_REUSE");
-        if (Value.empty()) Value = Utils::GetEnv("RBREW_WRITE_WATCH_REUSE");
         return !(Value == "0");
     }();
     return Enabled;

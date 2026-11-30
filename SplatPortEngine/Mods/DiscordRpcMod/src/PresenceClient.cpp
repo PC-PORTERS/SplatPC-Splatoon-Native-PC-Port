@@ -1,8 +1,8 @@
 #include "PresenceClient.hpp"
 #include "IpcTransport.hpp"
+#include "Utils.hpp"
 
 #include <chrono>
-#include <cstdlib>
 #include <fstream>
 
 namespace SplatPortEngine::Mods::DiscordRpc {
@@ -53,13 +53,7 @@ static std::string ReadClientIdFile(const std::string& FilePath) {
 }
 
 static std::string ResolveClientId(const char* ModsDir) {
-    if (const char* EnvId = std::getenv("SPLATPORT_DISCORD_APP_ID")) {
-        if (*EnvId) return EnvId;
-    }
-
-    if (const char* LegacyEnvId = std::getenv("RBREW_DISCORD_APP_ID")) {
-        if (*LegacyEnvId) return LegacyEnvId;
-    }
+    if (const std::string EnvId = Utils::GetEnv("SPLATPORT_DISCORD_APP_ID"); !EnvId.empty()) return EnvId;
 
     if (ModsDir && *ModsDir) {
         const std::string ModsFile = std::string(ModsDir) + "/discord_app_id.txt";

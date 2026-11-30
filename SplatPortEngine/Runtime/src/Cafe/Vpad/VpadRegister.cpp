@@ -2,6 +2,7 @@
 #include "Cafe/Vpad/VpadDetail.hpp"
 #include "Core/BenchmarkInput.hpp"
 #include "Core/ControlDefaults.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -27,8 +28,8 @@ void CalibrateTouchPoint(uint16_t RawX, uint16_t RawY, uint16_t& OutX, uint16_t&
 namespace VpadDetail {
 
 static bool RumbleEnabled() {
-    const char* Env = EnvWithFallback("SPLATPORT_RUMBLE", "RBREW_RUMBLE");
-    if (Env && (Env[0] == '0' || Env[0] == '1')) return Env[0] == '1';
+    const std::string Env = Utils::GetEnv("SPLATPORT_RUMBLE");
+    if (!Env.empty() && (Env[0] == '0' || Env[0] == '1')) return Env[0] == '1';
     return Settings::GRumble.load(std::memory_order_relaxed);
 }
 
@@ -66,7 +67,7 @@ void VPADStopMotor(CPUState* Cpu) {
 }
 
 void ApplyAutoInput(uint32_t& Buttons, float& Lx, float& Ly, float& Rx, float& Ry) {
-    static const bool AutoInputEnabled = EnvWithFallback("SPLATPORT_AUTO_INPUT", "RBREW_AUTO_INPUT") != nullptr;
+    static const bool AutoInputEnabled = Utils::IsEnv("SPLATPORT_AUTO_INPUT");
     if (!AutoInputEnabled) return;
 
     static uint32_t AutoFrame = 0;
@@ -125,7 +126,7 @@ void ApplyScriptedInput(uint8_t* Mem, uint32_t& Buttons, float& Lx, float& Ly, f
     AutoTx = TouchRawX(static_cast<uint16_t>(Scripted.X));
     AutoTy = TouchRawY(static_cast<uint16_t>(Scripted.Y));
 
-    static const bool Actions = EnvWithFallback("SPLATPORT_BENCHMARK_ACTIONS", "RBREW_BENCHMARK_ACTIONS") != nullptr;
+    static const bool Actions = Utils::IsEnv("SPLATPORT_BENCHMARK_ACTIONS");
     if (Actions && ControlDefaults::ActiveSceneType(Mem) == 6) {
         static const uint32_t First = Benchmark::FrameCounter.load();
         const uint32_t Age = Benchmark::FrameCounter.load() - First;

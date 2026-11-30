@@ -66,7 +66,6 @@ bool InitDevice(SDL_Window* Window, bool NativeDepth) {
     S.DebugUtils = Detail::HasExtension(Available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
     std::string ValEnv = Utils::GetEnv("SPLAT_VK_VALIDATION");
-    if (ValEnv.empty()) ValEnv = Utils::GetEnv("RBREW_VK_VALIDATION");
     const bool Validation = !ValEnv.empty() && ValEnv != "0";
     const bool SyncValidation = Validation && (ValEnv == "sync" || ValEnv == "2");
 

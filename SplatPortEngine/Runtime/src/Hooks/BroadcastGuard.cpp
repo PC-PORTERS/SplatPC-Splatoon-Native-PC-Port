@@ -1,9 +1,7 @@
 #include "Hooks/Hooks.hpp"
 #include "Core/RuntimeApi.hpp"
 #include "GameRevision.hpp"
-
-#include <cstdlib>
-#include <cstring>
+#include "Utils.hpp"
 
 namespace SplatPortEngine::Runtime::Hooks {
 
@@ -99,7 +97,7 @@ static void BroadcastHook(CPUState* Cpu, uint32_t, HostFunc Original) {
 
 void InstallBroadcastGuard() {
 #if SPLATPORT_GAME_REVISION == 288
-    if (const char* V = std::getenv("RBREW_BROADCAST_GUARD"); V && std::strcmp(V, "0") == 0) return;
+    if (Utils::GetEnv("SPLATPORT_BROADCAST_GUARD") == "0") return;
     if (!SetGuestHook(BroadcastDetail::BroadcastAddr, &BroadcastDetail::BroadcastHook)) {
         Utils::TraceLog(Utils::LogLevel::Warning, "broadcast", "could not register broadcast guard");
     }

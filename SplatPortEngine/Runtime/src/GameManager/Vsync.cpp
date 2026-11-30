@@ -4,11 +4,10 @@
 #include "Core/OsCommon.hpp"
 #include "Core/Settings.hpp"
 #include "Gx2/Perf.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <chrono>
-#include <cstdlib>
-#include <cstring>
 
 namespace SplatPortEngine::Runtime::GameManager {
 
@@ -92,10 +91,9 @@ std::atomic<float>& LastPresentWaitMsAtomic() {
 
 void PaceFlip() {
     static const int PacingMode = [] {
-        const char* Value = std::getenv("SPLATPORT_FRAME_PACING");
-        if (!Value || !*Value) Value = std::getenv("RBREW_FRAME_PACING");
-        if (Value && Value[0] == '0') return 0;
-        if (Value && std::strcmp(Value, "vsync") == 0) return 1;
+        const std::string Value = Utils::GetEnv("SPLATPORT_FRAME_PACING");
+        if (!Value.empty() && Value[0] == '0') return 0;
+        if (Value == "vsync") return 1;
         return 2;
     }();
 

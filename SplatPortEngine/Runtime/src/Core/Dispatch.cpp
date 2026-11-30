@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -50,8 +49,7 @@ static void EnsureBodiesSorted() {
 }
 
 static void ReportUnhandled(CPUState* Cpu, uint8_t* Mem, uint32_t GuestAddr) {
-    static const bool StopOnUnhandled =
-        (std::getenv("SPLATPORT_STOP_ON_UNHANDLED") != nullptr) || (std::getenv("RBREW_STOP_ON_UNHANDLED") != nullptr);
+    static const bool StopOnUnhandled = Utils::IsEnv("SPLATPORT_STOP_ON_UNHANDLED");
     uint64_t Occurrence = 0;
     {
         static std::mutex UnhandledMutex;

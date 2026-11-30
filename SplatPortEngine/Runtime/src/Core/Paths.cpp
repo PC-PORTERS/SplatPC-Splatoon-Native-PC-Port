@@ -1,9 +1,6 @@
 #include "Core/Paths.hpp"
 #include "Utils.hpp"
 
-#include <cstdlib>
-#include <cstring>
-
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -47,14 +44,12 @@ std::filesystem::path ResolveSettingsPath() {
 }
 
 std::filesystem::path ResolveModsDirectory() {
-    if (const char* Env = std::getenv("SPLATPORT_MODS_DIR"); Env && *Env) return std::filesystem::path(Env);
-    if (const char* Legacy = std::getenv("RBREW_MODS_DIR"); Legacy && *Legacy) return std::filesystem::path(Legacy);
+    if (const std::string Env = Utils::GetEnv("SPLATPORT_MODS_DIR"); !Env.empty()) return std::filesystem::path(Env);
     return ExeDirectory() / "mods";
 }
 
 std::filesystem::path ResolveContentRoot() {
-    if (const char* Env = std::getenv("SPLATPORT_CONTENT_DIR"); Env && *Env) return std::filesystem::path(Env);
-    if (const char* Legacy = std::getenv("RBREW_CONTENT_DIR"); Legacy && *Legacy) return std::filesystem::path(Legacy);
+    if (const std::string Env = Utils::GetEnv("SPLATPORT_CONTENT_DIR"); !Env.empty()) return std::filesystem::path(Env);
     std::error_code Ec;
     for (const auto& Candidate : {ExeDirectory() / "content", ExeDirectory() / "Game" / "content",
                                   std::filesystem::path("content"), std::filesystem::path("Game/content")}) {
@@ -64,8 +59,7 @@ std::filesystem::path ResolveContentRoot() {
 }
 
 std::filesystem::path ResolveSaveRoot() {
-    if (const char* Env = std::getenv("SPLATPORT_SAVE_DIR"); Env && *Env) return std::filesystem::path(Env);
-    if (const char* Legacy = std::getenv("RBREW_SAVE_DIR"); Legacy && *Legacy) return std::filesystem::path(Legacy);
+    if (const std::string Env = Utils::GetEnv("SPLATPORT_SAVE_DIR"); !Env.empty()) return std::filesystem::path(Env);
     return ExeDirectory() / "save";
 }
 

@@ -1,11 +1,11 @@
 #include "Addresses/CoreInitAddrs.hpp"
 #include "Cafe/CoreInit/CoreInitDetail.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Utils.hpp"
 
 #include <array>
 #include <chrono>
 #include <condition_variable>
-#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -54,9 +54,8 @@ static std::mutex CondMapLock;
 static std::unordered_map<uint32_t, CondImpl*> CondVars;
 
 static const bool MutexWatchEnabled = [] {
-    const char* V = std::getenv("SPLATPORT_MUTEX_WATCH");
-    if (!V || !*V) V = std::getenv("RBREW_MUTEX_WATCH");
-    return V && *V == '1';
+    const std::string V = Utils::GetEnv("SPLATPORT_MUTEX_WATCH");
+    return !V.empty() && V[0] == '1';
 }();
 
 static MutexImpl* GetMutex(uint32_t Ptr) {

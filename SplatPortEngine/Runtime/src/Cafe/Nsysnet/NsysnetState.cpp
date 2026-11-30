@@ -1,6 +1,7 @@
 #include "Cafe/Nsysnet/NsysnetDetail.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Online/OnlineIdentity.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -48,8 +49,7 @@ const Policy& GetNetPolicy() {
             for (uint32_t Address : Overrides.Addresses()) {
                 if (!Policy::IsLoopback(Address)) Announced.push_back(Address);
             }
-            if (const char* List = GetNetEnv("SPLATPORT_PEERS", "RBREW_PEERS")) {
-                const std::string Text(List);
+            if (const std::string Text = Utils::GetEnv("SPLATPORT_PEERS"); !Text.empty()) {
                 for (size_t Start = 0; Start <= Text.size();) {
                     const size_t End = Text.find(',', Start);
                     const std::string Item =

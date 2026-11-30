@@ -3,7 +3,6 @@
 #include "Mods/ModLoader.hpp"
 #include "Utils.hpp"
 
-#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -54,7 +53,7 @@ static void AxAudioCallback(ma_device*, void* Output, const void*, ma_uint32 Fra
 }
 
 static std::string RequestedDeviceName() {
-    if (const char* Device = std::getenv("SPLATPORT_AUDIO_DEVICE")) return Device;
+    if (const std::string Device = Utils::GetEnv("SPLATPORT_AUDIO_DEVICE"); !Device.empty()) return Device;
     std::filesystem::path Folder = std::filesystem::current_path();
 #if defined(_WIN32)
     wchar_t Executable[32768]{};
@@ -111,8 +110,8 @@ bool OpenAudioDevice() {
         Utils::TraceLog(Utils::LogLevel::Error, "snd_core", "miniaudio: failed to open playback device");
         return false;
     }
-    if (const char* Mute = std::getenv("SPLATPORT_AUDIO_MUTE");
-        Mute && std::strcmp(Mute, "1") == 0 && ma_device_set_master_volume(&MaDevice, 0.0f) == MA_SUCCESS) {
+    if (const std::string Mute = Utils::GetEnv("SPLATPORT_AUDIO_MUTE");
+        Mute == "1" && ma_device_set_master_volume(&MaDevice, 0.0f) == MA_SUCCESS) {
         Utils::TraceLog(Utils::LogLevel::Info, "snd_core", "Test playback muted (mixer active)");
     }
     if (ma_device_start(&MaDevice) != MA_SUCCESS) {

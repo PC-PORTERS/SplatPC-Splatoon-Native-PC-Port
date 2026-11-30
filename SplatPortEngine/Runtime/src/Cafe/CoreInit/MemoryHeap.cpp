@@ -2,8 +2,8 @@
 #include "Cafe/CoreInit/CoreInitDetail.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "MemoryLayout.hpp"
+#include "Utils.hpp"
 
-#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <map>
@@ -47,9 +47,8 @@ bool HeapMemoryReady() {
 
 void TraceMemOperation(const CPUState* Cpu, const char* Name, uint32_t A0, uint32_t A1, uint32_t A2) {
     static const bool Enabled = [] {
-        const char* V = std::getenv("SPLATPORT_MEM_TRACE");
-        if (!V || !*V) V = std::getenv("RBREW_MEM_TRACE");
-        return V && *V && *V != '0';
+        const std::string V = Utils::GetEnv("SPLATPORT_MEM_TRACE");
+        return !V.empty() && V[0] != '0';
     }();
     if (Enabled) {
         Utils::TraceLog(Utils::LogLevel::Info, "memtrace", "%s lr=%08X r3=%08X r4=%08X r5=%08X -> %08X", Name, Cpu->lr,

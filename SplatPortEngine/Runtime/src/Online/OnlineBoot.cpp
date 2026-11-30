@@ -5,7 +5,6 @@
 #include "Utils.hpp"
 
 #include <cstdio>
-#include <cstdlib>
 #include <ctime>
 #include <fstream>
 
@@ -59,9 +58,9 @@ Attestation ReadInstallProof(const std::filesystem::path& GameDir) {
 }
 
 std::vector<std::string> RefreshBossFiles(const std::filesystem::path& GameDir) {
-    const char* BossEnv = std::getenv("RBREW_BOSS_DIR");
-    const std::filesystem::path Dir = (BossEnv && *BossEnv) ? std::filesystem::path(BossEnv) : (GameDir / "boss");
-    const std::string BossUrl = ResolveSetting("RBREW_ONLINE_BOSS", "online_boss", "");
+    const std::string BossEnv = Utils::GetEnv("SPLATPORT_BOSS_DIR");
+    const std::filesystem::path Dir = !BossEnv.empty() ? std::filesystem::path(BossEnv) : (GameDir / "boss");
+    const std::string BossUrl = ResolveSetting("SPLATPORT_ONLINE_BOSS", "online_boss", "");
     if (!GetOnlineConfig().Online || BossUrl.rfind("https://", 0) != 0) return WriteBossFiles(Dir, UnixMicrosNow());
     std::string Base, Prefix;
     if (!SplitUrl(BossUrl, Base, Prefix)) return {"online_boss must be https://host/path"};
@@ -180,7 +179,7 @@ void OnlineBoot() {
     const std::string Pseudo = GetPseudo();
     std::lock_guard Lock(BootDetail::StateMutex());
     BootDetail::RefreshStatusFilesLocked(GameDir, Url);
-    if (const char* EnvSocial = std::getenv("RBREW_SOCIAL_URL"); EnvSocial && *EnvSocial) {
+    if (const std::string EnvSocial = Utils::GetEnv("SPLATPORT_SOCIAL_URL"); !EnvSocial.empty()) {
         BootDetail::Status().LoggedIn = true;
         BootDetail::Status().Message = "Connected";
         BootDetail::SpawnRelayLocked(Url, Server, Pseudo, GameDir, FriendsDir, "", false);

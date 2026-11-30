@@ -102,7 +102,6 @@ bool CreateOrRecreateSwapchain() {
     const bool Gsync = Ui::GetDisplayConfig().Gsync.load(std::memory_order_relaxed);
     VkPresentModeKHR Mode = VK_PRESENT_MODE_FIFO_KHR;
     std::string Forced = Utils::GetEnv("SPLAT_VK_PRESENT_MODE");
-    if (Forced.empty()) Forced = Utils::GetEnv("RBREW_VK_PRESENT_MODE");
     if (Forced == "immediate" && HasMode(VK_PRESENT_MODE_IMMEDIATE_KHR))
         Mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
     else if (Forced == "mailbox" && HasMode(VK_PRESENT_MODE_MAILBOX_KHR))

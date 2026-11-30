@@ -1,10 +1,10 @@
 #include "Cafe/Nsysnet/NsysnetDetail.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "GameRevision.hpp"
+#include "Utils.hpp"
 
 #include <array>
 #include <charconv>
-#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -12,18 +12,10 @@
 namespace SplatPortEngine::Runtime::Cafe {
 namespace NsysnetDetail {
 
-const char* GetNetEnv(const char* Primary, const char* Legacy) {
-    if (const char* Value = std::getenv(Primary); Value && *Value) return Value;
-    if (Legacy) {
-        if (const char* Value = std::getenv(Legacy); Value && *Value) return Value;
-    }
-    return nullptr;
-}
-
 FILE* NetTraceFile() {
     static FILE* const File = [] {
-        const char* Path = GetNetEnv("SPLATPORT_NET_TRACE", "RBREW_NET_TRACE");
-        return Path ? std::fopen(Path, "w") : nullptr;
+        const std::string Path = Utils::GetEnv("SPLATPORT_NET_TRACE");
+        return Path.empty() ? nullptr : std::fopen(Path.c_str(), "w");
     }();
     return File;
 }
@@ -185,8 +177,8 @@ void InstallErrProbe() {
 
 void InstallIdleKick() {
 #if SPLATPORT_GAME_REVISION == 288
-    const char* Value = GetNetEnv("SPLATPORT_DUO_NO_AFK", "RBREW_DUO_NO_AFK");
-    if (!Value || std::strcmp(Value, "1") != 0) return;
+    const std::string Value = Utils::GetEnv("SPLATPORT_DUO_NO_AFK");
+    if (Value != "1") return;
     NetNote("duo test", SetGuestHook(IdleKickAddr, IdleKickSkip) ? "idle kick off" : "hook table full");
 #endif
 }
@@ -202,8 +194,9 @@ void NetNote(const char* What, const char* Detail) {
 }
 
 void InstallNetProbes(CPUState* Cpu) {
-    const char* List = NsysnetDetail::GetNetEnv("SPLATPORT_NET_PROBE", "RBREW_NET_PROBE");
-    if (!List || !NsysnetDetail::NetTraceFile()) return;
+    const std::string ProbeEnv = Utils::GetEnv("SPLATPORT_NET_PROBE");
+    const char* List = ProbeEnv.c_str();
+    if (!*List || !NsysnetDetail::NetTraceFile()) return;
 
     static constexpr auto Entries =
         NsysnetDetail::MakeNetProbeEntries(std::make_integer_sequence<unsigned, NsysnetDetail::MaxNetProbes>{});

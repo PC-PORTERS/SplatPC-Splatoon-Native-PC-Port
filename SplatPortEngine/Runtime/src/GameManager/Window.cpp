@@ -10,7 +10,6 @@
 #include "Utils.hpp"
 
 #include <cstdio>
-#include <cstdlib>
 #include <string>
 
 #if defined(SPLATPORT_HAVE_SDL3) || defined(HAVE_SDL3)
@@ -28,9 +27,8 @@ bool Borderless{false};
 #endif
 
 bool OverlayCursorEnabled() {
-    const char* Value = std::getenv("SPLATPORT_OVERLAY_CURSOR");
-    if (!Value || !*Value) Value = std::getenv("RBREW_OVERLAY_CURSOR");
-    return Value && Value[0] == '1';
+    const std::string Value = Utils::GetEnv("SPLATPORT_OVERLAY_CURSOR");
+    return !Value.empty() && Value[0] == '1';
 }
 
 } // namespace Detail

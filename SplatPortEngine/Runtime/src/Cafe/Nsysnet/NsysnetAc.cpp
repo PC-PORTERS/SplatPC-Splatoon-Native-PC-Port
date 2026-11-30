@@ -3,9 +3,9 @@
 #include "Core/MemoryAccess.hpp"
 #include "GameRevision.hpp"
 #include "Online/OnlineIdentity.hpp"
+#include "Utils.hpp"
 
 #include <cstdio>
-#include <cstring>
 #include <string>
 
 namespace SplatPortEngine::Runtime::Cafe::NsysnetDetail {
@@ -22,8 +22,8 @@ static void AcInitialize(CPUState* Cpu) {
 
 static void AcConnect(CPUState* Cpu) {
     static const bool ForceOk = [] {
-        const char* Value = GetNetEnv("SPLATPORT_AC_CONNECT", "RBREW_AC_CONNECT");
-        return Value && std::strcmp(Value, "ok") == 0;
+        const std::string Value = Utils::GetEnv("SPLATPORT_AC_CONNECT");
+        return Value == "ok";
     }();
     Ret(Cpu) = (ForceOk || AcOnline()) ? 0u : AcResultNotConnected;
 }
