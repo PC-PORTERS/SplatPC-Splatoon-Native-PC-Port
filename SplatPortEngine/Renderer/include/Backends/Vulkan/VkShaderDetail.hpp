@@ -27,6 +27,7 @@ struct ShaderModuleKeyHash {
 };
 
 extern std::string GlobalCacheDir;
+extern ShaderDeviceHooks DeviceHooks;
 extern std::atomic<uint64_t> CompileCount;
 extern std::atomic<uint64_t> DiskHitCount;
 

@@ -30,7 +30,8 @@ bool HasExtension(const std::vector<VkExtensionProperties>& Extensions, const ch
     return false;
 }
 
-const char* FindMissingRequiredFeature(const VkPhysicalDeviceFeatures&, const VkPhysicalDeviceVulkan12Features& V12,
+const char* FindMissingRequiredFeature(const VkPhysicalDeviceFeatures& Core,
+                                       const VkPhysicalDeviceVulkan12Features& V12,
                                        const VkPhysicalDeviceVulkan13Features& V13) {
     struct Required {
         const char* Name;
@@ -40,6 +41,13 @@ const char* FindMissingRequiredFeature(const VkPhysicalDeviceFeatures&, const Vk
         {"dynamicRendering", V13.dynamicRendering},
         {"synchronization2", V13.synchronization2},
         {"timelineSemaphore", V12.timelineSemaphore},
+        {"hostQueryReset", V12.hostQueryReset},
+        {"geometryShader", Core.geometryShader},
+        {"independentBlend", Core.independentBlend},
+        {"textureCompressionBC", Core.textureCompressionBC},
+        {"imageCubeArray", Core.imageCubeArray},
+        {"largePoints", Core.largePoints},
+        {"shaderDemoteToHelperInvocation", V13.shaderDemoteToHelperInvocation},
     };
     for (const auto& Item : Table) {
         if (!Item.Supported) return Item.Name;

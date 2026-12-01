@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace SplatPortEngine::Renderer::Gx2::Internal {
+namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 namespace SplashDetail {
 constexpr uint32_t SplashWidth = 1280u;
@@ -198,4 +198,4 @@ void DestroySplash() {
     SplashDetail::State = SplashDetail::SplashState{};
 }
 
-} // namespace SplatPortEngine::Renderer::Gx2::Internal
+} // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

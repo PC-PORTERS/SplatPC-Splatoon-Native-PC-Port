@@ -1,0 +1,156 @@
+#pragma once
+
+#include "Backends/Vulkan/Gx2/Gx2EngineApi.hpp"
+#include "Backends/Vulkan/Gx2/RenderProgramTypes.hpp"
+#include "Backends/Vulkan/Gx2/RenderState.hpp"
+
+#include <cstdint>
+#include <span>
+
+namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
+
+struct IndexStream {
+    ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span{};
+    VkIndexType Type{VK_INDEX_TYPE_UINT16};
+    uint32_t Count{0};
+    bool Indexed{false};
+    bool Restart{false};
+};
+
+struct StageDescriptors {
+    static constexpr uint32_t MaxStageWrites = 1 + 16 + 18;
+    static constexpr uint32_t MaxStageBuffers = 1 + 16;
+    static constexpr uint32_t MaxStageImages = 18;
+    static constexpr uint32_t MaxWrites = MaxStageWrites * 2;
+    static constexpr uint32_t MaxBuffers = MaxStageBuffers * 2;
+    static constexpr uint32_t MaxImages = MaxStageImages * 2;
+
+    std::array<VkWriteDescriptorSet, MaxWrites> Writes{};
+    std::array<VkDescriptorBufferInfo, MaxBuffers> Buffers{};
+    std::array<VkDescriptorImageInfo, MaxImages> Images{};
+    uint32_t WriteCount{0};
+    uint32_t BufferCount{0};
+    uint32_t ImageCount{0};
+};
+
+RenderState& State();
+RenderCounters& Counters();
+
+bool MemoryAccessible(const uint8_t* Mem, uint32_t Addr, uint64_t Size);
+void WriteGuestMemory(uint8_t* Mem, uint32_t Addr, const void* Bytes, uint32_t Size);
+uint32_t ReadDescriptorWord(const uint8_t* Data, uint32_t Offset);
+uint32_t ReadGuestU32(const uint8_t* Mem, uint32_t Addr);
+uint64_t ReadGuestU64(const uint8_t* Mem, uint32_t Addr);
+uint64_t HashBytes(const void* Data, size_t Bytes);
+
+VkFormatInfo GetVkFormat(uint32_t Gx2Format);
+VkCompareOp Gx2CompareToVk(uint32_t Gx2Cmp);
+VkBlendFactor Gx2BlendFactorToVk(uint32_t Factor);
+VkBlendOp Gx2BlendOpToVk(uint32_t Eq);
+VkStencilOp StencilOpToVk(uint32_t Op);
+VkPrimitiveTopology PrimitiveToVk(uint32_t Prim);
+bool IsListTopology(VkPrimitiveTopology Topology);
+VkFormat AttributeFormatToVk(uint32_t NativeType, uint32_t Components);
+
+ColorImageKey BuildColorImageKey(uint32_t Addr, uint8_t* Mem, const uint8_t* Descriptor);
+TextureKey BuildTextureImageKey(uint8_t* Mem, const uint8_t* Descriptor);
+
+void UploadImageLevel(::SplatPortEngine::Renderer::Vulkan::Image& Image, uint32_t Level, uint32_t FirstLayer,
+                      uint32_t Layers, uint32_t Width, uint32_t Height, uint32_t Depth, const void* Data, size_t Bytes,
+                      VkImageAspectFlags Aspect = 0);
+void UploadImageSpan(::SplatPortEngine::Renderer::Vulkan::Image& Image, uint32_t Level, uint32_t FirstLayer,
+                     uint32_t Layers, uint32_t Width, uint32_t Height, uint32_t Depth,
+                     const ::SplatPortEngine::Renderer::Vulkan::UploadSpan& Span);
+void ClearImageColor(::SplatPortEngine::Renderer::Vulkan::Image& Image, const VkClearColorValue& Value);
+void ClearImageDepth(::SplatPortEngine::Renderer::Vulkan::Image& Image, float Depth, uint32_t Stencil);
+void BindTargetFramebuffer();
+void ApplyChannelMasks();
+void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count);
+void CaptureColorAsDepthKey(const ColorImageKey& Key);
+
+bool IsRenderingActive();
+VkRect2D GetRenderArea();
+bool EnsureRendering(bool StreamoutOnly = false);
+void EndRendering();
+void ResetCommandTracking();
+void BeforeSubmit();
+bool ApplyDynamicState(VkCommandBuffer Cb, VkPrimitiveTopology Topology, bool IndexedRestart);
+uint64_t CurrentTrackingEpoch();
+uint64_t CurrentDynamicSerial();
+
+TexObject* DummyTexture(uint32_t Dim, bool Integer, bool Sint, bool Shadow);
+VkImageView TextureObjectView(TexObject& Tex, uint32_t Dim, bool IntegerSampler, bool SintSampler);
+VkSampler TextureObjectSampler(const TexParams& Params, bool Shadow, bool Integer);
+TexObject* EnsureShadowDepthCopy(TexObject& Source);
+void ShutdownTexViewsAndSamplers();
+void ShutdownAliasStaging();
+void ShutdownDescriptorPools();
+void ShutdownVertexBuffers();
+::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadProgramUfBlock(Program& Prog, unsigned Stage, std::string& Block,
+                                                                     VkDeviceSize BlockSize, VkDeviceSize Align);
+::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadGuestUniformBlock(uint8_t* Mem, uint32_t Addr, uint32_t Size,
+                                                                        VkDeviceSize Bytes, VkDeviceSize Align,
+                                                                        const uint8_t* OverrideSrc);
+void ResetUniformSpanCache();
+
+std::vector<ColorTarget*> FindColorViews(uint32_t ImageAddr);
+std::vector<DepthTarget*> FindDepthViews(uint32_t ImageAddr);
+void BindUnit(uint32_t Unit, TexObject* Obj);
+bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash);
+uint64_t TextureWriteGeneration(uint8_t* Mem, const uint8_t* Data);
+bool EnsureTextureStorage(TextureEntry& Entry, TexTarget Target, VkFormat Format, uint32_t W, uint32_t H,
+                          uint32_t Layers, uint32_t Levels, bool DepthFormat);
+void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem);
+std::array<float, 2> FramebufferCoordinateScale();
+void ShutdownScanImages();
+
+std::string TranslationCacheDir();
+bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs, std::array<R700TranslationInfo, 2>& OutInfo);
+void StoreTranslation(uint64_t Key, const std::string& Vs, const std::string& Ps,
+                      const std::array<R700TranslationInfo, 2>& Info, uint64_t CanonKey = 0);
+bool PreloadedTranslationLookup(uint64_t Key, std::array<R700TranslationInfo, 2>& OutInfo, std::string& OutVs,
+                                std::string& OutPs);
+
+Program* ResolveActiveProgram(uint8_t* Mem);
+Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R700TranslationInfo, 2>& Info,
+                     uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background = false);
+Program* FindCachedProgram(uint64_t Key);
+void StoreCachedProgram(uint64_t Key, Program* Prog);
+VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::array<VkFormat, 8>& Colors,
+                       const std::array<VkPipelineColorBlendAttachmentState, 8>& Blend, VkFormat Depth, bool Stencil,
+                       uint32_t PsUintMask, uint32_t PsSintMask, uint32_t InputCount, const void* InputAttrs,
+                       bool Xfb = false);
+void WarmStart(void (*Progress)(double) = nullptr);
+void WarmPoll();
+void WarmRecordProgram(uint64_t Key, uint32_t Rect, uint32_t Points);
+void WarmRecordPipeline(const std::string& Key, const std::vector<uint8_t>& Blob);
+void ShutdownShadersAndPipelines();
+void PresentSplash(double Progress);
+void DestroySplash();
+
+bool HasPendingStreamouts();
+void FlushStreamouts(uint8_t* Mem);
+void FlushStreamoutsIfOverlaps(uint8_t* Mem, uint32_t Address, uint64_t Size);
+bool DrawWithStreamout(VkCommandBuffer Cb, uint8_t* Mem, Program& Prog, VkPrimitiveTopology Topology, uint32_t Vertices,
+                       uint32_t Instances, const IndexStream& Indices, uint32_t FirstVertex, bool Xfb);
+void ShutdownStreamouts();
+bool StageBuildUniformsAndTextures(uint8_t* Mem, Program& Prog, unsigned Stage, StageDescriptors& Desc);
+bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, VkWriteDescriptorSet* Writes, uint32_t WriteCount);
+bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* OutAttrsBytes,
+                      std::array<VkBuffer, 32>& OutBuffers, std::array<VkDeviceSize, 32>& OutOffsets);
+void BindPushInstance(VkCommandBuffer Cb, VkPipelineLayout Layout, int32_t Instance);
+void BindVertexStream(VkCommandBuffer Cb, uint32_t Count, const VkBuffer* Buffers, const VkDeviceSize* Offsets);
+void BindIndexStream(VkCommandBuffer Cb, VkBuffer Buffer, VkDeviceSize Offset, VkIndexType Type);
+
+bool HasOpenQueries();
+bool HasActiveQuerySegment();
+void QueryRenderingBegin(VkCommandBuffer Cb);
+void QueryRenderingEnd(VkCommandBuffer Cb);
+void ShutdownQueries();
+void ShutdownDrawEngine();
+
+bool DepthToColorPass(DepthTarget& Source, ColorTarget& Destination, uint32_t Width, uint32_t Height);
+bool DepthToDepthPass(DepthTarget& Source, ::SplatPortEngine::Renderer::Vulkan::Image& Destination, uint32_t Level,
+                      uint32_t Layer);
+
+} // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

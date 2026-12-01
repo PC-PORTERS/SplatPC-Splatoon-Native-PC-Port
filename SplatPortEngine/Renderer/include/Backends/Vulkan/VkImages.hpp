@@ -43,10 +43,22 @@ struct ImageViewDesc {
     VkImageAspectFlags Aspect{0};
 };
 
+VkImageAspectFlags FormatAspect(VkFormat Format);
+bool FormatIsDepth(VkFormat Format);
+bool FormatHasStencil(VkFormat Format);
+bool FormatIsInteger(VkFormat Format);
+bool FormatIsCompressed(VkFormat Format);
+bool FormatSupports(VkFormat Format, VkFormatFeatureFlags Features, bool Optimal = true);
+uint32_t FormatBlockBytes(VkFormat Format, VkImageAspectFlags Aspect);
+
 bool CreateImage(Image& Img, const ImageDesc& Desc);
 void DestroyImage(Image& Img);
 void NoteImageGpuWrite(Image& Img);
 VkImageView GetImageView(Image& Img, const ImageViewDesc& Desc);
 uint64_t GetLiveImageCount();
+
+VkSampler GetSampler(const VkSamplerCreateInfo& Info, const VkClearColorValue* CustomBorder = nullptr);
+bool ReadImageSubresource(Image& Img, VkImageAspectFlags Aspect, uint32_t Level, uint32_t Layer, uint32_t Width,
+                          uint32_t Height, std::vector<uint8_t>& OutBytes);
 
 } // namespace SplatPortEngine::Renderer::Vulkan

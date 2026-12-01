@@ -15,6 +15,7 @@ target_link_libraries(SplatPortRendererCore
         SplatPortCommon
         SplatPortModSdk
         SplatPortLatteDecompiler
+        Vulkan::Headers
 )
 
 if(SPLATPORT_RENDERER_BACKEND STREQUAL "Null")

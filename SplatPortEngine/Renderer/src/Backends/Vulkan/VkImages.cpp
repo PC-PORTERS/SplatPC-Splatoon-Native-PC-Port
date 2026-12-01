@@ -78,7 +78,7 @@ bool CreateImage(Image& Img, const ImageDesc& Desc) {
     Img.Desc = Desc;
     Img.Desc.Levels = Info.mipLevels;
     Img.Desc.Layers = Info.arrayLayers;
-    Img.Aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    Img.Aspect = FormatAspect(Desc.Format);
     Img.ImageSerial = ++S.ImageSerial;
     Img.ContentGeneration = ++S.ImageGeneration;
     Img.Views.clear();
