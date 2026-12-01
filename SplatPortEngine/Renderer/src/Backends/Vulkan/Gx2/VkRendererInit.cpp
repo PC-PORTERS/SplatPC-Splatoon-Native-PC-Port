@@ -161,15 +161,16 @@ static void ConfigureResolutionAndBridge(const Ui::DisplayConfig& Cfg) {
     const uint32_t CfgH = Cfg.TargetHeight.load();
     uint32_t TargetW = CfgW ? CfgW : 1280u;
     uint32_t TargetH = CfgH ? CfgH : 720u;
-    if (const char* Env = std::getenv("RBREW_RENDER_RESOLUTION"); Env && *Env) {
+    if (Utils::IsEnv("SPLATPORT_RENDER_RESOLUTION")) {
+        auto Env = Utils::GetEnv("SPLATPORT_RENDER_RESOLUTION");
         uint32_t Pw = 0, Ph = 0;
-        if (std::strcmp(Env, "1080p") == 0) {
+        if (std::strcmp(Env.c_str(), "1080p") == 0) {
             TargetW = 1920u;
             TargetH = 1080u;
-        } else if (std::strcmp(Env, "1440p") == 0) {
+        } else if (std::strcmp(Env.c_str(), "1440p") == 0) {
             TargetW = 2560u;
             TargetH = 1440u;
-        } else if (std::sscanf(Env, "%ux%u", &Pw, &Ph) == 2 && Pw > 0 && Ph > 0) {
+        } else if (std::sscanf(Env.c_str(), "%ux%u", &Pw, &Ph) == 2 && Pw > 0 && Ph > 0) {
             TargetW = Pw;
             TargetH = Ph;
         }
@@ -202,8 +203,8 @@ void InitRenderer() {
         Utils::TraceLog(Utils::LogLevel::Fatal, "gx2_render", "Vulkan initialization failed\n");
         std::exit(3);
     }
-    if (const char* Dir = std::getenv("RBREW_VK_CACHE_DIR"); Dir && *Dir) {
-        ::SplatPortEngine::Renderer::Vulkan::SetShaderCacheDir(Dir);
+    if (Utils::IsEnv("SPLATPORT_VK_CACHE_DIR")) {
+        ::SplatPortEngine::Renderer::Vulkan::SetShaderCacheDir(Utils::GetEnv("SPLATPORT_VK_CACHE_DIR"));
     } else if (const auto& Host = GetHostCallbacks(); Host.ResolveRuntimeDir) {
         if (const char* Resolved = Host.ResolveRuntimeDir("shader_cache", Host.User); Resolved && *Resolved)
             ::SplatPortEngine::Renderer::Vulkan::SetShaderCacheDir(Resolved);

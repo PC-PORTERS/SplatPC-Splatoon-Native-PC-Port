@@ -32,7 +32,7 @@ PoolState& State() {
 }
 
 void ExecuteWork(PoolState& S) {
-    for (;;) {
+    while (true) {
         const std::function<void(unsigned)>* Fn{nullptr};
         unsigned Band{0u};
         {
@@ -49,7 +49,7 @@ void ExecuteWork(PoolState& S) {
 
 void WorkerLoop(PoolState* S) {
     uint64_t Seen = 0u;
-    for (;;) {
+    while (true) {
         {
             std::unique_lock Lock(S->Mutex);
             S->ReadyCv.wait(Lock, [S, Seen] { return S->ExitRequested || S->Generation != Seen; });
@@ -68,7 +68,7 @@ DetileBandPool& DetileBandPool::Instance() {
         auto& S = BandStorage::State();
         unsigned Count = 3u;
         std::string Val = Utils::GetEnv("SPLAT_DETILE_WORKERS");
-        if (Val.empty()) Val = Utils::GetEnv("RBREW_DETILE_WORKERS");
+        if (Val.empty()) Val = Utils::GetEnv("SPLATPORT_DETILE_WORKERS");
         if (!Val.empty()) Count = static_cast<unsigned>(std::strtoul(Val.c_str(), nullptr, 10));
         const unsigned Cores = std::thread::hardware_concurrency();
         Count = (Cores > 1u) ? std::min(Count, Cores - 1u) : 0u;

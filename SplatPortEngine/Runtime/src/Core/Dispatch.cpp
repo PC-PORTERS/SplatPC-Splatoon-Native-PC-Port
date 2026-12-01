@@ -178,7 +178,7 @@ uint32_t RunConstructors(CPUState* Cpu, uint32_t Table, uint32_t DoneFlag) {
     if (Read32(Cpu->mem, DoneFlag)) return 0;
     Write32(Cpu->mem, DoneFlag, 1u);
     uint32_t Count = 0;
-    for (;;) {
+    while (true) {
         const uint32_t Fn = Read32(Cpu->mem, Table + Count * 4u);
         if (!Fn) return Count;
         Dispatch(Cpu, Fn);

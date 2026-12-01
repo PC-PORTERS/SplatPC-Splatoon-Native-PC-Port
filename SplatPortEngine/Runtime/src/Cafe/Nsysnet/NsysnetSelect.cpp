@@ -66,7 +66,7 @@ static void SocketSelect(CPUState* Cpu) {
     }
 
     const auto Started = std::chrono::steady_clock::now();
-    for (;;) {
+    while (true) {
         fd_set ReadSet;
         fd_set WriteSet;
         fd_set ExceptSet;

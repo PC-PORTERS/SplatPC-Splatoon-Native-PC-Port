@@ -97,7 +97,7 @@ private:
 #else
         (void)WorkerIndex;
 #endif
-        for (;;) {
+        while (true) {
             std::shared_ptr<CompileWorkItem> Work;
             {
                 std::unique_lock Lock(Mutex);

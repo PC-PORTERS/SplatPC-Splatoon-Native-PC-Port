@@ -51,7 +51,7 @@ static void BroadcastHook(CPUState* Cpu, uint32_t, HostFunc Original) {
             const int32_t Index = int16_t(Read16(Cpu->mem, Msg + 2u));
             const uint32_t Func = Read32(Cpu->mem, Msg + 4u);
             uint32_t N = 0;
-            for (;;) {
+            while (true) {
                 ++N;
                 Write32(Cpu->mem, Obj + 0x218u, N);
                 if (Read32(Cpu->mem, Key) == 5u || Read32(Cpu->mem, X + 0x1Cu) == 2u) {

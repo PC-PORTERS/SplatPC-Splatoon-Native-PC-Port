@@ -103,7 +103,7 @@ static void SocketRecvFrom(CPUState* Cpu) {
     }();
 
     const int Received = SocketIo(Fd, Flags, [&](HostSocket S, int HostFlags) {
-        for (;;) {
+        while (true) {
             Size = sizeof(Sa);
             const int Rc =
                 static_cast<int>(::recvfrom(S, reinterpret_cast<char*>(Cpu->mem + Buffer), static_cast<int>(Length),

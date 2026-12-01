@@ -297,7 +297,7 @@ bindings=2
 	return os.WriteFile(filePath, []byte(content), 0644)
 }
 
-// regionMasks are the Cafe region bits the game reads from RBREW_CONSOLE_REGION
+// regionMasks are the Cafe region bits the game reads from SPLATPORT_CONSOLE_REGION
 var regionMasks = map[string]string{"JPN": "0x1", "USA": "0x2", "EUR": "0x4"}
 
 // RegionMask turns a region name into the number the game expects. The game

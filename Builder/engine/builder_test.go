@@ -119,13 +119,13 @@ func TestFindVolkConfigNotFound(t *testing.T) {
 }
 
 func TestVersionDefines(t *testing.T) {
-	if got, want := versionDefines(""), []string{"-DRBREW_APP_VERSION=", "-DRBREW_BUILD_VERSION=dev"}; !reflect.DeepEqual(got, want) {
+	if got, want := versionDefines(""), []string{"-DSPLATPORT_APP_VERSION=", "-DSPLATPORT_BUILD_VERSION=dev"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("empty release tag: got %v, want %v", got, want)
 	}
-	if got, want := versionDefines("  \t\n "), []string{"-DRBREW_APP_VERSION=", "-DRBREW_BUILD_VERSION=dev"}; !reflect.DeepEqual(got, want) {
+	if got, want := versionDefines("  \t\n "), []string{"-DSPLATPORT_APP_VERSION=", "-DSPLATPORT_BUILD_VERSION=dev"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("whitespace release tag: got %v, want %v", got, want)
 	}
-	if got, want := versionDefines(" v1.0.10 "), []string{"-DRBREW_APP_VERSION=v1.0.10", "-DRBREW_BUILD_VERSION=v1.0.10"}; !reflect.DeepEqual(got, want) {
+	if got, want := versionDefines(" v1.0.10 "), []string{"-DSPLATPORT_APP_VERSION=v1.0.10", "-DSPLATPORT_BUILD_VERSION=v1.0.10"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("release tag: got %v, want %v", got, want)
 	}
 }

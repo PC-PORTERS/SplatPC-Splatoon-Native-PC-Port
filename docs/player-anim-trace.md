@@ -33,7 +33,7 @@ count and the game-owned buffer pointers remain intact. Auxiliary tracks
 continue using normal idle. The hook makes no guest allocations and never
 calls the constructor-only registrar during playback. An unavailable clip,
 unsupported slot layout or unmatched normal-idle handle preserves the
-original animation. `RBREW_IDLE_LOOKAROUND=0` disables the feature.
+original animation. `SPLATPORT_IDLE_LOOKAROUND=0` disables the feature.
 
 ## Diagnosis of earlier builds
 
@@ -89,4 +89,4 @@ are flushed immediately for live inspection.
 The manifest's `[hooks]` section lists the wrapped guest entry addresses. Setup
 passes the manifest to the recompiler and includes its hash in the regeneration
 stamp. Wrappers call the original body whenever no hook is registered; tracing
-is enabled only when `RBREW_ANIM_LOG` names a file.
+is enabled only when `SPLATPORT_ANIM_LOG` names a file.

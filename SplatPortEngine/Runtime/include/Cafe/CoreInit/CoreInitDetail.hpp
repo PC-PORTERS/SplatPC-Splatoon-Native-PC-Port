@@ -27,7 +27,7 @@ struct WatchedOwnerStack {
 
     std::array<uint32_t, 6> Snapshot() const noexcept {
         std::array<uint32_t, 6> Out{};
-        for (;;) {
+        while (true) {
             const uint64_t S0 = Sequence.load(std::memory_order_acquire);
             if (S0 & 1u) continue;
             for (int I = 0; I < 6; ++I) Out[I] = Frames[I].load(std::memory_order_relaxed);

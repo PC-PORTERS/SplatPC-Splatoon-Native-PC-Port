@@ -15,8 +15,8 @@ Place compiled shared libraries next to the Splatoon executable:
 
 Environment variables:
 
-- `RBREW_MODS_DIR=/custom/path`: override the mod scan directory.
-- `RBREW_NO_MODS=1`: disable loading all mods for troubleshooting.
+- `SPLATPORT_MODS_DIR=/custom/path`: override the mod scan directory.
+- `SPLATPORT_NO_MODS=1`: disable loading all mods for troubleshooting.
 
 Mods are loaded in ascending filename order and shut down in reverse order.
 

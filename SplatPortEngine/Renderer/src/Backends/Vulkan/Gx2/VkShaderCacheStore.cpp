@@ -62,7 +62,7 @@ static void EnsureWriterThread() {
     if (WriterRunning) return;
     WriterRunning = true;
     WriterThread = std::thread([] {
-        for (;;) {
+        while (true) {
             std::pair<std::string, std::vector<uint8_t>> Job;
             {
                 std::unique_lock Lock(WriterMutex);

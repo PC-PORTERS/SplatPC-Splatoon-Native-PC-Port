@@ -128,7 +128,7 @@ template <class F> int SocketIo(uint32_t Fd, uint32_t Flags, F&& Call) {
 
     uint64_t Generation = 0;
     bool First = true;
-    for (;;) {
+    while (true) {
         {
             std::lock_guard Lock(SocketIoMutex());
             const HostSocket Handle = GetFdTable().Get(static_cast<int>(Fd));

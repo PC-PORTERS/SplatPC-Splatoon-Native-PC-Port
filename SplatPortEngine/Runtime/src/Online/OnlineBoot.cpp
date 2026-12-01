@@ -145,7 +145,7 @@ static void RelayThreadMain(std::shared_ptr<RelayState> State, std::string Regis
                          GameDir / "online_session.ini");
     });
     if (InitialToken.empty()) Relay.ClaimPseudo();
-    for (;;) {
+    while (true) {
         Relay.Step();
         std::unique_lock Lock(State->Mutex);
         if (State->Wake.wait_for(Lock, RelayInterval, [State] { return State->Stop; })) return;

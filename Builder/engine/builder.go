@@ -25,13 +25,13 @@ func versionDefines(releaseTag string) []string {
 	tag := strings.TrimSpace(releaseTag)
 	if tag != "" {
 		return []string{
-			fmt.Sprintf("-DRBREW_APP_VERSION=%s", tag),
-			fmt.Sprintf("-DRBREW_BUILD_VERSION=%s", tag),
+			fmt.Sprintf("-DSPLATPORT_APP_VERSION=%s", tag),
+			fmt.Sprintf("-DSPLATPORT_BUILD_VERSION=%s", tag),
 		}
 	}
 	return []string{
-		"-DRBREW_APP_VERSION=",
-		"-DRBREW_BUILD_VERSION=dev",
+		"-DSPLATPORT_APP_VERSION=",
+		"-DSPLATPORT_BUILD_VERSION=dev",
 	}
 }
 
@@ -260,14 +260,14 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 	log("=== Step 7/8: Compiling Native Game (%d jobs) ===", cfg.ParallelJobs)
 	gameBuild := filepath.Join(buildDir, "game")
 	gameDefines := append(portBaseDefines(depsDir, volkDir, volkPrefix, libs),
-		fmt.Sprintf("-DRBREW_GAME_REVISION=%s", gameRevision),
-		fmt.Sprintf("-DRBREW_RPX=%s", rpxPath),
+		fmt.Sprintf("-DSPLATPORT_GAME_REVISION=%s", gameRevision),
+		fmt.Sprintf("-DSPLATPORT_RPX=%s", rpxPath),
 		fmt.Sprintf("-DGAMBIT_GENERATED_DIR=%s", generatedDir),
-		"-DRBREW_BUILD_GAME=ON",
-		"-DRBREW_ENABLE_COVERAGE=OFF",
-		"-DRBREW_ENABLE_PPC_FALLBACK=OFF",
-		"-DRBREW_DIAGNOSTIC_RUNTIME=OFF",
-		"-DRBREW_TEXTURE_DIAGNOSTICS=OFF",
+		"-DSPLATPORT_BUILD_GAME=ON",
+		"-DSPLATPORT_ENABLE_COVERAGE=OFF",
+		"-DSPLATPORT_ENABLE_PPC_FALLBACK=OFF",
+		"-DSPLATPORT_DIAGNOSTIC_RUNTIME=OFF",
+		"-DSPLATPORT_TEXTURE_DIAGNOSTICS=OFF",
 	)
 	gameDefines = append(gameDefines, versionDefines(ReleaseTag)...)
 	if cmake.isWindowsMinGW() {
@@ -442,8 +442,8 @@ func RunRuntimeBuild(ctx context.Context, repoRoot string, cfg settings.Configur
 		testsFlag = "ON"
 	}
 	portDefines := append(portBaseDefines(depsDir, volkDir, volkPrefix, libs),
-		"-DRBREW_BUILD_GAME=OFF",
-		"-DRBREW_BUILD_TESTS="+testsFlag,
+		"-DSPLATPORT_BUILD_GAME=OFF",
+		"-DSPLATPORT_BUILD_TESTS="+testsFlag,
 	)
 	portDefines = append(portDefines, versionDefines(ReleaseTag)...)
 	if cmake.isWindowsMinGW() {
@@ -567,7 +567,7 @@ func portBaseDefines(depsDir, volkDir, volkPrefix string, libs bundledLibraries)
 	}
 	prefixPath := strings.Join(append([]string{volkPrefix}, libs.prefixes...), ";")
 	return append([]string{
-		"-DRBREW_GRAPHICS_BACKEND=Vulkan",
+		"-DSPLATPORT_GRAPHICS_BACKEND=Vulkan",
 		fmt.Sprintf("-DSDL2_DIR=%s", sdl2Dir),
 		fmt.Sprintf("-Dglslang_DIR=%s", glslangDir),
 		fmt.Sprintf("-Dvolk_DIR=%s", volkDir),

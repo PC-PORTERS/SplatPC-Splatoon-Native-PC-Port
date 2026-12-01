@@ -62,7 +62,6 @@ const PackIndex& ActivePack() {
     static const PackIndex Pack = [] {
         PackIndex Out;
         std::string EnvVal = Utils::GetEnv("SPLAT_TEXTURE_PACK");
-        if (EnvVal.empty()) EnvVal = Utils::GetEnv("RBREW_TEXTURE_PACK");
         if (!EnvVal.empty()) {
             Out.Dir = EnvVal;
         } else {
