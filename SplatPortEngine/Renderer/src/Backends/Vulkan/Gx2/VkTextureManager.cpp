@@ -50,7 +50,7 @@ bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash) {
         const uint32_t Addr = ReadDescriptorWord(Data, Offset + 4u);
         if (!Bytes) continue;
         if (!Addr || !MemoryAccessible(Mem, Addr, Bytes)) return false;
-        H0 ^= HashBytes(Mem + Addr, Bytes);
+        H0 ^= Utils::HashBytes(Mem + Addr, Bytes);
         H1 = (H1 ^ H0) * Utils::XxHash64Prime1;
     }
     OutHash = H0 ^ (H1 >> 31);

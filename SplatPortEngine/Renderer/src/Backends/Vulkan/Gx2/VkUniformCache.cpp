@@ -102,7 +102,8 @@ uint64_t Chunk{0};
     const bool Untracked = (Written == WriteUntracked);
     uint64_t Hash = 0;
     const bool Resident = Cached.Valid && ::SplatPortEngine::Renderer::Vulkan::IsUploadSpanResident(Cached.Span);
-    if (Resident && (Untracked ? ((Hash = HashBytes(Mem + Addr, Size)) == Cached.Hash) : (Written <= Cached.Written))) {
+    if (Resident &&
+        (Untracked ? ((Hash = Utils::HashBytes(Mem + Addr, Size)) == Cached.Hash) : (Written <= Cached.Written))) {
         ::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(Cached.Span);
         Cached.Epoch = Epoch;
         return Cached.Span;
@@ -125,7 +126,7 @@ uint64_t Chunk{0};
         auto& Updated = UboCacheDetail::Spans[Key];
         Updated.Span = Span;
         Updated.Written = Written;
-        Updated.Hash = (Untracked && !Hash) ? HashBytes(Mem + Addr, Size) : Hash;
+        Updated.Hash = (Untracked && !Hash) ? Utils::HashBytes(Mem + Addr, Size) : Hash;
         Updated.Epoch = Epoch;
         Updated.Valid = true;
     }

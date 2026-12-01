@@ -66,9 +66,11 @@ inline LogLine TraceStream(LogLevel Level, const char* Tag) {
     return LogLine(Level, Tag);
 }
 
-// Hashing utilities (FNV-1a 64 and SHA-256).
+// Hashing utilities (FNV-1a 64, SHA-256 and a multi-lane 64-bit block hash).
 uint64_t Fnv1a64(std::string_view Data);
 uint64_t Fnv1a64Bytes(const uint8_t* Data, size_t Size);
+// Hashes an arbitrary memory block in 32/8/1-byte lanes; used for content and key hashing.
+uint64_t HashBytes(const void* Data, size_t Bytes);
 std::string Sha256Hex(const uint8_t* Data, size_t Size);
 std::string FileSha256Hex(const std::string& Path, std::string* OutError = nullptr);
 

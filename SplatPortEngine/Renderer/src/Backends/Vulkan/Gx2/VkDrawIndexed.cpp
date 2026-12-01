@@ -179,7 +179,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
         uint64_t Hash = 0;
         const bool Hit = It != IndexDetail::Spans.end() &&
                          ::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(It->second.Span) &&
-                         (Untracked ? ((Hash = Internal::HashBytes(Mem + IdxGuestAddr, IdxBytes)) == It->second.Hash)
+                         (Untracked ? ((Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes)) == It->second.Hash)
                                     : (Written <= It->second.Written));
         if (Hit) {
             Stream.Span = It->second.Span;
@@ -199,7 +199,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
                     });
                     IndexDetail::Chunk = Stream.Span.ChunkId;
                 }
-                if (Untracked && !Hash) Hash = Internal::HashBytes(Mem + IdxGuestAddr, IdxBytes);
+                if (Untracked && !Hash) Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes);
                 IndexDetail::Spans[Key] = {Stream.Span, Written, Hash, Epoch};
             }
         }

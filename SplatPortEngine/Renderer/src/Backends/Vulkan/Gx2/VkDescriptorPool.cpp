@@ -21,7 +21,7 @@ namespace DescriptorPoolDetail {
 struct SetKeyHash {
     using is_transparent = void;
 
-    size_t operator()(std::string_view Key) const noexcept { return size_t(HashBytes(Key.data(), Key.size())); }
+    size_t operator()(std::string_view Key) const noexcept { return size_t(Utils::HashBytes(Key.data(), Key.size())); }
 };
 
 struct BoundDescriptor {

@@ -74,7 +74,7 @@ static VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Si
     uint64_t Content = 0;
     if (B.Valid && B.Buf.Size >= StorageSize) {
         if (Untracked) {
-            if ((Content = HashBytes(Mem + Addr, Size)) == B.Hash) {
+            if ((Content = Utils::HashBytes(Mem + Addr, Size)) == B.Hash) {
                 B.Epoch = Epoch;
                 Hit = true;
             }
@@ -89,7 +89,7 @@ static VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Si
 
     RecordPerfBytes(PerfBytes::Vertex, Size);
     ++Counters().VertexUploads;
-    if (Untracked && !Content) Content = HashBytes(Mem + Addr, Size);
+    if (Untracked && !Content) Content = Utils::HashBytes(Mem + Addr, Size);
     if (!B.Buf.Handle || B.Buf.Size < StorageSize ||
         B.LastSerial > ::SplatPortEngine::Renderer::Vulkan::GetKnownCompletedSerial()) {
         ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(B.Buf);

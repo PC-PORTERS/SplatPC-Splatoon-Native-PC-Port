@@ -46,16 +46,16 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
                      uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background) {
     OutReused = false;
     if (!VsGlsl || !*VsGlsl || !PsGlsl || !*PsGlsl) return nullptr;
-    uint64_t H =
-        HashBytes(VsGlsl, std::strlen(VsGlsl)) ^ (HashBytes(PsGlsl, std::strlen(PsGlsl)) * Utils::GoldenRatio64);
+    uint64_t H = Utils::HashBytes(VsGlsl, std::strlen(VsGlsl)) ^
+                 (Utils::HashBytes(PsGlsl, std::strlen(PsGlsl)) * Utils::GoldenRatio64);
     H ^= uint64_t(Rect) << 32 | Points;
     for (const auto& Stage : Info) {
         H ^= uint64_t(Stage.UniformMode) ^ (uint64_t(Stage.RegisterCount) << 8);
         if (!Stage.Remapped.empty())
-            H ^= HashBytes(Stage.Remapped.data(), Stage.Remapped.size() * sizeof(R700UniformEntry));
-        H ^= HashBytes(Stage.BufferBindings.data(), sizeof(Stage.BufferBindings));
+            H ^= Utils::HashBytes(Stage.Remapped.data(), Stage.Remapped.size() * sizeof(R700UniformEntry));
+        H ^= Utils::HashBytes(Stage.BufferBindings.data(), sizeof(Stage.BufferBindings));
     }
-    H ^= HashBytes(Info[0].AttributeLocations.data(), sizeof(Info[0].AttributeLocations));
+    H ^= Utils::HashBytes(Info[0].AttributeLocations.data(), sizeof(Info[0].AttributeLocations));
 
     auto& Linked = LinkerDetail::ProgramsBySource()[H];
     OutReused = (Linked != nullptr);

@@ -8,7 +8,6 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Ui/DisplaySettings.hpp"
 #include "Utils.hpp"
-#include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkShader.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -65,37 +64,6 @@ uint32_t ReadGuestU32(const uint8_t* Mem, uint32_t Addr) {
 
 uint64_t ReadGuestU64(const uint8_t* Mem, uint32_t Addr) {
     return (uint64_t(ReadGuestU32(Mem, Addr)) << 32) | ReadGuestU32(Mem, Addr + 4);
-}
-
-uint64_t HashBytes(const void* Data, size_t Bytes) {
-    const auto* Ptr = static_cast<const uint8_t*>(Data);
-    uint64_t L0 = Utils::XxHash64InitLane0;
-    uint64_t L1 = Utils::XxHash64Prime2;
-    uint64_t L2 = 0x0ull;
-    uint64_t L3 = Utils::XxHash64InitLane3;
-    size_t Pos = 0;
-    for (; Pos + 32 <= Bytes; Pos += 32) {
-        uint64_t A = 0;
-        uint64_t B = 0;
-        uint64_t C = 0;
-        uint64_t D = 0;
-        std::memcpy(&A, Ptr + Pos, 8);
-        std::memcpy(&B, Ptr + Pos + 8, 8);
-        std::memcpy(&C, Ptr + Pos + 16, 8);
-        std::memcpy(&D, Ptr + Pos + 24, 8);
-        L0 = (L0 ^ A) * Utils::Fnv1a64Prime;
-        L1 = (L1 ^ B) * Utils::Fnv1a64Prime;
-        L2 = (L2 ^ C) * Utils::Fnv1a64Prime;
-        L3 = (L3 ^ D) * Utils::Fnv1a64Prime;
-    }
-    for (; Pos + 8 <= Bytes; Pos += 8) {
-        uint64_t W = 0;
-        std::memcpy(&W, Ptr + Pos, 8);
-        L0 = (L0 ^ W) * Utils::Fnv1a64Prime;
-    }
-    for (; Pos < Bytes; ++Pos) L1 = (L1 ^ Ptr[Pos]) * Utils::Fnv1a64Prime;
-    uint64_t H = L0 ^ (L1 * Utils::GoldenRatio64) ^ (L2 * 0xBF58476D1CE4E5B9ull) ^ (L3 * 0x94D049BB133111EBull);
-    return Utils::Avalanche64(H ^ Bytes);
 }
 
 ColorImageKey BuildColorImageKey(uint32_t Addr, uint8_t* Mem, const uint8_t* Descriptor) {

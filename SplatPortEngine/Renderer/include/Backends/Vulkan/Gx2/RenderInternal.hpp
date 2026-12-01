@@ -41,7 +41,6 @@ void WriteGuestMemory(uint8_t* Mem, uint32_t Addr, const void* Bytes, uint32_t S
 uint32_t ReadDescriptorWord(const uint8_t* Data, uint32_t Offset);
 uint32_t ReadGuestU32(const uint8_t* Mem, uint32_t Addr);
 uint64_t ReadGuestU64(const uint8_t* Mem, uint32_t Addr);
-uint64_t HashBytes(const void* Data, size_t Bytes);
 
 VkFormatInfo GetVkFormat(uint32_t Gx2Format);
 VkCompareOp Gx2CompareToVk(uint32_t Gx2Cmp);

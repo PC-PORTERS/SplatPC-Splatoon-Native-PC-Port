@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 
 namespace SplatPortEngine::Utils::Detail {
@@ -112,6 +113,37 @@ uint64_t Fnv1a64(std::string_view Data) {
 
 uint64_t Fnv1a64Bytes(const uint8_t* Data, size_t Size) {
     return Fnv1a64Inline(Data, Size);
+}
+
+uint64_t HashBytes(const void* Data, size_t Bytes) {
+    const auto* Ptr = static_cast<const uint8_t*>(Data);
+    uint64_t L0 = XxHash64InitLane0;
+    uint64_t L1 = XxHash64Prime2;
+    uint64_t L2 = 0;
+    uint64_t L3 = XxHash64InitLane3;
+    size_t Pos = 0;
+    for (; Pos + 32 <= Bytes; Pos += 32) {
+        uint64_t A = 0;
+        uint64_t B = 0;
+        uint64_t C = 0;
+        uint64_t D = 0;
+        std::memcpy(&A, Ptr + Pos, 8);
+        std::memcpy(&B, Ptr + Pos + 8, 8);
+        std::memcpy(&C, Ptr + Pos + 16, 8);
+        std::memcpy(&D, Ptr + Pos + 24, 8);
+        L0 = (L0 ^ A) * Fnv1a64Prime;
+        L1 = (L1 ^ B) * Fnv1a64Prime;
+        L2 = (L2 ^ C) * Fnv1a64Prime;
+        L3 = (L3 ^ D) * Fnv1a64Prime;
+    }
+    for (; Pos + 8 <= Bytes; Pos += 8) {
+        uint64_t W = 0;
+        std::memcpy(&W, Ptr + Pos, 8);
+        L0 = (L0 ^ W) * Fnv1a64Prime;
+    }
+    for (; Pos < Bytes; ++Pos) L1 = (L1 ^ Ptr[Pos]) * Fnv1a64Prime;
+    const uint64_t H = L0 ^ (L1 * GoldenRatio64) ^ (L2 * 0xBF58476D1CE4E5B9ull) ^ (L3 * 0x94D049BB133111EBull);
+    return Avalanche64(H ^ Bytes);
 }
 
 std::string Sha256Hex(const uint8_t* Data, size_t Size) {
