@@ -61,7 +61,7 @@ if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME)
 
     add_library(SplatPortImGui STATIC ${SPLATPORT_IMGUI_SOURCES})
     target_include_directories(SplatPortImGui PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends")
-    target_compile_definitions(SplatPortImGui PUBLIC IMGUI_IMPL_VULKAN_USE_VOLK)
+    target_compile_definitions(SplatPortImGui PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES)
     target_link_libraries(SplatPortImGui PUBLIC ${SPLATPORT_SDL3_TARGET} Vulkan::Headers volk::volk)
 endif()
 

@@ -13,6 +13,9 @@ namespace SplatPortEngine::Renderer::Ui {
 
 namespace Detail {
 
+bool LoadImGuiVulkanFunctions(VkInstance Instance, VkPhysicalDevice Physical, VkDevice Device);
+void ClearImGuiMappedRanges();
+
 static void CheckVkResult(VkResult Res) {
     if (Res != VK_SUCCESS) Utils::TraceLog(Utils::LogLevel::Error, "imgui", "Vulkan error %d", static_cast<int>(Res));
 }
@@ -35,6 +38,12 @@ bool EnsureOverlayReady(SDL_Window* Window, VkInstance Instance, VkPhysicalDevic
     ImGui::StyleColorsDark();
 
     if (!ImGui_ImplSDL3_InitForVulkan(Window)) {
+        ImGui::DestroyContext();
+        return false;
+    }
+
+    if (!Detail::LoadImGuiVulkanFunctions(Instance, Physical, Device)) {
+        ImGui_ImplSDL3_Shutdown();
         ImGui::DestroyContext();
         return false;
     }
@@ -147,6 +156,7 @@ void ShutdownOverlay() {
     ImGui_ImplVulkan_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
+    Detail::ClearImGuiMappedRanges();
     S.Ready = false;
     S.Format = 0u;
     S.FrameHistory.clear();
