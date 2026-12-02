@@ -50,9 +50,11 @@ func fileExists(p string) bool {
 
 // GetBuildEnvDir returns the user-level persistent cache directory for building.
 func GetBuildEnvDir() (string, error) {
-	// RecompLauncher keeps caches in its data folder, under cache.
+	// Under RecompLauncher the build goes in its data folder. The folder name
+	// is kept short: CMake puts the full path of some sources in their object
+	// names, and a Windows build has to stay under 260 characters.
 	if data := os.Getenv("RECOMPLAUNCHER_DATA"); data != "" {
-		return filepath.Join(data, "cache", "build-env"), nil
+		return filepath.Join(data, "b"), nil
 	}
 	if runtime.GOOS == "windows" {
 		localAppData := os.Getenv("LOCALAPPDATA")
