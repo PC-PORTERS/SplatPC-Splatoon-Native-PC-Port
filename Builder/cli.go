@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"time"
 
@@ -94,10 +95,34 @@ func runPrepareWithOptions(repoRoot string, standalone bool, gamePath string, au
 				return
 			}
 			fmt.Fprintln(os.Stderr, err)
+			if runtime.GOOS == "windows" && os.Getenv("RECOMPLAUNCHER_DATA") != "" {
+				buildLog, _ := os.ReadFile(filepath.Join(repoRoot, "build", "build.log"))
+				if line := pathTooLongLine(repoRoot, err.Error()+"\n"+string(buildLog)); line != "" {
+					fmt.Fprintln(os.Stderr, line)
+				}
+			}
 			exit = exitSetupFailed
 		},
 	})
 	return exit
+}
+
+// longBuildDir is the build folder length past which a Windows build can go
+// over 259 characters: CMake puts the full path of the generated game sources
+// in their object paths, so the folder counts twice, plus about 90 more.
+const longBuildDir = 84
+
+var pathTooLongPattern = regexp.MustCompile(`(?i)filename or extension is too long|PathTooLongException|file ?name too long|path is too long|path, file name, or both are too long`)
+
+// pathTooLongLine is the last line of a failed Windows setup under
+// RecompLauncher when the build folder is long or a tool said a path was too
+// long. The launcher reads it and asks for a shorter library folder or long
+// paths.
+func pathTooLongLine(buildDir, output string) string {
+	if len(buildDir) < longBuildDir && !pathTooLongPattern.MatchString(output) {
+		return ""
+	}
+	return fmt.Sprintf("The filename or extension is too long: the build folder %s needs a shorter path.", buildDir)
 }
 
 // runPlay starts the built game the way the launcher scripts do and waits for
