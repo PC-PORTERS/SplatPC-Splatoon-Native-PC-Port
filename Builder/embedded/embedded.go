@@ -50,6 +50,10 @@ func fileExists(p string) bool {
 
 // GetBuildEnvDir returns the user-level persistent cache directory for building.
 func GetBuildEnvDir() (string, error) {
+	// RecompLauncher keeps caches in its data folder, under cache.
+	if data := os.Getenv("RECOMPLAUNCHER_DATA"); data != "" {
+		return filepath.Join(data, "cache", "build-env"), nil
+	}
 	if runtime.GOOS == "windows" {
 		localAppData := os.Getenv("LOCALAPPDATA")
 		if localAppData == "" {
