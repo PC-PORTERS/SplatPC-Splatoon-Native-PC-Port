@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
@@ -31,11 +32,23 @@ struct StageDescriptors {
     uint32_t WriteCount{0};
     uint32_t BufferCount{0};
     uint32_t ImageCount{0};
-    bool ReadsActiveAttachment{false};
 };
 
 RenderState& State();
 RenderCounters& Counters();
+
+struct VboSlice {
+    VkBuffer Buffer{VK_NULL_HANDLE};
+    VkDeviceSize Offset{0};
+    uint32_t Size{0};
+};
+
+VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Written, uint32_t Stride);
+void ResetVertexBufferCache();
+void CopySwappedIndices(uint8_t* Dst, const uint8_t* Src, uint32_t Count, bool IsU32);
+bool ExpandPrimitiveIndices(const uint8_t* Src, uint32_t Count, bool IsU32, bool NeedSwap, unsigned Mode,
+                            VkPrimitiveTopology Topology, bool RestartOn, uint32_t Restart, std::vector<uint32_t>& Out,
+                            bool& OutVkRestart);
 
 bool MemoryAccessible(const uint8_t* Mem, uint32_t Addr, uint64_t Size);
 void WriteGuestMemory(uint8_t* Mem, uint32_t Addr, const void* Bytes, uint32_t Size);

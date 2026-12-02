@@ -200,7 +200,8 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
             }
             auto& Cb = const_cast<ColorTarget&>(It->second);
             // Once an earlier view mutates the destination, later overlapping views must re-restore their bytes.
-            if (!Copied && Entry.CopiedSources[Cb.Id] == Cb.Img.ContentGeneration) continue;
+            const auto PrevIt = Entry.CopiedSources.find(Cb.Id);
+            if (!Copied && PrevIt != Entry.CopiedSources.end() && PrevIt->second == Cb.Img.ContentGeneration) continue;
             Internal::EndRendering();
             ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
             const bool Is3d = (Entry.Img.Desc.Type == VK_IMAGE_TYPE_3D);

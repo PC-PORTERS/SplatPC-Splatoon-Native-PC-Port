@@ -34,6 +34,7 @@ struct DrawDiagInfo {
     uint8_t BlendMask{0};
     uint8_t ColorMask0{0};
     uint32_t InputCount{0};
+    uint8_t LogicOp{0xCCu};
 };
 
 // Returns true when verbose Vulkan/GX2 render diagnostics are enabled (SPLAT_VK_DEBUG=1).
@@ -65,6 +66,10 @@ void NoteClear(const char* Kind, uint32_t FboId, bool Valid, uint32_t ColorMask,
 
 void NoteTargetCreate(const char* Kind, uint32_t Addr, uint32_t Gx2Fmt, uint32_t VkFmt, uint32_t W, uint32_t H,
                       uint32_t Pw, uint32_t Ph);
+
+void NoteLogicOp(uint32_t ProgId, uint8_t LogicOp, bool Enabled, uint32_t FboId);
+
+void NoteFirstFormat(const char* Kind, uint32_t Gx2Fmt, uint32_t VkFmt, uint32_t SwizzleWord, uint32_t W, uint32_t H);
 
 void NoteFramePresent(uint64_t Draws, uint64_t ValErrors, uint64_t ValWarnings);
 

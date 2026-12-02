@@ -204,16 +204,6 @@ bool StageBuildUniformsAndTextures(uint8_t* Mem, Program& Prog, unsigned Stage, 
             Params = Tex->Params;
             View = TextureObjectView(*Tex, Dim ? Dim : 2u, Integer, false);
         }
-        if (IsRenderingActive() && Tex->ImagePtr) {
-            for (const ColorTarget* Color : S.Framebuffer.Colors) {
-                if (Color && &Color->Img == Tex->ImagePtr) {
-                    D.ReadsActiveAttachment = true;
-                    break;
-                }
-            }
-            if (!D.ReadsActiveAttachment && S.Framebuffer.Depth && &S.Framebuffer.Depth->Img == Tex->ImagePtr)
-                D.ReadsActiveAttachment = true;
-        }
         const VkSampler Sampler = TextureObjectSampler(Params, Shadow, Integer || Tex->Integer);
         auto& Img = D.Images[D.ImageCount++];
         Img = {Sampler, View, VK_IMAGE_LAYOUT_GENERAL};

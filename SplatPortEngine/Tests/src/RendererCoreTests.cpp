@@ -141,21 +141,30 @@ TEST_CASE("GX2 surface layout computes mip offsets and 1D layouts", "[renderer][
 TEST_CASE("Vulkan texture component swizzle adjustment and signed integer detection", "[renderer][vulkan]") {
     using namespace Renderer::Backends::Gx2::Internal;
 
-    // R8 and BC4 replicate R onto G/B/A while preserving ZERO/ONE constants.
+    // R8, BC4, BC5 and A2B10G10R10 keep GX2 CompMap selectors intact.
     REQUIRE(AdjustTextureCompSel(0x0001u, 0u) == 0u);
-    REQUIRE(AdjustTextureCompSel(0x0001u, 1u) == 0u);
-    REQUIRE(AdjustTextureCompSel(0x0034u, 3u) == 0u);
+    REQUIRE(AdjustTextureCompSel(0x0001u, 1u) == 1u);
+    REQUIRE(AdjustTextureCompSel(0x0034u, 3u) == 3u);
     REQUIRE(AdjustTextureCompSel(0x0234u, 4u) == 4u);
     REQUIRE(AdjustTextureCompSel(0x0234u, 5u) == 5u);
-
-    // BC5 maps A selector to G while preserving R and G.
     REQUIRE(AdjustTextureCompSel(0x0035u, 0u) == 0u);
     REQUIRE(AdjustTextureCompSel(0x0235u, 1u) == 1u);
-    REQUIRE(AdjustTextureCompSel(0x0035u, 3u) == 1u);
+    REQUIRE(AdjustTextureCompSel(0x0035u, 3u) == 3u);
+    REQUIRE(AdjustTextureCompSel(0x0019u, 0u) == 0u);
+    REQUIRE(AdjustTextureCompSel(0x0419u, 3u) == 3u);
+    REQUIRE(AdjustTextureCompSel(0x0119u, 2u) == 2u);
 
-    // Packed A2B10G10R10 and A1B5G5R5 invert RGBA selectors.
-    REQUIRE(AdjustTextureCompSel(0x0019u, 0u) == 3u);
-    REQUIRE(AdjustTextureCompSel(0x000Au, 1u) == 2u);
+    // Packed 1-5-5-5 swaps R and B only; packed 4-4-4-4 reverses all four channels.
+    REQUIRE(AdjustTextureCompSel(0x000Au, 0u) == 2u);
+    REQUIRE(AdjustTextureCompSel(0x000Au, 1u) == 1u);
+    REQUIRE(AdjustTextureCompSel(0x000Au, 2u) == 0u);
+    REQUIRE(AdjustTextureCompSel(0x000Au, 3u) == 3u);
+    REQUIRE(AdjustTextureCompSel(0x000Au, 5u) == 5u);
+    REQUIRE(AdjustTextureCompSel(0x000Bu, 0u) == 3u);
+    REQUIRE(AdjustTextureCompSel(0x000Bu, 1u) == 2u);
+    REQUIRE(AdjustTextureCompSel(0x000Bu, 2u) == 1u);
+    REQUIRE(AdjustTextureCompSel(0x000Bu, 3u) == 0u);
+    REQUIRE(AdjustTextureCompSel(0x000Bu, 4u) == 4u);
 
     // Standard RGBA8 UNORM keeps swizzle intact.
     REQUIRE(AdjustTextureCompSel(0x001Au, 2u) == 2u);
@@ -189,10 +198,14 @@ TEST_CASE("Vulkan DebugDiag records fallback diagnostics safely", "[renderer][vu
     using namespace Renderer::Vulkan::DebugDiag;
     Reset();
     NoteDummyTexture(1u, 1u, 0u, 2u, false, false, 0x1000u, 0x1Au, 64u, 64u, "test");
+    NoteDummyTexture(1u, 0u, 12u, 2u, false, true, 0u, 0u, 0u, 0u, "no_tex");
     NoteNullVertex(1u, 0u, 0, 0u, 0x0Au, 0x2000u, 128u, 16u, "test");
     NoteZeroUbo(1u, 0u, 0u, 0u, 0u, "test");
     NoteDrawSkip("test", 1u, 4u, 3u, 1u);
     NoteClear("ClearCol", 1u, true, 1u, true, 0.f, 0.f, 0.f, 1.f, 1.0, 1280u, 720u);
+    NoteTargetCreate("CB", 0xF4001000u, 0x0019u, 64u, 64u, 64u, 64u, 64u);
+    NoteLogicOp(1u, 0x00u, false, 1u);
+    NoteFirstFormat("TexView", 0x0019u, 64u, 0x00D88000u, 64u, 64u);
     NoteFramePresent(10u, 0u, 0u);
     Reset();
     REQUIRE_FALSE(Enabled());

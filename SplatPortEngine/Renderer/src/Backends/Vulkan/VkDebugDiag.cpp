@@ -11,20 +11,23 @@ namespace SplatPortEngine::Renderer::Vulkan::DebugDiag {
 namespace Detail {
 std::mutex Mutex;
 std::unordered_set<uint64_t> Seen;
-std::atomic<uint64_t> DummyTexCount{0};
-std::atomic<uint64_t> NullVertexCount{0};
-std::atomic<uint64_t> ZeroUboCount{0};
-std::atomic<uint64_t> DrawSkipCount{0};
-std::atomic<uint64_t> ClearCount{0};
-std::atomic<uint64_t> PresentFrames{0};
+std::atomic<uint64_t> DummyTexCount{0}, DummyStg0Count{0}, DummyStg1Count{0}, DummyRealCount{0};
+std::atomic<uint64_t> NullVertexCount{0}, ZeroUboCount{0}, DrawSkipCount{0}, ClearCount{0}, PresentFrames{0};
 std::atomic<bool> CaptureActive{false};
 std::unordered_set<uint64_t> CaptureSeen;
 uint32_t CaptureCount{0};
-uint64_t LastDraws{0};
+struct DiagSnapshot {
+    uint64_t Draws{0}, Dummy{0}, DummyReal{0}, NullVtx{0}, ZeroUbo{0}, Skips{0}, Clears{0};
+};
+DiagSnapshot Last{};
 
 static bool SeenOnce(uint64_t Key) {
     std::lock_guard Lock(Mutex);
     return Seen.insert(Key).second;
+}
+
+static unsigned long long Ull(uint64_t V) {
+    return static_cast<unsigned long long>(V);
 }
 
 static uint64_t MixKey(uint64_t A, uint64_t B, uint64_t C, uint64_t D = 0u) {
@@ -59,12 +62,15 @@ bool ValidationEnabledByDefault() {
 void NoteDummyTexture(uint32_t ProgId, uint32_t Stage, uint32_t Unit, uint32_t Dim, bool Integer, bool Shadow,
                       uint32_t TexAddr, uint32_t Fmt, uint32_t W, uint32_t H, const char* Reason) {
     Detail::DummyTexCount.fetch_add(1u, std::memory_order_relaxed);
+    (Stage == 0u ? Detail::DummyStg0Count : Detail::DummyStg1Count).fetch_add(1u, std::memory_order_relaxed);
+    const bool RealIssue = (TexAddr != 0u) || !Reason || std::strcmp(Reason, "no_tex") != 0;
+    if (RealIssue) Detail::DummyRealCount.fetch_add(1u, std::memory_order_relaxed);
     if (!Enabled()) return;
-    const uint64_t K = Detail::MixKey(
-        1u, ProgId, (uint64_t(Stage) << 32) | (Unit << 16) | (Dim << 8) | (uint64_t(Integer) << 1) | uint64_t(Shadow),
-        Fmt);
+    const uint64_t SlotSig =
+        (uint64_t(Stage) << 32) | (Unit << 16) | (Dim << 8) | (uint64_t(Integer) << 1) | uint64_t(Shadow);
+    const uint64_t K = Detail::MixKey(RealIssue ? 1u : 10u, RealIssue ? ProgId : 0u, SlotSig, RealIssue ? Fmt : 0u);
     if (Detail::SeenOnce(K)) {
-        Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg",
+        Utils::TraceLog(RealIssue ? Utils::LogLevel::Warning : Utils::LogLevel::Info, "vkdbg",
                         "DummyTexture[%s] prog=%u stg=%u unit=%u dim=%u int=%d shd=%d addr=%08X fmt=%04X %ux%u",
                         Reason ? Reason : "?", ProgId, Stage, Unit, Dim, Integer ? 1 : 0, Shadow ? 1 : 0, TexAddr, Fmt,
                         W, H);
@@ -132,23 +138,46 @@ void NoteClear(const char* Kind, uint32_t FboId, bool Valid, uint32_t ColorMask,
     if (N <= 80u || !Valid || IsCaptureFrame()) {
         Utils::TraceLog(Utils::LogLevel::Info, "vkdbg",
                         "Clear[%s] #%llu fbo=%u valid=%d cmask=%08X depth=%d rgba=(%.2f,%.2f,%.2f,%.2f) z=%.3f %ux%u",
-                        Kind ? Kind : "?", static_cast<unsigned long long>(N), FboId, Valid ? 1 : 0, ColorMask,
-                        HasDepth ? 1 : 0, R, G, B, A, Depth, W, H);
+                        Kind ? Kind : "?", Detail::Ull(N), FboId, Valid ? 1 : 0, ColorMask, HasDepth ? 1 : 0, R, G, B,
+                        A, Depth, W, H);
     }
 }
 
 void NoteTargetCreate(const char* Kind, uint32_t Addr, uint32_t Gx2Fmt, uint32_t VkFmt, uint32_t W, uint32_t H,
                       uint32_t Pw, uint32_t Ph) {
     if (!Enabled()) return;
-    Utils::TraceLog(Utils::LogLevel::Info, "vkdbg", "Target[%s] addr=%08X gx2=%04X vk=%u %ux%u (phys %ux%u)",
-                    Kind ? Kind : "?", Addr, Gx2Fmt, VkFmt, W, H, Pw, Ph);
+    const uint64_t K = Detail::MixKey(7u, Addr, (uint64_t(Gx2Fmt) << 32) | VkFmt,
+                                      ((uint64_t(W) << 32) | H) ^ (Kind ? uint64_t(uint8_t(Kind[0])) << 60 : 0u));
+    if (Detail::SeenOnce(K)) {
+        Utils::TraceLog(Utils::LogLevel::Info, "vkdbg", "Target[%s] addr=%08X gx2=%04X vk=%u %ux%u (phys %ux%u)",
+                        Kind ? Kind : "?", Addr, Gx2Fmt, VkFmt, W, H, Pw, Ph);
+    }
+}
+
+void NoteLogicOp(uint32_t ProgId, uint8_t LogicOp, bool OpEnabled, uint32_t FboId) {
+    if (!Enabled()) return;
+    const uint64_t K = Detail::MixKey(8u, LogicOp, FboId, OpEnabled ? 1u : 0u);
+    if (Detail::SeenOnce(K)) {
+        Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg", "LogicOp rop=0x%02X enabled=%d prog=%u fbo=%u", LogicOp,
+                        OpEnabled ? 1 : 0, ProgId, FboId);
+    }
+}
+
+void NoteFirstFormat(const char* Kind, uint32_t Gx2Fmt, uint32_t VkFmt, uint32_t SwizzleWord, uint32_t W, uint32_t H) {
+    if (!Enabled()) return;
+    const uint64_t K = Detail::MixKey(9u, Kind ? uint8_t(Kind[0]) : 0u, (uint64_t(Gx2Fmt) << 32) | VkFmt, SwizzleWord);
+    if (Detail::SeenOnce(K)) {
+        Utils::TraceLog(Utils::LogLevel::Info, "vkdbg", "Fmt[%s] gx2=%04X vk=%u sw=(%u,%u,%u,%u) %ux%u",
+                        Kind ? Kind : "?", Gx2Fmt, VkFmt, (SwizzleWord >> 16) & 7u, (SwizzleWord >> 19) & 7u,
+                        (SwizzleWord >> 22) & 7u, (SwizzleWord >> 25) & 7u, W, H);
+    }
 }
 
 void NoteFramePresent(uint64_t Draws, uint64_t ValErrors, uint64_t ValWarnings) {
     const uint64_t Frame = Detail::PresentFrames.fetch_add(1u, std::memory_order_relaxed) + 1u;
     if (!Enabled()) return;
-    const uint64_t FrameDraws = Draws - Detail::LastDraws;
-    Detail::LastDraws = Draws;
+    const uint64_t FrameDraws = Draws - Detail::Last.Draws;
+    Detail::Last.Draws = Draws;
     const bool WasCapturing = Detail::CaptureActive.load(std::memory_order_relaxed);
     const bool NextCapture = (Frame == 120u || (Frame % 300u) == 0u);
     if (WasCapturing || NextCapture) {
@@ -158,16 +187,20 @@ void NoteFramePresent(uint64_t Draws, uint64_t ValErrors, uint64_t ValWarnings) 
         Detail::CaptureActive.store(NextCapture, std::memory_order_relaxed);
     }
     if (Frame <= 5u || (Frame % 60u) == 0u) {
+        const uint64_t Dummy = Detail::DummyTexCount.load(), Real = Detail::DummyRealCount.load();
+        const uint64_t Nv = Detail::NullVertexCount.load(), Zu = Detail::ZeroUboCount.load();
+        const uint64_t Sk = Detail::DrawSkipCount.load(), Cl = Detail::ClearCount.load();
         Utils::TraceLog(Utils::LogLevel::Info, "vkdbg",
-                        "Frame #%llu draws=%llu dummy_tex=%llu null_vtx=%llu zero_ubo=%llu skips=%llu clears=%llu "
-                        "val_err=%llu val_warn=%llu",
-                        static_cast<unsigned long long>(Frame), static_cast<unsigned long long>(FrameDraws),
-                        static_cast<unsigned long long>(Detail::DummyTexCount.load()),
-                        static_cast<unsigned long long>(Detail::NullVertexCount.load()),
-                        static_cast<unsigned long long>(Detail::ZeroUboCount.load()),
-                        static_cast<unsigned long long>(Detail::DrawSkipCount.load()),
-                        static_cast<unsigned long long>(Detail::ClearCount.load()),
-                        static_cast<unsigned long long>(ValErrors), static_cast<unsigned long long>(ValWarnings));
+                        "Frame #%llu draws=%llu dummy=%llu(+%llu,real=%llu+%llu,vs=%llu,ps=%llu) "
+                        "null_vtx=%llu(+%llu) zero_ubo=%llu(+%llu) skips=%llu(+%llu) clears=%llu(+%llu) val=%llu/%llu",
+                        Detail::Ull(Frame), Detail::Ull(FrameDraws), Detail::Ull(Dummy),
+                        Detail::Ull(Dummy - Detail::Last.Dummy), Detail::Ull(Real),
+                        Detail::Ull(Real - Detail::Last.DummyReal), Detail::Ull(Detail::DummyStg0Count.load()),
+                        Detail::Ull(Detail::DummyStg1Count.load()), Detail::Ull(Nv),
+                        Detail::Ull(Nv - Detail::Last.NullVtx), Detail::Ull(Zu), Detail::Ull(Zu - Detail::Last.ZeroUbo),
+                        Detail::Ull(Sk), Detail::Ull(Sk - Detail::Last.Skips), Detail::Ull(Cl),
+                        Detail::Ull(Cl - Detail::Last.Clears), Detail::Ull(ValErrors), Detail::Ull(ValWarnings));
+        Detail::Last = {Draws, Dummy, Real, Nv, Zu, Sk, Cl};
     }
 }
 
@@ -175,17 +208,17 @@ void NoteDrawSummary(const DrawDiagInfo& D) {
     if (!IsCaptureFrame()) return;
     std::lock_guard Lock(Detail::Mutex);
     const uint64_t Key = Detail::MixKey(
-        D.FboId, (uint64_t(D.ProgId) << 32) | (uint64_t(D.BlendMask) << 8) | D.ColorMask0,
+        D.FboId, (uint64_t(D.ProgId) << 32) | (uint64_t(D.BlendMask) << 8) | D.ColorMask0 | (uint64_t(D.LogicOp) << 16),
         (uint64_t(D.DepthTest) << 24) | (uint64_t(D.DepthWrite) << 16) | (uint64_t(D.CullFace) << 8) | D.FrontFace);
     if (!Detail::CaptureSeen.insert(Key).second || Detail::CaptureCount >= 48u) return;
     ++Detail::CaptureCount;
     Utils::TraceLog(Utils::LogLevel::Info, "vkdbg",
                     "Draw fbo=%u(cb0=%u:%04X,db=%u:%04X) prog=%u prim=%u cnt=%u vp=(%d,%d,%dx%d) sc=%d(%d,%d,%dx%d) "
-                    "ul=%d hz=%d z=(%d/%d/%u) cull=%d:%u ff=%u bl=%02X cm=%X in=%u",
+                    "ul=%d hz=%d z=(%d/%d/%u) cull=%d:%u ff=%u bl=%02X rop=%02X cm=%X in=%u",
                     D.FboId, D.Cb0Id, D.Cb0Fmt, D.DbId, D.DbFmt, D.ProgId, D.Prim, D.Count, D.VpX, D.VpY, D.VpW, D.VpH,
                     D.ScissorTest ? 1 : 0, D.ScX, D.ScY, D.ScW, D.ScH, D.ClipUpperLeft ? 1 : 0, D.HalfZ ? 1 : 0,
                     D.DepthTest ? 1 : 0, D.DepthWrite ? 1 : 0, D.DepthFunc, D.Cull ? 1 : 0, D.CullFace, D.FrontFace,
-                    D.BlendMask, D.ColorMask0, D.InputCount);
+                    D.BlendMask, D.LogicOp, D.ColorMask0, D.InputCount);
 }
 
 void NoteScanCopy(bool Gamepad, uint32_t CbAddr, uint32_t TargetId, uint32_t W, uint32_t H, uint32_t Fmt) {
@@ -206,13 +239,10 @@ void Reset() {
     Detail::CaptureSeen.clear();
     Detail::CaptureCount = 0;
     Detail::CaptureActive = false;
-    Detail::DummyTexCount = 0;
-    Detail::NullVertexCount = 0;
-    Detail::ZeroUboCount = 0;
-    Detail::DrawSkipCount = 0;
-    Detail::ClearCount = 0;
+    Detail::DummyTexCount = Detail::DummyStg0Count = Detail::DummyStg1Count = Detail::DummyRealCount = 0;
+    Detail::NullVertexCount = Detail::ZeroUboCount = Detail::DrawSkipCount = Detail::ClearCount = 0;
     Detail::PresentFrames = 0;
-    Detail::LastDraws = 0;
+    Detail::Last = {};
 }
 
 } // namespace SplatPortEngine::Renderer::Vulkan::DebugDiag

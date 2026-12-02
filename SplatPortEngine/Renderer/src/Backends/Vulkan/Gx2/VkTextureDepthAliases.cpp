@@ -61,7 +61,8 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
             Entry.CopiedSources.clear();
             Entry.CopiedDestination = Entry.Img.ContentGeneration;
         }
-        if (Entry.CopiedSources[D.Id] == D.Img.ContentGeneration) continue;
+        const auto PrevIt = Entry.CopiedSources.find(D.Id);
+        if (PrevIt != Entry.CopiedSources.end() && PrevIt->second == D.Img.ContentGeneration) continue;
         EndRendering();
         ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
         VkImageCopy Region{};

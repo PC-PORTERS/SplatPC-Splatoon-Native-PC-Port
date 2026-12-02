@@ -1,19 +1,15 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/FetchDecode.hpp"
-#include "Gx2/Perf.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
-#include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
-#include "Backends/Vulkan/VkSync.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cstring>
-#include <unordered_map>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
@@ -25,97 +21,9 @@ struct VertexAttrInput {
     uint32_t Divisor{1};
 };
 
-struct VertexKey {
-    const uint8_t* Mem{nullptr};
-    uint32_t Addr{0};
-    uint32_t Size{0};
-    bool operator==(const VertexKey& Other) const = default;
-};
-
-struct VertexKeyHash {
-    size_t operator()(const VertexKey& K) const noexcept {
-        return size_t(Utils::Avalanche64((uint64_t(K.Addr) << 32) ^ K.Size ^ uintptr_t(K.Mem)));
-    }
-};
-
-struct CachedVertexBuffer {
-    ::SplatPortEngine::Renderer::Vulkan::Buffer Buf{};
-    uint64_t Written{0};
-    uint64_t Hash{0};
-    uint64_t Epoch{0};
-    uint64_t LastUse{0};
-    uint64_t LastSerial{0};
-    bool Valid{false};
-};
-
-struct VboSlice {
-    VkBuffer Buffer{VK_NULL_HANDLE};
-    VkDeviceSize Offset{0};
-    uint32_t Size{0};
-};
-
 namespace VertexDetail {
-std::unordered_map<VertexKey, CachedVertexBuffer, VertexKeyHash> Buffers;
 ::SplatPortEngine::Renderer::Vulkan::Buffer NullVertex{};
-uint64_t VertexClock{0};
 } // namespace VertexDetail
-
-static VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Written, uint32_t Stride) {
-    const uint64_t Padding = std::max<uint64_t>(
-        16u,
-        std::min<uint64_t>(Stride, ::SplatPortEngine::Renderer::Vulkan::GetCaps().Limits.maxVertexInputBindingStride));
-    const uint64_t StorageSize = uint64_t(Size) + Padding;
-    const VertexKey Key{Mem, Addr, Size};
-    auto& B = VertexDetail::Buffers[Key];
-    B.LastUse = ++VertexDetail::VertexClock;
-
-    const bool Untracked = (Written == WriteUntracked);
-    const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
-    bool Hit = false;
-    uint64_t Content = 0;
-    if (B.Valid && B.Buf.Size >= StorageSize) {
-        if (Untracked) {
-            if ((Content = Utils::HashBytes(Mem + Addr, Size)) == B.Hash) {
-                B.Epoch = Epoch;
-                Hit = true;
-            }
-        } else {
-            Hit = Written <= B.Written;
-        }
-    }
-    if (Hit) {
-        B.LastSerial = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
-        return {B.Buf.Handle, 0, Size};
-    }
-
-    RecordPerfBytes(PerfBytes::Vertex, Size);
-    ++Counters().VertexUploads;
-    if (Untracked && !Content) Content = Utils::HashBytes(Mem + Addr, Size);
-    if (!B.Buf.Handle || B.Buf.Size < StorageSize ||
-        B.LastSerial > ::SplatPortEngine::Renderer::Vulkan::GetKnownCompletedSerial()) {
-        ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(B.Buf);
-        B.Buf = ::SplatPortEngine::Renderer::Vulkan::CreateBuffer(
-            StorageSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, ::SplatPortEngine::Renderer::Vulkan::MemoryUse::Upload);
-    }
-    if (!B.Buf.Handle || !B.Buf.Memory.Mapped) {
-        B.Valid = false;
-        return {};
-    }
-    std::memcpy(B.Buf.Memory.Mapped, Mem + Addr, Size);
-    if (B.Buf.Size > Size) std::memset(static_cast<uint8_t*>(B.Buf.Memory.Mapped) + Size, 0, size_t(B.Buf.Size - Size));
-    if (!::SplatPortEngine::Renderer::Vulkan::FlushMappedMemory(B.Buf.Memory, 0, B.Buf.Size)) {
-        B.Valid = false;
-        return {};
-    }
-    B.Valid = true;
-    B.Written = Written;
-    if (Untracked) {
-        B.Hash = Content;
-        B.Epoch = Epoch;
-    }
-    B.LastSerial = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
-    return {B.Buf.Handle, 0, Size};
-}
 
 bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* OutAttrsBytes,
                       std::array<VkBuffer, 32>& OutBuffers, std::array<VkDeviceSize, 32>& OutOffsets) {
@@ -238,8 +146,7 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
 }
 
 void ShutdownVertexBuffers() {
-    for (auto& [Key, B] : VertexDetail::Buffers) ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(B.Buf);
-    VertexDetail::Buffers.clear();
+    ResetVertexBufferCache();
     ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(VertexDetail::NullVertex);
     VertexDetail::NullVertex = {};
 }

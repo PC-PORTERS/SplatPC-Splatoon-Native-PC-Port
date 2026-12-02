@@ -87,28 +87,27 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
     const uint32_t ImgPtr = ReadDescriptorWord(Data, SurfaceOffset::Image);
     const uint32_t FirstSlice = ReadDescriptorWord(Data, TextureOffset::ViewFirstSlice);
     const uint64_t EffDepthRev = S.EffectiveDepthRevision();
-    std::vector<DepthTarget*> DepthViews;
-    if (Entry.DepthRevision != EffDepthRev || !Entry.NoDepthAlias) {
-        DepthViews = FindDepthViews(ImgPtr);
-        Entry.NoDepthAlias = DepthViews.empty();
-        Entry.DepthRevision = EffDepthRev;
-    }
+    ColorImageKey Low{};
+    Low[0] = ImgPtr;
+    auto DepthIt =
+        (Entry.DepthRevision == EffDepthRev && Entry.NoDepthAlias) ? S.DepthMap.end() : S.DepthMap.lower_bound(Low);
+    const bool HasDepthAlias = (DepthIt != S.DepthMap.end() && DepthIt->first[0] == ImgPtr);
+    Entry.NoDepthAlias = !HasDepthAlias;
+    Entry.DepthRevision = EffDepthRev;
 
-    if ((Target == TexTarget::Texture2D || (Target == TexTarget::Texture2DArray && Layers == 1u)) &&
-        !DepthViews.empty()) {
-        for (DepthTarget* D : DepthViews) {
-            const auto It =
-                std::find_if(S.DepthMap.begin(), S.DepthMap.end(), [D](const auto& P) { return &P.second == D; });
-            if (It == S.DepthMap.end() || !TextureViewMatches(It->first, Data)) continue;
-            if (const auto CIt = S.CbMap.find(It->first);
-                CIt != S.CbMap.end() && CIt->second.Img.ContentGeneration > D->Img.ContentGeneration) {
+    if ((Target == TexTarget::Texture2D || (Target == TexTarget::Texture2DArray && Layers == 1u)) && HasDepthAlias) {
+        for (; DepthIt != S.DepthMap.end() && DepthIt->first[0] == ImgPtr; ++DepthIt) {
+            if (!TextureViewMatches(DepthIt->first, Data)) continue;
+            auto& D = const_cast<DepthTarget&>(DepthIt->second);
+            if (const auto CIt = S.CbMap.find(DepthIt->first);
+                CIt != S.CbMap.end() && CIt->second.Img.ContentGeneration > D.Img.ContentGeneration) {
                 continue;
             }
-            TexObject* Sampled = &D->Tex;
+            TexObject* Sampled = &D.Tex;
             if (Target == TexTarget::Texture2DArray) {
-                auto& View = S.DepthViews[{D->Id, uint32_t(Target), Word4}];
+                auto& View = S.DepthViews[{D.Id, uint32_t(Target), Word4}];
                 if (!View.Id) {
-                    View = D->Tex;
+                    View = D.Tex;
                     View.Id = S.NextObjectId++;
                     View.Target = Target;
                     View.Layers = 1u;
@@ -121,14 +120,12 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
         }
     }
 
-    if (Target == TexTarget::Texture2DArray && !DepthViews.empty() &&
+    if (Target == TexTarget::Texture2DArray && HasDepthAlias &&
         TryBindDepthArrayAlias(Entry, Slot, Data, ImgPtr, FirstSlice, W, H, Layers, MipLevels, Fmt, Word4)) {
         return true;
     }
 
     const uint64_t EffColorRev = S.EffectiveColorRevision();
-    ColorImageKey Low{};
-    Low[0] = ImgPtr;
     auto ColorIt =
         (Entry.ColorRevision == EffColorRev && Entry.NoColorAlias) ? S.CbMap.end() : S.CbMap.lower_bound(Low);
     const bool HasColorAlias = (ColorIt != S.CbMap.end() && ColorIt->first[0] == ImgPtr);
@@ -154,7 +151,8 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
                     Entry.CopiedSources.clear();
                     Entry.CopiedDestination = Entry.Img.ContentGeneration;
                 }
-                if (Entry.CopiedSources[Cb.Id] != Cb.Img.ContentGeneration) {
+                const auto PrevIt = Entry.CopiedSources.find(Cb.Id);
+                if (PrevIt == Entry.CopiedSources.end() || PrevIt->second != Cb.Img.ContentGeneration) {
                     CopyCompressedTargetBlocks(Cb, Entry.Img, W, H, Compressed.Block);
                     Entry.CopiedDestination = Entry.Img.ContentGeneration;
                     Entry.CopiedSources[Cb.Id] = Cb.Img.ContentGeneration;

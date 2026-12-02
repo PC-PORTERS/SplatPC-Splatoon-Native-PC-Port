@@ -7,8 +7,10 @@
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 
+#include "Backends/Vulkan/VkSync.hpp"
+
+#include <array>
 #include <cstring>
-#include <immintrin.h>
 #include <unordered_map>
 #include <vector>
 
@@ -35,105 +37,21 @@ struct CachedIndices {
     uint64_t Written{0};
     uint64_t Hash{0};
     uint64_t Epoch{0};
+    uint64_t ReservedSerial{0};
 };
 
 namespace IndexDetail {
+struct IdxMruSlot {
+    IndexSpanKey Key{};
+    CachedIndices* Entry{nullptr};
+};
+
 std::unordered_map<IndexSpanKey, CachedIndices, IndexSpanKeyHash> Spans;
+std::array<IdxMruSlot, 16> Mru{};
+IndexSpanKey LastKey{};
+CachedIndices* LastEntry{nullptr};
 uint64_t Chunk{0};
-
-static uint32_t ReadGuestIndex(const uint8_t* Ptr, bool IsU32, bool NeedSwap) {
-    if (IsU32) {
-        return NeedSwap
-                   ? (uint32_t(Ptr[0]) << 24) | (uint32_t(Ptr[1]) << 16) | (uint32_t(Ptr[2]) << 8) | Ptr[3]
-                   : uint32_t(Ptr[0]) | (uint32_t(Ptr[1]) << 8) | (uint32_t(Ptr[2]) << 16) | (uint32_t(Ptr[3]) << 24);
-    }
-    return NeedSwap ? (uint32_t(Ptr[0]) << 8) | Ptr[1] : uint32_t(Ptr[0]) | (uint32_t(Ptr[1]) << 8);
-}
-
-static bool ExpandIndices(const uint8_t* Src, uint32_t Count, bool IsU32, bool NeedSwap, unsigned Mode,
-                          VkPrimitiveTopology Topology, bool RestartOn, uint32_t Restart, std::vector<uint32_t>& Out,
-                          bool& OutVkRestart) {
-    Out.clear();
-    Out.reserve(Count + 8u);
-    const size_t Step = IsU32 ? 4u : 2u;
-    if (Mode == 0x13u || Mode == 0x14u) {
-        const bool Strip = (Mode == 0x14u);
-        std::vector<uint32_t> Segment;
-        auto Emit = [&] {
-            for (size_t I = 0u; I + 3u < Segment.size(); I += (Strip ? 2u : 4u)) {
-                const uint32_t A = Segment[I], B = Segment[I + 1u], C = Segment[I + 2u], D = Segment[I + 3u];
-                if (Strip)
-                    Out.insert(Out.end(), {A, B, D, C});
-                else
-                    Out.insert(Out.end(), {A, B, C, D});
-            }
-            Segment.clear();
-        };
-        for (uint32_t I = 0u; I < Count; ++I) {
-            const uint32_t V = ReadGuestIndex(Src + I * Step, IsU32, NeedSwap);
-            if (RestartOn && V == Restart)
-                Emit();
-            else
-                Segment.push_back(V);
-        }
-        Emit();
-        OutVkRestart = false;
-    } else {
-        const bool VkRestart = RestartOn && (!Internal::IsListTopology(Topology) ||
-                                             ::SplatPortEngine::Renderer::Vulkan::GetCaps().ListRestart);
-        uint32_t First = UINT32_MAX;
-        bool SegmentOpen = false;
-        for (uint32_t I = 0u; I < Count; ++I) {
-            const uint32_t V = ReadGuestIndex(Src + I * Step, IsU32, NeedSwap);
-            if (RestartOn && V == Restart) {
-                if (Mode == 0x0Du && SegmentOpen && First != UINT32_MAX) Out.push_back(First);
-                SegmentOpen = false;
-                First = UINT32_MAX;
-                if (VkRestart) Out.push_back(0xFFFFFFFFu);
-                continue;
-            }
-            if (!SegmentOpen) {
-                First = V;
-                SegmentOpen = true;
-            }
-            Out.push_back(V);
-        }
-        if (Mode == 0x0Du && SegmentOpen && First != UINT32_MAX) Out.push_back(First);
-        OutVkRestart = VkRestart;
-    }
-    return !Out.empty();
-}
 } // namespace IndexDetail
-
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((target("ssse3")))
-#endif
-static void
-CopySwappedIndices(uint8_t* Dst, const uint8_t* Src, uint32_t Count, bool IsU32) {
-    const size_t Bytes = size_t(Count) * (IsU32 ? 4u : 2u);
-    size_t I = 0;
-#if defined(__x86_64__)
-    if (__builtin_cpu_supports("ssse3") != 0) {
-        const __m128i Order = IsU32 ? _mm_setr_epi8(3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12)
-                                    : _mm_setr_epi8(1, 0, 3, 2, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14);
-        for (; I + 16u <= Bytes; I += 16u) {
-            _mm_storeu_si128(reinterpret_cast<__m128i*>(Dst + I),
-                             _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(Src + I)), Order));
-        }
-    }
-#endif
-    for (; I < Bytes; I += (IsU32 ? 4u : 2u)) {
-        if (IsU32) {
-            Dst[I] = Src[I + 3];
-            Dst[I + 1] = Src[I + 2];
-            Dst[I + 2] = Src[I + 1];
-            Dst[I + 3] = Src[I];
-        } else {
-            Dst[I] = Src[I + 1];
-            Dst[I + 1] = Src[I];
-        }
-    }
-}
 
 void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t IdxGuestAddr, uint32_t FirstVertex,
                  uint8_t* Mem, uint32_t Instances, uint32_t FirstInstance) {
@@ -168,39 +86,72 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
     Internal::IndexStream Stream{};
     Stream.Indexed = true;
     if (Direct) {
+        namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
         Stream.Count = Count;
         Stream.Type = IsU32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
         Stream.Restart = RestartOn;
         const IndexSpanKey Key{Mem, (uint64_t(IdxGuestAddr) << 32) | IdxBytes, IndexType};
         const uint64_t Written = WriteGeneration(Mem, IdxGuestAddr, IdxBytes);
         const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
-        auto It = IndexDetail::Spans.find(Key);
+        const uint64_t Serial = Vk::GetRecordingSerial();
+        const size_t MruIdx = (Key.Range ^ (Key.Range >> 16) ^ (Key.Range >> 32) ^ (uintptr_t(Mem) >> 4)) & 15u;
+        CachedIndices* Cached = nullptr;
+        if (IndexDetail::Mru[MruIdx].Entry && IndexDetail::Mru[MruIdx].Key == Key) {
+            Cached = IndexDetail::Mru[MruIdx].Entry;
+        } else if (IndexDetail::LastEntry && IndexDetail::LastKey == Key) {
+            Cached = IndexDetail::LastEntry;
+            IndexDetail::Mru[MruIdx] = {Key, Cached};
+        } else if (const auto It = IndexDetail::Spans.find(Key); It != IndexDetail::Spans.end()) {
+            Cached = &It->second;
+            IndexDetail::LastKey = Key;
+            IndexDetail::LastEntry = Cached;
+            IndexDetail::Mru[MruIdx] = {Key, Cached};
+        }
         const bool Untracked = (Written == WriteUntracked);
+        bool HasHash = false;
         uint64_t Hash = 0;
-        const bool Hit = It != IndexDetail::Spans.end() &&
-                         ::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(It->second.Span) &&
-                         (Untracked ? ((Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes)) == It->second.Hash)
-                                    : (Written <= It->second.Written));
+        bool Hit = false;
+        if (Cached && (Cached->ReservedSerial == Serial || Vk::KeepUploadSpanAlive(Cached->Span))) {
+            if (!Untracked) {
+                Hit = (Written <= Cached->Written);
+            } else if (Cached->Epoch == Epoch) {
+                Hit = true;
+            } else {
+                Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes);
+                HasHash = true;
+                if (Hash == Cached->Hash) {
+                    Cached->Epoch = Epoch;
+                    Hit = true;
+                }
+            }
+        }
         if (Hit) {
-            Stream.Span = It->second.Span;
-            It->second.Epoch = Epoch;
+            Stream.Span = Cached->Span;
+            Cached->ReservedSerial = Serial;
         } else {
-            Stream.Span = ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(IdxBytes, 16);
+            Stream.Span = Vk::AllocateUpload(IdxBytes, 16);
             if (!Stream.Span.Data) return;
             RecordPerfBytes(PerfBytes::Index, IdxBytes);
             if (NeedSwap)
-                CopySwappedIndices(Stream.Span.Data, Mem + IdxGuestAddr, Count, IsU32);
+                Internal::CopySwappedIndices(Stream.Span.Data, Mem + IdxGuestAddr, Count, IsU32);
             else
                 std::memcpy(Stream.Span.Data, Mem + IdxGuestAddr, IdxBytes);
             if (Stream.Span.ChunkId) {
                 if (IndexDetail::Chunk != Stream.Span.ChunkId) {
-                    std::erase_if(IndexDetail::Spans, [](const auto& Item) {
-                        return !::SplatPortEngine::Renderer::Vulkan::IsUploadSpanResident(Item.second.Span);
-                    });
+                    std::erase_if(IndexDetail::Spans,
+                                  [](const auto& Item) { return !Vk::IsUploadSpanResident(Item.second.Span); });
                     IndexDetail::Chunk = Stream.Span.ChunkId;
+                    IndexDetail::Mru.fill({});
+                    IndexDetail::LastKey = {};
+                    IndexDetail::LastEntry = nullptr;
+                    Cached = nullptr;
                 }
-                if (Untracked && !Hash) Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes);
-                IndexDetail::Spans[Key] = {Stream.Span, Written, Hash, Epoch};
+                if (!Cached) Cached = &IndexDetail::Spans[Key];
+                if (Untracked && !HasHash) Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes);
+                *Cached = {Stream.Span, Written, Hash, Epoch, Serial};
+                IndexDetail::LastKey = Key;
+                IndexDetail::LastEntry = Cached;
+                IndexDetail::Mru[MruIdx] = {Key, Cached};
             }
         }
         IssueDrawProgram(Internal::ResolveActiveProgram(Mem), Mem, PrimType, Count, FirstVertex, Stream);
@@ -208,8 +159,8 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
     }
 
     std::vector<uint32_t> Expanded;
-    if (!IndexDetail::ExpandIndices(Mem + IdxGuestAddr, Count, IsU32, NeedSwap, Mode, Topology, RestartOn, Restart,
-                                    Expanded, Stream.Restart)) {
+    if (!Internal::ExpandPrimitiveIndices(Mem + IdxGuestAddr, Count, IsU32, NeedSwap, Mode, Topology, RestartOn,
+                                          Restart, Expanded, Stream.Restart)) {
         return;
     }
     Stream.Count = uint32_t(Expanded.size());
@@ -223,6 +174,9 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
 
 void ResetIndexedCache() {
     IndexDetail::Spans.clear();
+    IndexDetail::Mru.fill({});
+    IndexDetail::LastKey = {};
+    IndexDetail::LastEntry = nullptr;
     IndexDetail::Chunk = 0;
 }
 

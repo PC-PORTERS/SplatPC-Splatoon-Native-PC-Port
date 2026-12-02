@@ -1,5 +1,6 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkTextureViewFormat.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
@@ -11,20 +12,21 @@
 #include <vector>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
+namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
 
 void ResetSamplerMruCache();
 
 namespace TexViewDetail {
 
 struct DummyEntry {
-    ::SplatPortEngine::Renderer::Vulkan::Image Img{};
+    Vk::Image Img{};
     TexObject Tex{};
     bool Ready{false};
 };
 
 struct ShadowCopyEntry {
-    ::SplatPortEngine::Renderer::Vulkan::Image Img{};
-    ::SplatPortEngine::Renderer::Vulkan::Buffer Staging{};
+    Vk::Image Img{};
+    Vk::Buffer Staging{};
     TexObject Tex{};
     uint64_t SourceGeneration{~0ull};
 };
@@ -68,7 +70,7 @@ static VkFormat IntegerViewFormat(VkFormat F, bool Sint) {
 TexObject* DummyTexture(uint32_t Dim, bool Integer, bool Sint, bool Shadow) {
     auto& D = TexViewDetail::Dummies[{Dim, uint32_t(Integer), uint32_t(Sint), uint32_t(Shadow)}];
     if (!D.Ready) {
-        ::SplatPortEngine::Renderer::Vulkan::ImageDesc Desc{};
+        Vk::ImageDesc Desc{};
         Desc.Type = (Dim == 1u) ? VK_IMAGE_TYPE_1D : (Dim == 5u) ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
         Desc.Format = Shadow    ? VK_FORMAT_D32_SFLOAT
                       : Integer ? (Sint ? VK_FORMAT_R32G32B32A32_SINT : VK_FORMAT_R32G32B32A32_UINT)
@@ -77,7 +79,7 @@ TexObject* DummyTexture(uint32_t Dim, bool Integer, bool Sint, bool Shadow) {
         Desc.Layers = (Dim == 4u) ? 6u : 1u;
         Desc.Usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         if (Dim == 4u) Desc.Flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
-        if (::SplatPortEngine::Renderer::Vulkan::CreateImage(D.Img, Desc)) {
+        if (Vk::CreateImage(D.Img, Desc)) {
             if (Shadow)
                 ClearImageDepth(D.Img, 0.0f, 0);
             else {
@@ -121,22 +123,22 @@ TexObject* EnsureShadowDepthCopy(TexObject& Source) {
     if (!Entry.Img.Handle || Entry.Img.Desc.Width != Src.Desc.Width || Entry.Img.Desc.Height != Src.Desc.Height ||
         Entry.Img.Desc.Layers != Src.Desc.Layers || Entry.Img.Desc.Levels != Src.Desc.Levels ||
         Entry.Img.Desc.Type != Src.Desc.Type || Entry.Img.Desc.Format != DstFmt) {
-        ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Entry.Img);
-        ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(Entry.Staging);
-        ::SplatPortEngine::Renderer::Vulkan::ImageDesc Desc = Src.Desc;
+        Vk::DestroyImage(Entry.Img);
+        Vk::DestroyBuffer(Entry.Staging);
+        Vk::ImageDesc Desc = Src.Desc;
         Desc.Format = DstFmt;
         Desc.Flags &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         Desc.Usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if (!::SplatPortEngine::Renderer::Vulkan::CreateImage(Entry.Img, Desc)) return nullptr;
+        if (!Vk::CreateImage(Entry.Img, Desc)) return nullptr;
         VkDeviceSize TotalBytes = 0;
         for (uint32_t L = 0; L < Src.Desc.Levels; ++L)
             TotalBytes += VkDeviceSize(std::max(1u, Src.Desc.Width >> L)) * std::max(1u, Src.Desc.Height >> L) *
                           Src.Desc.Layers * Bpp;
-        Entry.Staging = ::SplatPortEngine::Renderer::Vulkan::CreateBuffer(
-            TotalBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            ::SplatPortEngine::Renderer::Vulkan::MemoryUse::DeviceLocal);
+        Entry.Staging =
+            Vk::CreateBuffer(TotalBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                             Vk::MemoryUse::DeviceLocal);
         if (!Entry.Staging.Handle) {
-            ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Entry.Img);
+            Vk::DestroyImage(Entry.Img);
             return nullptr;
         }
         Entry.SourceGeneration = ~0ull;
@@ -154,31 +156,25 @@ TexObject* EnsureShadowDepthCopy(TexObject& Source) {
     Entry.Tex.Integer = Entry.Tex.Compressed = false;
     if (Entry.SourceGeneration != Src.ContentGeneration) {
         EndRendering();
-        VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+        VkCommandBuffer Cb = Vk::GetCommandBuffer();
+        Vk::BarrierIfDirty();
         std::vector<VkBufferImageCopy> Regions;
         VkDeviceSize Off = 0;
         for (uint32_t L = 0; L < Src.Desc.Levels; ++L) {
             const uint32_t W = std::max(1u, Src.Desc.Width >> L), H = std::max(1u, Src.Desc.Height >> L);
-            VkBufferImageCopy R{};
-            R.bufferOffset = Off;
-            R.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, L, 0, Src.Desc.Layers};
-            R.imageExtent = {W, H, 1};
-            Regions.push_back(R);
+            Regions.push_back({Off, 0u, 0u, {VK_IMAGE_ASPECT_COLOR_BIT, L, 0u, Src.Desc.Layers}, {}, {W, H, 1u}});
             Off += VkDeviceSize(W) * H * Src.Desc.Layers * Bpp;
         }
         vkCmdCopyImageToBuffer(Cb, Src.Handle, VK_IMAGE_LAYOUT_GENERAL, Entry.Staging.Handle, uint32_t(Regions.size()),
                                Regions.data());
-        VkMemoryBarrier Barrier{};
-        Barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-        Barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        Barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        VkMemoryBarrier Barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                VK_ACCESS_TRANSFER_READ_BIT};
         vkCmdPipelineBarrier(Cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &Barrier, 0,
                              nullptr, 0, nullptr);
         for (auto& R : Regions) R.imageSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
         vkCmdCopyBufferToImage(Cb, Entry.Staging.Handle, Entry.Img.Handle, VK_IMAGE_LAYOUT_GENERAL,
                                uint32_t(Regions.size()), Regions.data());
-        ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Entry.Img);
+        Vk::NoteImageGpuWrite(Entry.Img);
         Entry.SourceGeneration = Src.ContentGeneration;
     }
     return &Entry.Tex;
@@ -221,7 +217,9 @@ VkImageView TextureObjectView(TexObject& Tex, uint32_t Dim, bool IntegerSampler,
                  TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 19) & 7u)),
                  TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 22) & 7u)),
                  TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 25) & 7u))};
-    const VkImageView View = ::SplatPortEngine::Renderer::Vulkan::GetImageView(*Tex.ImagePtr, V);
+    Vk::DebugDiag::NoteFirstFormat("TexView", Tex.Gx2Format, uint32_t(V.Format), Tex.Swizzle, Tex.ImagePtr->Desc.Width,
+                                   Tex.ImagePtr->Desc.Height);
+    const VkImageView View = Vk::GetImageView(*Tex.ImagePtr, V);
     Tex.CachedView = View;
     Tex.CachedImageSerial = ImgSerial;
     Tex.CachedGx2Format = Tex.Gx2Format;
@@ -236,11 +234,11 @@ VkImageView TextureObjectView(TexObject& Tex, uint32_t Dim, bool IntegerSampler,
 }
 
 void ShutdownTexViewsAndSamplers() {
-    for (auto& [Key, D] : TexViewDetail::Dummies) ::SplatPortEngine::Renderer::Vulkan::DestroyImage(D.Img);
+    for (auto& [Key, D] : TexViewDetail::Dummies) Vk::DestroyImage(D.Img);
     TexViewDetail::Dummies.clear();
     for (auto& [Id, C] : TexViewDetail::ShadowCopies) {
-        ::SplatPortEngine::Renderer::Vulkan::DestroyImage(C.Img);
-        ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(C.Staging);
+        Vk::DestroyImage(C.Img);
+        Vk::DestroyBuffer(C.Staging);
     }
     TexViewDetail::ShadowCopies.clear();
     ResetSamplerMruCache();

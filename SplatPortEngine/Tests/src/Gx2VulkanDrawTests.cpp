@@ -39,36 +39,35 @@ void WriteLeF32(std::vector<uint8_t>& Mem, uint32_t Addr, float Value) {
 }
 
 void InitSurfaceDesc(std::vector<uint8_t>& Mem, uint32_t Addr, uint32_t ImageAddr, uint32_t W, uint32_t H,
-                     uint32_t TileMode) {
-    using namespace Renderer::Gx2;
-    using namespace Renderer::Gx2::SurfaceOffset;
-    using namespace Renderer::Gx2::ColorBufferOffset;
-    SurfaceDesc Sd{};
+                     uint32_t SurfaceTileMode) {
+    namespace Surf = Renderer::Gx2::SurfaceOffset;
+    namespace Cb = Renderer::Gx2::ColorBufferOffset;
+    Renderer::Gx2::SurfaceDesc Sd{};
     Sd.Dim = 1u;
     Sd.Width = W;
     Sd.Height = H;
     Sd.Depth = 1u;
     Sd.Levels = 1u;
-    Sd.Format = SurfaceFormat::UnormR8G8B8A8;
+    Sd.Format = Renderer::Gx2::SurfaceFormat::UnormR8G8B8A8;
     Sd.Use = 2u;
-    Sd.TileMode = TileMode;
-    const auto Layout = CalcSurfaceLayout(Sd);
+    Sd.TileMode = SurfaceTileMode;
+    const auto Layout = Renderer::Gx2::CalcSurfaceLayout(Sd);
     REQUIRE(Layout.has_value());
-    WriteBe32(Mem, Addr + Dim, 1u);
-    WriteBe32(Mem, Addr + Width, W);
-    WriteBe32(Mem, Addr + Height, H);
-    WriteBe32(Mem, Addr + Depth, 1u);
-    WriteBe32(Mem, Addr + MipLevels, 1u);
-    WriteBe32(Mem, Addr + Format, SurfaceFormat::UnormR8G8B8A8);
-    WriteBe32(Mem, Addr + Aa, 0u);
-    WriteBe32(Mem, Addr + Use, 2u);
-    WriteBe32(Mem, Addr + ImageSize, TileMode == 16u ? (W * H * 4u) : Layout->ImageSize);
-    WriteBe32(Mem, Addr + Image, ImageAddr);
-    WriteBe32(Mem, Addr + TileMode, TileMode == 16u ? 16u : Layout->TileMode);
-    WriteBe32(Mem, Addr + Pitch, TileMode == 16u ? W : Layout->Pitch);
-    WriteBe32(Mem, Addr + ViewMip, 0u);
-    WriteBe32(Mem, Addr + ViewFirstSlice, 0u);
-    WriteBe32(Mem, Addr + ViewNumSlices, 1u);
+    WriteBe32(Mem, Addr + Surf::Dim, 1u);
+    WriteBe32(Mem, Addr + Surf::Width, W);
+    WriteBe32(Mem, Addr + Surf::Height, H);
+    WriteBe32(Mem, Addr + Surf::Depth, 1u);
+    WriteBe32(Mem, Addr + Surf::MipLevels, 1u);
+    WriteBe32(Mem, Addr + Surf::Format, Renderer::Gx2::SurfaceFormat::UnormR8G8B8A8);
+    WriteBe32(Mem, Addr + Surf::Aa, 0u);
+    WriteBe32(Mem, Addr + Surf::Use, 2u);
+    WriteBe32(Mem, Addr + Surf::ImageSize, SurfaceTileMode == 16u ? (W * H * 4u) : Layout->ImageSize);
+    WriteBe32(Mem, Addr + Surf::Image, ImageAddr);
+    WriteBe32(Mem, Addr + Surf::TileMode, SurfaceTileMode == 16u ? 16u : Layout->TileMode);
+    WriteBe32(Mem, Addr + Surf::Pitch, SurfaceTileMode == 16u ? W : Layout->Pitch);
+    WriteBe32(Mem, Addr + Cb::ViewMip, 0u);
+    WriteBe32(Mem, Addr + Cb::ViewFirstSlice, 0u);
+    WriteBe32(Mem, Addr + Cb::ViewNumSlices, 1u);
 }
 
 // VS: reads R1 (SQ_VTX_SEMANTIC_0 = 1) -> EXPORT_DONE POS0 = R1.xyzw.
@@ -160,13 +159,6 @@ TEST_CASE("Vulkan GX2 clears and draws real shaders with VBO and UBO readback", 
     SetTargetChannelMasks(0xFFFFFFFFu);
 
     auto Cleared = ReadBackPixel(Mem, CbAddr, DstSurfAddr, DstImgAddr);
-    INFO("CbMap size=" << Internal::State().CbMap.size()
-                       << " DstTile=" << Runtime::Read32(Mem.data(), DstSurfAddr + 0x2Cu)
-                       << " DstPitch=" << Runtime::Read32(Mem.data(), DstSurfAddr + 0x30u)
-                       << " DstImgSz=" << Runtime::Read32(Mem.data(), DstSurfAddr + 0x20u));
-    size_t NonZeroDst = 0u;
-    for (uint32_t I = 0u; I < 4096u; ++I) NonZeroDst += Mem[DstImgAddr + I] != 0u;
-    INFO("NonZeroDst=" << NonZeroDst);
     REQUIRE(Cleared == std::array<uint8_t, 4>{64u, 128u, 191u, 255u});
 
     // ClearColor ignores ColorWrite == false on the bound attachment.

@@ -6,6 +6,7 @@
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
+#include <array>
 #include <cstring>
 #include <unordered_map>
 
@@ -30,12 +31,22 @@ struct CachedUboSpan {
     ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span{};
     uint64_t Written{0};
     uint64_t Hash{0};
+    uint64_t ReservedSerial{0};
+    uint64_t VerifiedBatch{0};
     uint64_t Epoch{0};
     bool Valid{false};
 };
 
 namespace UboCacheDetail {
+struct UboMruSlot {
+    UniformSpanKey Key{};
+    CachedUboSpan* Entry{nullptr};
+};
+
 std::unordered_map<UniformSpanKey, CachedUboSpan, UniformSpanKeyHash> Spans;
+std::array<UboMruSlot, 64> Mru{};
+UniformSpanKey LastKey{};
+CachedUboSpan* LastEntry{nullptr};
 uint64_t Chunk{0};
 } // namespace UboCacheDetail
 
@@ -58,7 +69,7 @@ uint64_t Chunk{0};
     }
     if (HitSlot >= 0) {
         auto& Slot = Slots[size_t(HitSlot)];
-        if (Slot.ReservedSerial != Serial || !::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(Slot.Span)) {
+        if (Slot.ReservedSerial != Serial) {
             if (!::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(Slot.Span)) {
                 Slot.Span = ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(BlockSize, Align);
                 if (!Slot.Span.Data) return {};
@@ -95,46 +106,93 @@ uint64_t Chunk{0};
         return Span;
     }
 
+    namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
     const UniformSpanKey Key{Mem, Addr, Size, Bytes};
     const uint64_t Written = WriteGeneration(Mem, Addr, Size);
     const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
-    auto& Cached = UboCacheDetail::Spans[Key];
     const bool Untracked = (Written == WriteUntracked);
-    uint64_t Hash = 0;
-    const bool Resident = Cached.Valid && ::SplatPortEngine::Renderer::Vulkan::IsUploadSpanResident(Cached.Span);
-    if (Resident &&
-        (Untracked ? ((Hash = Utils::HashBytes(Mem + Addr, Size)) == Cached.Hash) : (Written <= Cached.Written))) {
-        ::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(Cached.Span);
-        Cached.Epoch = Epoch;
-        return Cached.Span;
+    const uint64_t Serial = Vk::GetRecordingSerial();
+    const uint64_t BatchId = (Untracked && !HasPendingStreamouts()) ? WriteWatchBatchId() : 0u;
+    const size_t MruIdx =
+        (uint64_t(Addr) ^ (uint64_t(Size) << 7) ^ (uint64_t(Bytes) << 17) ^ (uintptr_t(Mem) >> 4)) & 63u;
+
+    CachedUboSpan* Cached = nullptr;
+    if (UboCacheDetail::Mru[MruIdx].Entry && UboCacheDetail::Mru[MruIdx].Key == Key) {
+        Cached = UboCacheDetail::Mru[MruIdx].Entry;
+    } else if (UboCacheDetail::LastEntry && UboCacheDetail::LastKey == Key) {
+        Cached = UboCacheDetail::LastEntry;
+        UboCacheDetail::Mru[MruIdx] = {Key, Cached};
+    } else if (const auto It = UboCacheDetail::Spans.find(Key); It != UboCacheDetail::Spans.end()) {
+        Cached = &It->second;
+        UboCacheDetail::LastKey = Key;
+        UboCacheDetail::LastEntry = Cached;
+        UboCacheDetail::Mru[MruIdx] = {Key, Cached};
     }
 
-    const ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span =
-        ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(Bytes, Align);
+    bool Unchanged = false;
+    bool HasHash = false;
+    uint64_t Hash = 0;
+    if (Cached && Cached->Valid) {
+        if (!Untracked) {
+            Unchanged = (Written <= Cached->Written);
+        } else if (BatchId != 0u && Cached->VerifiedBatch == BatchId) {
+            Unchanged = true;
+            HasHash = true;
+            Hash = Cached->Hash;
+        } else {
+            Hash = Utils::HashBytes(Mem + Addr, Size);
+            HasHash = true;
+            if (Hash == Cached->Hash) {
+                Unchanged = true;
+                Cached->VerifiedBatch = BatchId;
+            }
+        }
+        if (Unchanged && (Cached->ReservedSerial == Serial || Vk::KeepUploadSpanAlive(Cached->Span))) {
+            Cached->ReservedSerial = Serial;
+            Cached->Epoch = Epoch;
+            return Cached->Span;
+        }
+    }
+
+    const Vk::UploadSpan Span = Vk::AllocateUpload(Bytes, Align);
     if (!Span.Data) return {};
-    RecordPerfBytes(PerfBytes::UniformBlock, Size);
-    ++Counters().UniformBufferUploads;
+    if (!Unchanged) {
+        RecordPerfBytes(PerfBytes::UniformBlock, Size);
+        ++Counters().UniformBufferUploads;
+    }
     std::memcpy(Span.Data, Mem + Addr, Size);
     if (Bytes > Size) std::memset(Span.Data + Size, 0, Bytes - Size);
     if (Span.ChunkId) {
         if (UboCacheDetail::Chunk != Span.ChunkId) {
-            std::erase_if(UboCacheDetail::Spans, [](const auto& Item) {
-                return !::SplatPortEngine::Renderer::Vulkan::IsUploadSpanResident(Item.second.Span);
-            });
+            std::erase_if(UboCacheDetail::Spans,
+                          [](const auto& Item) { return !Vk::IsUploadSpanResident(Item.second.Span); });
             UboCacheDetail::Chunk = Span.ChunkId;
+            UboCacheDetail::Mru.fill({});
+            UboCacheDetail::LastKey = {};
+            UboCacheDetail::LastEntry = nullptr;
+            Cached = nullptr;
         }
-        auto& Updated = UboCacheDetail::Spans[Key];
-        Updated.Span = Span;
-        Updated.Written = Written;
-        Updated.Hash = (Untracked && !Hash) ? Utils::HashBytes(Mem + Addr, Size) : Hash;
-        Updated.Epoch = Epoch;
-        Updated.Valid = true;
+        if (!Cached) Cached = &UboCacheDetail::Spans[Key];
+        if (Untracked && !HasHash) Hash = Utils::HashBytes(Mem + Addr, Size);
+        Cached->Span = Span;
+        Cached->Written = Written;
+        Cached->Hash = Hash;
+        Cached->ReservedSerial = Serial;
+        Cached->VerifiedBatch = BatchId;
+        Cached->Epoch = Epoch;
+        Cached->Valid = true;
+        UboCacheDetail::LastKey = Key;
+        UboCacheDetail::LastEntry = Cached;
+        UboCacheDetail::Mru[MruIdx] = {Key, Cached};
     }
     return Span;
 }
 
 void ResetUniformSpanCache() {
     UboCacheDetail::Spans.clear();
+    UboCacheDetail::Mru.fill({});
+    UboCacheDetail::LastKey = {};
+    UboCacheDetail::LastEntry = nullptr;
     UboCacheDetail::Chunk = 0;
 }
 

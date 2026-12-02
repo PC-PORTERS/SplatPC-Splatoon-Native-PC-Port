@@ -76,7 +76,6 @@ void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_
     const auto Layout = CalcSurfaceLayout(Sd);
     if (Layout) {
         D.SurfaceHeight = Layout->PaddedHeight;
-        if (D.TileMode == 0u) D.TileMode = Layout->LevelTile[0];
         if (D.Pitch < D.Width) D.Pitch = Layout->LevelPitch[0];
     }
 
@@ -121,16 +120,9 @@ void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_
         ClearImageColor(Entry.Img, VkClearColorValue{});
     }
 
-    const uint32_t RawMipPtr = ReadDescriptorWord(Data, SurfaceOffset::Mipmaps);
+    const uint32_t MipPtr = ReadDescriptorWord(Data, SurfaceOffset::Mipmaps);
     const uint32_t MipBytes = ReadDescriptorWord(Data, SurfaceOffset::MipmapSize);
-    const uint32_t BaseTile = D.TileMode;
-    uint32_t MipPtr = RawMipPtr;
-    uint32_t MipSwizzle = Layout ? Layout->Swizzle : D.Swizzle;
-    if (BaseTile >= 4u && BaseTile <= 15u && Layout && MipLevels > 1u && Layout->LevelTile[1] >= 4u &&
-        Layout->LevelTile[1] <= 15u) {
-        MipSwizzle = RawMipPtr & 0x700u;
-        MipPtr &= ~0x700u;
-    }
+    const uint32_t MipSwizzle = D.Swizzle;
     uint32_t UploadedLevels = 1u;
     for (uint32_t Level = 1u; Level < MipLevels && !Vf.Depth; ++Level) {
         uint32_t Offset = (Level == 1u) ? 0u : ReadDescriptorWord(Data, SurfaceOffset::MipOffsets + 4u * (Level - 1u));

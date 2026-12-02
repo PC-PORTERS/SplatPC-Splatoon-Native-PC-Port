@@ -129,7 +129,6 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
                                                                          S.CurrentFboId);
             return Any;
         }
-        if (Sd.ReadsActiveAttachment) Internal::EndRendering();
         if (!Internal::EnsureRendering(StreamoutOnly)) return Any;
         Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
         if (Internal::CurrentDynamicSerial() != ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial())
@@ -174,37 +173,9 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
             if (S.Framebuffer.Depth && ((S.Raster.DepthTest && S.Raster.DepthWrite) || S.Raster.StencilTest))
                 ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.Framebuffer.Depth->Img);
         }
-        if (::SplatPortEngine::Renderer::Vulkan::DebugDiag::IsCaptureFrame()) {
-            const auto* Cb0 = S.Framebuffer.Colors[0];
-            const auto* Db = S.Framebuffer.Depth;
-            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSummary({S.CurrentFboId,
-                                                                             Cb0 ? Cb0->Id : 0u,
-                                                                             Cb0 ? Cb0->Gx2Format : 0u,
-                                                                             Db ? Db->Id : 0u,
-                                                                             Db ? Db->Gx2Format : 0u,
-                                                                             Prog->Id,
-                                                                             Prim,
-                                                                             Count,
-                                                                             S.Raster.Viewport[0],
-                                                                             S.Raster.Viewport[1],
-                                                                             S.Raster.Viewport[2],
-                                                                             S.Raster.Viewport[3],
-                                                                             S.Raster.ScissorTest,
-                                                                             S.Raster.Scissor[0],
-                                                                             S.Raster.Scissor[1],
-                                                                             S.Raster.Scissor[2],
-                                                                             S.Raster.Scissor[3],
-                                                                             S.Raster.ClipUpperLeft,
-                                                                             (S.Regs[0xA204u] & (1u << 19)) != 0u,
-                                                                             S.Raster.DepthTest,
-                                                                             S.Raster.DepthWrite,
-                                                                             uint32_t(S.Raster.DepthFunc),
-                                                                             S.Raster.Cull,
-                                                                             uint32_t(S.Raster.CullFace),
-                                                                             uint32_t(S.Raster.FrontFace),
-                                                                             S.Raster.BlendMask,
-                                                                             uint8_t(Blend[0].colorWriteMask),
-                                                                             InputCount});
+        if (S.Raster.LogicOp != 0xCCu) {
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteLogicOp(
+                Prog->Id, S.Raster.LogicOp, ::SplatPortEngine::Renderer::Vulkan::GetCaps().LogicOp, S.CurrentFboId);
         }
         if (::SplatPortEngine::Renderer::Vulkan::DebugDiag::IsCaptureFrame()) {
             const auto* Cb0 = S.Framebuffer.Colors[0];
@@ -236,7 +207,8 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
                                                                              uint32_t(S.Raster.FrontFace),
                                                                              S.Raster.BlendMask,
                                                                              uint8_t(Blend[0].colorWriteMask),
-                                                                             InputCount});
+                                                                             InputCount,
+                                                                             S.Raster.LogicOp});
         }
         ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite();
         Any = true;

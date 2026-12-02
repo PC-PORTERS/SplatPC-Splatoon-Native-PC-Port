@@ -84,8 +84,6 @@ void CopyToScanBuffer(uint32_t CbAddr, uint32_t ScanTarget, uint8_t* Mem, const 
         S.ScanDrcSourceId = Scan.Id;
     ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteScanCopy(Pad != 0u, CbAddr, Scan.Id, Scan.Width, Scan.Height,
                                                                  Scan.Gx2Format);
-    ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteScanCopy(Pad != 0u, CbAddr, Scan.Id, Scan.Width, Scan.Height,
-                                                                 Scan.Gx2Format);
 
     ::SplatPortEngine::Renderer::Vulkan::Image* Img = &Scan.Img;
     if (S.ScanFormats[Pad] & 0x400u) {
