@@ -2,6 +2,7 @@
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -64,8 +65,10 @@ VkDescriptorSet AllocatePoolDescriptorSet(VkDescriptorSetLayout SetLayout, uint6
         Ai.descriptorSetCount = 1;
         Ai.pSetLayouts = &SetLayout;
         VkDescriptorSet Set = VK_NULL_HANDLE;
-        if (vkAllocateDescriptorSets(::SplatPortEngine::Renderer::Vulkan::GetDevice(), &Ai, &Set) == VK_SUCCESS)
+        if (vkAllocateDescriptorSets(::SplatPortEngine::Renderer::Vulkan::GetDevice(), &Ai, &Set) == VK_SUCCESS) {
+            DescriptorAllocDetail::PoolSerial = std::max(DescriptorAllocDetail::PoolSerial, Serial);
             return Set;
+        }
         RetireActiveDescriptorPool(false);
     }
     return VK_NULL_HANDLE;

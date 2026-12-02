@@ -47,7 +47,10 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     const bool WantGsync = Ui::GetDisplayConfig().Gsync.load(std::memory_order_relaxed);
     if (S.Handle == VK_NULL_HANDLE || uint32_t(W) != S.Extent.width || uint32_t(H) != S.Extent.height ||
         S.Gsync != WantGsync) {
-        vkQueueWaitIdle(GetQueue());
+        {
+            std::lock_guard QueueLock(Detail::GetDeviceState().QueueMutex);
+            vkQueueWaitIdle(GetQueue());
+        }
         if (!CreateOrRecreateSwapchain()) return false;
     }
 
@@ -57,7 +60,10 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     uint32_t Index = 0u;
     VkResult Res = vkAcquireNextImageKHR(GetDevice(), S.Handle, UINT64_MAX, Acquired, VK_NULL_HANDLE, &Index);
     if (Res == VK_ERROR_OUT_OF_DATE_KHR) {
-        vkQueueWaitIdle(GetQueue());
+        {
+            std::lock_guard QueueLock(Detail::GetDeviceState().QueueMutex);
+            vkQueueWaitIdle(GetQueue());
+        }
         if (!CreateOrRecreateSwapchain()) return false;
         Res = vkAcquireNextImageKHR(GetDevice(), S.Handle, UINT64_MAX, Acquired, VK_NULL_HANDLE, &Index);
     }
@@ -176,12 +182,13 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     PresentInfo.swapchainCount = 1u;
     PresentInfo.pSwapchains = &S.Handle;
     PresentInfo.pImageIndices = &Index;
-    Res = vkQueuePresentKHR(GetQueue(), &PresentInfo);
-    ++S.PresentCount;
-    if (Res == VK_ERROR_OUT_OF_DATE_KHR || Res == VK_SUBOPTIMAL_KHR) {
-        vkQueueWaitIdle(GetQueue());
-        CreateOrRecreateSwapchain();
+    {
+        std::lock_guard QueueLock(Detail::GetDeviceState().QueueMutex);
+        Res = vkQueuePresentKHR(GetQueue(), &PresentInfo);
+        ++S.PresentCount;
+        if (Res == VK_ERROR_OUT_OF_DATE_KHR || Res == VK_SUBOPTIMAL_KHR) vkQueueWaitIdle(GetQueue());
     }
+    if (Res == VK_ERROR_OUT_OF_DATE_KHR || Res == VK_SUBOPTIMAL_KHR) CreateOrRecreateSwapchain();
     Detail::PollCompletedSubmissions();
     return Res == VK_SUCCESS || Res == VK_SUBOPTIMAL_KHR;
 }

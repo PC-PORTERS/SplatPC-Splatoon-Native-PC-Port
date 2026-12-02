@@ -2,6 +2,7 @@
 #include "Backends/Vulkan/Resolution.hpp"
 #include "Gx2/Surface.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 
 #include <algorithm>
@@ -20,18 +21,31 @@ void BindTargetFramebuffer() {
         S.CurrentFboId = S.DepthTargetPtr->Id;
         return;
     }
-    ColorTarget* Base = S.ColorTargets[0];
-    if (!Base) return;
     FramebufferState Fb{};
-    Fb.Valid = true;
+    ColorTarget* FirstAttached = nullptr;
     for (unsigned I = 0; I < 8; ++I) {
         ColorTarget* Target = S.ColorTargets[I];
         const bool Attached = Target && (S.TargetMasks & (15u << (4u * I))) != 0u;
         Fb.Colors[I] = Attached ? Target : nullptr;
+        if (Attached && !FirstAttached) FirstAttached = Target;
     }
+    if (!FirstAttached) {
+        if (S.DepthTargetPtr) {
+            Fb.Depth = S.DepthTargetPtr;
+            Fb.DepthOnly = true;
+            Fb.Valid = true;
+            S.Framebuffer = Fb;
+            S.CurrentFboId = S.DepthTargetPtr->Id;
+        } else {
+            S.Framebuffer = FramebufferState{};
+            S.CurrentFboId = 0;
+        }
+        return;
+    }
+    Fb.Valid = true;
     if (S.DepthTargetPtr && (S.Raster.DepthTest || S.Raster.StencilTest)) Fb.Depth = S.DepthTargetPtr;
     S.Framebuffer = Fb;
-    S.CurrentFboId = Base->Id;
+    S.CurrentFboId = FirstAttached->Id;
 }
 
 std::array<float, 2> FramebufferCoordinateScale() {
@@ -100,13 +114,15 @@ void SetColorBuffer(uint32_t CbAddr, uint8_t* Mem, const uint8_t* Descriptor, ui
                                                                 VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) {
             Desc.Usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         }
-        if (Entry.Fmt.Srgb || Fmt == 0x122u || Fmt == 0x322u || Fmt == 0x823u)
+        if (Entry.Fmt.Srgb || Fmt == 0x01Au || Fmt == 0x019u || Fmt == 0x419u || Fmt == 0x122u || Fmt == 0x322u ||
+            Fmt == 0x823u)
             Desc.Flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         if (!::SplatPortEngine::Renderer::Vulkan::CreateImage(Entry.Img, Desc)) return;
         if (!Entry.Fmt.Compressed && !Entry.Fmt.Depth) Internal::ClearImageColor(Entry.Img, VkClearColorValue{});
 
         Entry.Tex.Id = Entry.Id;
         Entry.Tex.Target = TexTarget::Texture2D;
+        Entry.Tex.Gx2Format = Fmt;
         Entry.Tex.ViewFormat = Entry.Fmt.Format;
         Entry.Tex.Integer = Entry.Fmt.Integer;
         Entry.Tex.Compressed = Entry.Fmt.Compressed;
@@ -115,6 +131,8 @@ void SetColorBuffer(uint32_t CbAddr, uint8_t* Mem, const uint8_t* Descriptor, ui
         Entry.Tex.Params.MaxLevel = 0;
         Entry.Tex.CoordinateScale = ImageCoordinateScale(Entry.Img, W, H);
         It = S.CbMap.emplace(Key, std::move(Entry)).first;
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteTargetCreate("CB", Key[0], Fmt, uint32_t(Desc.Format), W, H,
+                                                                         Desc.Width, Desc.Height);
         ++S.ColorViewRevision;
         It->second.Tex.ImagePtr = &It->second.Img;
     }
@@ -147,13 +165,12 @@ void SetDepthBuffer(uint32_t DbAddr, uint8_t* Mem, const uint8_t* Descriptor) {
         const uint32_t Mip = Key[5];
         Entry.Width = std::max(1u, Key[2] >> std::min(Mip, 31u));
         Entry.Height = std::max(1u, Key[3] >> std::min(Mip, 31u));
-        const bool FloatStencil = (Key[1] == 0x81Cu);
+        const bool FloatStencil = Key[1] == 0x81Cu;
+        const auto& Caps = ::SplatPortEngine::Renderer::Vulkan::GetCaps();
         Entry.Stencil = ((Key[1] & 63u) == 0x11u) || FloatStencil;
         Entry.Gx2Format = Key[1];
-        Entry.Format = FloatStencil ? VK_FORMAT_D32_SFLOAT_S8_UINT
-                       : Entry.Stencil
-                           ? (::SplatPortEngine::Renderer::Vulkan::GetCaps().D24S8 ? VK_FORMAT_D24_UNORM_S8_UINT
-                                                                                   : VK_FORMAT_D32_SFLOAT_S8_UINT)
+        Entry.Format = FloatStencil         ? VK_FORMAT_D32_SFLOAT_S8_UINT
+                       : Entry.Stencil      ? (Caps.D24S8 ? VK_FORMAT_D24_UNORM_S8_UINT : VK_FORMAT_D32_SFLOAT_S8_UINT)
                        : (Key[1] == 0x80Eu) ? VK_FORMAT_D32_SFLOAT
                                             : VK_FORMAT_D16_UNORM;
         Entry.Id = S.NextObjectId++;
@@ -173,8 +190,11 @@ void SetDepthBuffer(uint32_t DbAddr, uint8_t* Mem, const uint8_t* Descriptor) {
             return;
         }
         Internal::ClearImageDepth(Entry.Img, 0.0f, 0);
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteTargetCreate(
+            "DB", Key[0], Key[1], uint32_t(Desc.Format), Entry.Width, Entry.Height, Desc.Width, Desc.Height);
         Entry.Tex.ImagePtr = &Entry.Img;
         Entry.Tex.Target = TexTarget::Texture2D;
+        Entry.Tex.Gx2Format = Key[1];
         Entry.Tex.ViewFormat = Entry.Format;
         Entry.Tex.Depth = true;
         Entry.Tex.Params.MinFilter = Entry.Tex.Params.MagFilter = VK_FILTER_NEAREST;

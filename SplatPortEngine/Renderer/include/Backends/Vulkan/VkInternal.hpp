@@ -28,6 +28,7 @@ struct DeviceState {
     bool Ready{false};
     bool DebugUtils{false};
 
+    std::mutex QueueMutex;
     std::mutex ValidationMutex;
     uint64_t ValidationErrors{0};
     uint64_t ValidationWarnings{0};
@@ -78,6 +79,7 @@ SyncState& GetSyncState();
 SwapchainState& GetSwapState();
 
 bool HasExtension(const std::vector<VkExtensionProperties>& Extensions, const char* Name);
+void AppendValidationLayerIfAvailable(std::vector<const char*>& Layers);
 const char* FindMissingRequiredFeature(const VkPhysicalDeviceFeatures& Core,
                                        const VkPhysicalDeviceVulkan12Features& V12,
                                        const VkPhysicalDeviceVulkan13Features& V13);

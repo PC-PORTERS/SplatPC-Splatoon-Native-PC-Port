@@ -159,6 +159,7 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
                     Entry.CopiedDestination = Entry.Img.ContentGeneration;
                     Entry.CopiedSources[Cb.Id] = Cb.Img.ContentGeneration;
                 }
+                Entry.Tex.Gx2Format = Fmt;
                 Entry.Tex.ViewFormat = Compressed.Format;
                 Entry.Tex.Levels = 1;
                 Entry.Tex.Layers = 1;
@@ -178,11 +179,16 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
                 return true;
             }
             const bool Src32 = (Key[1] == 0x122u || Key[1] == 0x322u || Key[1] == 0x823u);
-            if (Src32 && Dest32 && TextureViewMatches(Key, Data, true)) {
+            const bool CompatColor = (Src32 && Dest32) || ((Key[1] & ~0x400u) == (Fmt & ~0x400u) &&
+                                                           ((Key[1] & 0x3Fu) == 0x1Au || (Key[1] & 0x3Fu) == 0x19u));
+            if (CompatColor && TextureViewMatches(Key, Data, true)) {
                 auto& View = S.ColorViews[{Cb.Id, Fmt, Word4}];
                 if (!View.Id) {
                     View = Cb.Tex;
                     View.Id = S.NextObjectId++;
+                    View.CachedView = VK_NULL_HANDLE;
+                    View.CachedImageSerial = 0;
+                    View.Gx2Format = Fmt;
                     View.ViewFormat = Compressed.Format;
                     View.Integer = Compressed.Integer;
                     View.Params = TexParams{};

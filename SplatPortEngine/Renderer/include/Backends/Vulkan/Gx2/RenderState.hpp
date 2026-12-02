@@ -61,7 +61,7 @@ struct RenderState {
     bool PsFromRegs{false};
 
     std::array<BoundTexture, 96> BoundTextures{};
-    std::array<std::array<TexObject*, 4>, 96> Units{};
+    std::array<std::array<TexObject*, 5>, 96> Units{};
     std::array<SamplerSlotState, 54> Samplers{};
     std::array<bool, 54> SamplerCompare{};
     float SamplerMaxAnisotropy{1.0f};

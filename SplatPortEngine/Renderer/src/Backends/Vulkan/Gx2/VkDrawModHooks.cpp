@@ -2,6 +2,7 @@
 #include "Gx2/Surface.hpp"
 #include "ModRenderBridge.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -55,6 +56,9 @@ bool TryModPreDraw(uint8_t* Mem, uint32_t Prim, uint32_t Count, const std::array
     PopulateDrawInfo(Info, Mem, ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Prim, Count, Colors, DepthFmt,
                      Stencil, GetRenderArea(), VsUbAddrs, VsUbSizes, ColorFmts);
     if (!ModRenderBridge::NotifyPreDraw(Info)) return false;
+    ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteModHook(
+        "PreSky", S.Framebuffer.Colors[0] ? S.Framebuffer.Colors[0]->Id : 0u,
+        S.Framebuffer.Depth ? S.Framebuffer.Depth->Id : 0u, Info.width, Info.height, Count);
     ResetCommandTracking();
     if (S.Framebuffer.Colors[0]) ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.Framebuffer.Colors[0]->Img);
     ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite();
@@ -101,6 +105,8 @@ void HandleModPostDraw(uint8_t* Mem, VkCommandBuffer Cb, uint32_t Prim, uint32_t
     PostInfo.depth_range_max = PostDrawInfo.depth_range_max;
     PostInfo.depth_func = PostDrawInfo.depth_func;
     ModRenderBridge::NotifyPostProcess(PostInfo);
+    ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteModHook("PostProc", Tv->Id, S.DepthTargetPtr->Id, Tv->Width,
+                                                                Tv->Height, Count);
     ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Tv->Img);
     ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite();
     ResetCommandTracking();

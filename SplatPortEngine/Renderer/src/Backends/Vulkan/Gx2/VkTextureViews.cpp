@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkTextureViewFormat.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
@@ -43,10 +44,17 @@ static VkFormat IntegerViewFormat(VkFormat F, bool Sint) {
     case VK_FORMAT_R8G8_UNORM: return Sint ? VK_FORMAT_R8G8_SINT : VK_FORMAT_R8G8_UINT;
     case VK_FORMAT_R8G8B8A8_UNORM:
     case VK_FORMAT_R8G8B8A8_SRGB: return Sint ? VK_FORMAT_R8G8B8A8_SINT : VK_FORMAT_R8G8B8A8_UINT;
+    case VK_FORMAT_R16_UNORM:
+    case VK_FORMAT_R16_SNORM:
     case VK_FORMAT_R16_SFLOAT: return Sint ? VK_FORMAT_R16_SINT : VK_FORMAT_R16_UINT;
+    case VK_FORMAT_R16G16_UNORM:
+    case VK_FORMAT_R16G16_SNORM:
     case VK_FORMAT_R16G16_SFLOAT: return Sint ? VK_FORMAT_R16G16_SINT : VK_FORMAT_R16G16_UINT;
+    case VK_FORMAT_R16G16B16A16_UNORM:
+    case VK_FORMAT_R16G16B16A16_SNORM:
     case VK_FORMAT_R16G16B16A16_SFLOAT: return Sint ? VK_FORMAT_R16G16B16A16_SINT : VK_FORMAT_R16G16B16A16_UINT;
     case VK_FORMAT_R32_SFLOAT: return Sint ? VK_FORMAT_R32_SINT : VK_FORMAT_R32_UINT;
+    case VK_FORMAT_R32G32_SFLOAT: return Sint ? VK_FORMAT_R32G32_SINT : VK_FORMAT_R32G32_UINT;
     case VK_FORMAT_R32G32B32A32_SFLOAT:
     case VK_FORMAT_R32G32B32A32_UINT:
     case VK_FORMAT_R32G32B32A32_SINT: return Sint ? VK_FORMAT_R32G32B32A32_SINT : VK_FORMAT_R32G32B32A32_UINT;
@@ -82,7 +90,8 @@ TexObject* DummyTexture(uint32_t Dim, bool Integer, bool Sint, bool Shadow) {
             }
             D.Tex.Id = State().NextObjectId++;
             D.Tex.ImagePtr = &D.Img;
-            D.Tex.Target = (Dim == 3u)   ? TexTarget::Texture2DArray
+            D.Tex.Target = (Dim == 1u)   ? TexTarget::Texture1D
+                           : (Dim == 3u) ? TexTarget::Texture2DArray
                            : (Dim == 4u) ? TexTarget::TextureCubeArray
                            : (Dim == 5u) ? TexTarget::Texture3D
                                          : TexTarget::Texture2D;
@@ -110,7 +119,8 @@ TexObject* EnsureShadowDepthCopy(TexObject& Source) {
 
     auto& Entry = TexViewDetail::ShadowCopies[Source.Id];
     if (!Entry.Img.Handle || Entry.Img.Desc.Width != Src.Desc.Width || Entry.Img.Desc.Height != Src.Desc.Height ||
-        Entry.Img.Desc.Layers != Src.Desc.Layers || Entry.Img.Desc.Format != DstFmt) {
+        Entry.Img.Desc.Layers != Src.Desc.Layers || Entry.Img.Desc.Levels != Src.Desc.Levels ||
+        Entry.Img.Desc.Type != Src.Desc.Type || Entry.Img.Desc.Format != DstFmt) {
         ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Entry.Img);
         ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(Entry.Staging);
         ::SplatPortEngine::Renderer::Vulkan::ImageDesc Desc = Src.Desc;
@@ -137,6 +147,8 @@ TexObject* EnsureShadowDepthCopy(TexObject& Source) {
     Entry.Tex = Source;
     Entry.Tex.Id = Id;
     Entry.Tex.ImagePtr = &Entry.Img;
+    Entry.Tex.CachedView = VK_NULL_HANDLE;
+    Entry.Tex.CachedImageSerial = 0;
     Entry.Tex.ViewFormat = DstFmt;
     Entry.Tex.Depth = true;
     Entry.Tex.Integer = Entry.Tex.Compressed = false;
@@ -178,9 +190,9 @@ VkImageView TextureObjectView(TexObject& Tex, uint32_t Dim, bool IntegerSampler,
                                                (Tex.Integer ? 32u : 0u) | (Tex.Depth ? 64u : 0u));
     const uint64_t ImgSerial = Tex.ImagePtr->ImageSerial;
     if (Tex.CachedView && ImgSerial && Tex.CachedImageSerial == ImgSerial && Tex.CachedViewFlags == Flags &&
-        Tex.CachedViewFormat == Tex.ViewFormat && Tex.CachedSwizzle == Tex.Swizzle &&
-        Tex.CachedBaseLevel == Tex.Params.BaseLevel && Tex.CachedMaxLevel == Tex.Params.MaxLevel &&
-        Tex.CachedLevels == Tex.Levels && Tex.CachedLayers == Tex.Layers) {
+        Tex.CachedGx2Format == Tex.Gx2Format && Tex.CachedViewFormat == Tex.ViewFormat &&
+        Tex.CachedSwizzle == Tex.Swizzle && Tex.CachedBaseLevel == Tex.Params.BaseLevel &&
+        Tex.CachedMaxLevel == Tex.Params.MaxLevel && Tex.CachedLevels == Tex.Levels && Tex.CachedLayers == Tex.Layers) {
         return Tex.CachedView;
     }
     ::SplatPortEngine::Renderer::Vulkan::ImageViewDesc V{};
@@ -205,13 +217,14 @@ VkImageView TextureObjectView(TexObject& Tex, uint32_t Dim, bool IntegerSampler,
     V.Layers = (V.Type == VK_IMAGE_VIEW_TYPE_2D || V.Type == VK_IMAGE_VIEW_TYPE_1D || V.Type == VK_IMAGE_VIEW_TYPE_3D)
                    ? 1u
                    : std::max(1u, Tex.Layers);
-    V.Swizzle = {TexViewDetail::SwizzleComponent((Tex.Swizzle >> 16) & 7u),
-                 TexViewDetail::SwizzleComponent((Tex.Swizzle >> 19) & 7u),
-                 TexViewDetail::SwizzleComponent((Tex.Swizzle >> 22) & 7u),
-                 TexViewDetail::SwizzleComponent((Tex.Swizzle >> 25) & 7u)};
+    V.Swizzle = {TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 16) & 7u)),
+                 TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 19) & 7u)),
+                 TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 22) & 7u)),
+                 TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 25) & 7u))};
     const VkImageView View = ::SplatPortEngine::Renderer::Vulkan::GetImageView(*Tex.ImagePtr, V);
     Tex.CachedView = View;
     Tex.CachedImageSerial = ImgSerial;
+    Tex.CachedGx2Format = Tex.Gx2Format;
     Tex.CachedViewFormat = Tex.ViewFormat;
     Tex.CachedSwizzle = Tex.Swizzle;
     Tex.CachedBaseLevel = Tex.Params.BaseLevel;

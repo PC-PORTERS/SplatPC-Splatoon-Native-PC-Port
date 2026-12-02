@@ -41,7 +41,8 @@ static void UpdateNativeViewport() {
 
 void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count) {
     auto& S = State();
-    bool Mask = false, Blend = false, BlendCtrl = false, ColorCtrl = false, Alpha = false, Point = false;
+    bool Mask = false, Blend = false, ColorCtrl = false, Alpha = false, Point = false;
+    uint8_t BlendCtrlMask = 0;
     bool Restart = false, Viewport = false, Scissor = false, Stencil = false, Polygon = false, Offset = false;
     for (size_t I = 0; I < Count; ++I) {
         const uint32_t R = Writes[I].Index;
@@ -49,8 +50,8 @@ void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count) {
             Mask = true;
         else if (R >= 0xA105u && R <= 0xA108u)
             Blend = true;
-        else if (R == 0xA1E0u)
-            BlendCtrl = true;
+        else if (R >= 0xA1E0u && R <= 0xA1E7u)
+            BlendCtrlMask |= static_cast<uint8_t>(1u << (R - 0xA1E0u));
         else if (R == 0xA202u)
             ColorCtrl = true;
         else if (R == 0xA351u)
@@ -67,7 +68,7 @@ void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count) {
             Stencil = true;
         else if (R == 0xA205u)
             Polygon = true;
-        else if (R >= 0xA37Fu && R <= 0xA381u)
+        else if (R >= 0xA37Fu && R <= 0xA383u)
             Offset = true;
     }
     auto ReadF = [&](uint32_t Reg) {
@@ -77,18 +78,28 @@ void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count) {
     };
     if (Mask) SetTargetChannelMasks(S.Regs[0xA08Eu]);
     if (Blend) S.Raster.BlendColor = {ReadF(0xA105u), ReadF(0xA106u), ReadF(0xA107u), ReadF(0xA108u)};
-    if (BlendCtrl || ColorCtrl) {
-        const uint32_t Color = S.Regs[0xA202u];
-        const uint32_t W = S.Regs[0xA1E0u];
-        const bool Enable = ColorCtrl ? (((Color >> 8) & 1u) != 0u) : S.Raster.Blend;
-        if (BlendCtrl) {
+    if (BlendCtrlMask || ColorCtrl) {
+        for (unsigned Target = 0u; Target < 8u; ++Target) {
+            if (!(BlendCtrlMask & (1u << Target))) continue;
+            const uint32_t W = S.Regs[0xA1E0u + Target];
             const bool Separate = ((W >> 29) & 1u) != 0u;
             const uint32_t Src = W & 0x1Fu, Dst = (W >> 8) & 0x1Fu, Combine = (W >> 5) & 7u;
-            SetBlendControl(true, Src, Dst, Combine, Separate ? ((W >> 16) & 0x1Fu) : Src,
-                            Separate ? ((W >> 24) & 0x1Fu) : Dst, Separate ? ((W >> 21) & 7u) : Combine);
+            auto& B = S.Raster.TargetBlends[Target];
+            B.SrcRgb = Gx2BlendFactorToVk(Src);
+            B.DstRgb = Gx2BlendFactorToVk(Dst);
+            B.EqRgb = Gx2BlendOpToVk(Combine);
+            B.SrcAlpha = Gx2BlendFactorToVk(Separate ? ((W >> 16) & 0x1Fu) : Src);
+            B.DstAlpha = Gx2BlendFactorToVk(Separate ? ((W >> 24) & 0x1Fu) : Dst);
+            B.EqAlpha = Gx2BlendOpToVk(Separate ? ((W >> 21) & 7u) : Combine);
         }
-        S.Raster.Blend = Enable;
-        if (ColorCtrl) SetColorWrite(((Color >> 4) & 7u) != 1u);
+        if (ColorCtrl) {
+            const uint32_t Color = S.Regs[0xA202u];
+            S.Raster.BlendMask = static_cast<uint8_t>((Color >> 8) & 0xFFu);
+            S.Raster.Blend = (S.Raster.BlendMask != 0u);
+            S.Raster.LogicOp = static_cast<uint8_t>((Color >> 16) & 0xFFu);
+            S.ColorWrite = ((Color >> 4) & 7u) != 1u;
+            ApplyChannelMasks();
+        }
     }
     if (Alpha) S.Raster.AlphaToCoverage = (S.Regs[0xA351u] & 1u) != 0u;
     if (Point) S.Raster.PointSize = std::max(0.125f, float(S.Regs[0xA280u] >> 16) / 8.0f);
@@ -133,8 +144,11 @@ void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count) {
         S.Raster.PolygonOffsetLine = S.Raster.PolygonOffsetPoint = (W & 0x2000u) != 0u;
     }
     if (Offset || Polygon) {
-        S.Raster.OffsetFactor = ReadF(0xA380u) / 16.0f;
-        S.Raster.OffsetUnits = ReadF(0xA381u);
+        const uint32_t W = S.Regs[0xA205u];
+        const bool BackOnly = ((W & 0x1000u) != 0u) && (((W & 0x800u) == 0u) || (W & 1u) != 0u);
+        const uint32_t ScaleReg = (BackOnly && (S.Regs[0xA382u] || S.Regs[0xA383u])) ? 0xA382u : 0xA380u;
+        S.Raster.OffsetFactor = ReadF(ScaleReg) / 16.0f;
+        S.Raster.OffsetUnits = ReadF(ScaleReg + 1u);
         S.Raster.OffsetClamp = ReadF(0xA37Fu);
     }
 }
@@ -158,8 +172,9 @@ void SetViewport(float X, float Y, float W, float H, float NearZ, float FarZ) {
     S.Regs[0xA110u] = Bits(X + W * 0.5f);
     S.Regs[0xA111u] = Bits(-H * 0.5f);
     S.Regs[0xA112u] = Bits(Y + H * 0.5f);
-    S.Regs[0xA113u] = Bits((FarZ - NearZ) * 0.5f);
-    S.Regs[0xA114u] = Bits((FarZ + NearZ) * 0.5f);
+    const bool HalfZ = (S.Regs[0xA204u] & (1u << 19)) != 0u;
+    S.Regs[0xA113u] = Bits(HalfZ ? (FarZ - NearZ) : (FarZ - NearZ) * 0.5f);
+    S.Regs[0xA114u] = Bits(HalfZ ? NearZ : (FarZ + NearZ) * 0.5f);
     ++S.RegGeneration;
     Internal::UpdateNativeViewport();
 }
@@ -207,19 +222,27 @@ void SetPolygonControl(uint32_t FrontFace, bool CullFront, bool CullBack) {
 
 void SetBlendControl(bool BlendEnable, uint32_t SrcColor, uint32_t DstColor, uint32_t ColorCombine, uint32_t SrcAlpha,
                      uint32_t DstAlpha, uint32_t AlphaCombine) {
-    auto& R = Internal::State().Raster;
+    auto& S = Internal::State();
+    auto& R = S.Raster;
     R.Blend = BlendEnable;
+    R.BlendMask = BlendEnable ? 1u : 0u;
+    S.Regs[0xA202u] = (S.Regs[0xA202u] & ~0xFF00u) | (uint32_t(R.BlendMask) << 8);
     if (!BlendEnable) return;
-    R.BlendSrcRgb = Internal::Gx2BlendFactorToVk(SrcColor);
-    R.BlendDstRgb = Internal::Gx2BlendFactorToVk(DstColor);
-    R.BlendEqRgb = Internal::Gx2BlendOpToVk(ColorCombine);
-    R.BlendSrcAlpha = Internal::Gx2BlendFactorToVk(SrcAlpha);
-    R.BlendDstAlpha = Internal::Gx2BlendFactorToVk(DstAlpha);
-    R.BlendEqAlpha = Internal::Gx2BlendOpToVk(AlphaCombine);
+    S.Regs[0xA1E0u] = (SrcColor & 0x1Fu) | ((ColorCombine & 7u) << 5) | ((DstColor & 0x1Fu) << 8) | (1u << 29) |
+                      ((SrcAlpha & 0x1Fu) << 16) | ((AlphaCombine & 7u) << 21) | ((DstAlpha & 0x1Fu) << 24);
+    auto& B = R.TargetBlends[0];
+    B.SrcRgb = Internal::Gx2BlendFactorToVk(SrcColor);
+    B.DstRgb = Internal::Gx2BlendFactorToVk(DstColor);
+    B.EqRgb = Internal::Gx2BlendOpToVk(ColorCombine);
+    B.SrcAlpha = Internal::Gx2BlendFactorToVk(SrcAlpha);
+    B.DstAlpha = Internal::Gx2BlendFactorToVk(DstAlpha);
+    B.EqAlpha = Internal::Gx2BlendOpToVk(AlphaCombine);
 }
 
 void SetColorWrite(bool Enable) {
-    Internal::State().ColorWrite = Enable;
+    auto& S = Internal::State();
+    S.ColorWrite = Enable;
+    S.Regs[0xA202u] = (S.Regs[0xA202u] & ~(7u << 4)) | (Enable ? 0u : (1u << 4));
     Internal::ApplyChannelMasks();
 }
 

@@ -22,13 +22,13 @@
 namespace SplatPortEngine::Tools::CachePrepare {
 
 inline constexpr uint32_t TranslationMagic = 0x4C544252u; // "RBTL"
-inline constexpr uint32_t TranslationVersion = 2u;
+inline constexpr uint32_t TranslationVersion = 4u;
 inline constexpr uint32_t TranslationPackMagic = 0x50544252u; // "RBTP"
 inline constexpr uint32_t TranslationPackVersion = 2u;
 inline constexpr uint32_t WarmMagic = 0x4D574252u; // "RBWM"
-inline constexpr uint32_t WarmVersion = 1u;
+inline constexpr uint32_t WarmVersion = 2u;
 inline constexpr uint32_t ExactKeyTag = Renderer::Gx2::ExactKeyTag;
-inline constexpr const char* CachePrefix = "v2_c1_";
+inline constexpr const char* CachePrefix = "v4_c1_";
 
 using KeyHash = Renderer::Gx2::KeyHash;
 

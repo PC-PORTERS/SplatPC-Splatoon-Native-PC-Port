@@ -112,6 +112,7 @@ bool CreateLogicalDeviceForSelectedGpu(DeviceState& S, bool NativeDepth) {
     E2.features.fragmentStoresAndAtomics = F2.features.fragmentStoresAndAtomics;
     E2.features.shaderImageGatherExtended = F2.features.shaderImageGatherExtended;
     E2.features.dualSrcBlend = F2.features.dualSrcBlend;
+    E2.features.logicOp = F2.features.logicOp;
 
     Tail = &E13.pNext;
     VkPhysicalDeviceCustomBorderColorFeaturesEXT EBorder{};
@@ -210,6 +211,7 @@ bool CreateLogicalDeviceForSelectedGpu(DeviceState& S, bool NativeDepth) {
     S.Caps.GeometryShader = true;
     S.Caps.ImageCubeArray = true;
     S.Caps.RobustBufferAccess = E2.features.robustBufferAccess != 0;
+    S.Caps.LogicOp = E2.features.logicOp != 0;
     return true;
 }
 

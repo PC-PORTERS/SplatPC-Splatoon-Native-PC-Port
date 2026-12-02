@@ -23,6 +23,7 @@ struct CachedAttrEntry {
     uint32_t GuestFormat{0};
     VkFormat Format{VK_FORMAT_UNDEFINED};
     bool PerInstance{false};
+    bool Imported{false};
 };
 
 struct CachedAttrPlan {
@@ -30,6 +31,7 @@ struct CachedAttrPlan {
     uint32_t InputLimit{0};
     uint32_t UsedSlots{0};
     std::array<uint32_t, 32> Imports{};
+    std::array<bool, 256> ImportedSemantics{};
     std::vector<CachedAttrEntry> Attributes;
     bool Valid{false};
 };

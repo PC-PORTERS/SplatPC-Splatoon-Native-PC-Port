@@ -73,6 +73,7 @@ uint32_t FormatBlockBytes(VkFormat Format, VkImageAspectFlags Aspect) {
     case VK_FORMAT_R8_SNORM: return 1u;
     case VK_FORMAT_R8G8_UNORM:
     case VK_FORMAT_R8G8_UINT:
+    case VK_FORMAT_R8G8_SINT:
     case VK_FORMAT_R16_SFLOAT:
     case VK_FORMAT_R16_UNORM:
     case VK_FORMAT_R16_UINT:

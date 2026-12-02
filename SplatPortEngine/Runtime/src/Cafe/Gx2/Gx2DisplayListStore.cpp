@@ -1,5 +1,6 @@
 #include "Cafe/Gx2/Gx2DisplayListDetail.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Utils.hpp"
 
 #include <array>
 #include <cstring>
@@ -14,6 +15,7 @@ namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 struct RecordingEntry {
     SharedCommands Commands;
     SharedBaked Baked;
+    uint64_t ArchiveOffset{NotArchivedOffset()};
     uint32_t Buffer{0};
     uint8_t Flags{0};
     static constexpr uint8_t FlagTagged = 1u;
@@ -80,8 +82,21 @@ bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedComm
         if (It == ListByBuffer.end()) return false;
         Id = It->second;
     }
-    const RecordingEntry* E = Recordings.Find(Id);
-    if (!E || (E->Flags & RecordingEntry::FlagDead) || (!E->Commands && !E->Baked)) return false;
+    RecordingEntry* E = Recordings.Find(Id);
+    if (!E || (E->Flags & RecordingEntry::FlagDead)) return false;
+    if (!E->Commands && !E->Baked && E->ArchiveOffset != NotArchivedOffset()) {
+        SharedCommands Restored = RestoreArchivedCommands(E->ArchiveOffset);
+        if (!Restored) return false;
+        E->Commands = std::move(Restored);
+        if (E->Flags & RecordingEntry::FlagTagged) TaggedLru.push_back(Id);
+        static unsigned RestoreLogs = 0;
+        if (RestoreLogs < 16u) {
+            ++RestoreLogs;
+            Utils::TraceLog(Utils::LogLevel::Info, "vkdbg", "DL restored copied/cold id=%u cmds=%zu", Id,
+                            E->Commands->size());
+        }
+    }
+    if (!E->Commands && !E->Baked) return false;
     OutCmds = E->Commands;
     OutBaked = E->Baked;
     return true;
@@ -153,9 +168,12 @@ static void PruneDeadTaggedLocked(uint8_t* Mem) {
             TaggedLru.push_back(OldId);
             continue;
         }
-        R->Flags |= RecordingEntry::FlagDead;
-        R->Commands.reset();
-        R->Baked.reset();
+        // Copied display lists reuse staging buffers; archive commands rather than marking dead.
+        if (R->ArchiveOffset == NotArchivedOffset() && R->Commands) R->ArchiveOffset = ArchiveCommands(*R->Commands);
+        if (R->ArchiveOffset != NotArchivedOffset()) {
+            R->Commands.reset();
+            R->Baked.reset();
+        }
     }
 }
 

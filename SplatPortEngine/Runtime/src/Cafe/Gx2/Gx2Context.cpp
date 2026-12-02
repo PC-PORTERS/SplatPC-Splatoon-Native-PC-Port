@@ -131,13 +131,14 @@ static void GX2SetContextState(CPUState* Cpu) {
 static void GX2SetContextStateCall(CPUState* Cpu) {
     if (!Arg(Cpu, 0)) return;
     const uint32_t Core = CurrentCore();
-    if (Core < ActiveContextState.size() && ActiveContextState[Core] == Arg(Cpu, 0)) return;
     static const bool Sync = [] {
         const std::string V = Utils::GetEnv("SPLATPORT_CONTEXT_STATE_SYNC");
         return !V.empty() && V[0] == '1';
     }();
-    if (!Sync && GameManager::SwapCountAtomic().load(std::memory_order_relaxed) >= 120u && !DisplayListOpen() &&
-        Renderer::Gx2::IsAsyncQueueActive()) {
+    const bool AsyncRecord = !Sync && GameManager::SwapCountAtomic().load(std::memory_order_relaxed) >= 120u &&
+                             !DisplayListOpen() && Renderer::Gx2::IsAsyncQueueActive();
+    if (!AsyncRecord && Core < ActiveContextState.size() && ActiveContextState[Core] == Arg(Cpu, 0)) return;
+    if (AsyncRecord) {
         DisplayListRecord(GX2SetContextState, Cpu);
         return;
     }

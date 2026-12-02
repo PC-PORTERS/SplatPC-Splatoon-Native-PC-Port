@@ -21,6 +21,7 @@ struct NativeContextSnapshot {
     uint32_t VertexShader{0};
     uint32_t PixelShader{0};
     uint32_t FetchShader{0};
+    uint32_t CurVsAttribs{0};
     bool VertexFromRegs{false};
     bool PixelFromRegs{false};
 };

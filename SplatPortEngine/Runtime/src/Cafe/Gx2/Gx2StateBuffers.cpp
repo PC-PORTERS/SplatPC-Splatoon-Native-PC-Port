@@ -10,27 +10,44 @@
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 
-static Renderer::Gx2::ColorBlendState ColorBlend{};
-
-static void ApplyColorBlend() {
-    const auto& B = ColorBlend.Target0;
-    Renderer::Gx2::SetBlendControl(ColorBlend.BlendTarget0(), B.SrcColor, B.DstColor, B.ColorCombine, B.SrcAlpha,
-                                   B.DstAlpha, B.AlphaCombine);
-    Renderer::Gx2::SetColorWrite(ColorBlend.ColorWrite);
+static uint32_t EncodeBlendControlReg(uint32_t SrcColor, uint32_t DstColor, uint32_t ColorCombine,
+                                      uint32_t SeparateAlpha, uint32_t SrcAlpha, uint32_t DstAlpha,
+                                      uint32_t AlphaCombine) {
+    return (SrcColor & 0x1Fu) | ((ColorCombine & 7u) << 5) | ((DstColor & 0x1Fu) << 8) | ((SeparateAlpha & 1u) << 29) |
+           ((SrcAlpha & 0x1Fu) << 16) | ((AlphaCombine & 7u) << 21) | ((DstAlpha & 0x1Fu) << 24);
 }
 
 void ApplyNativeDefaultState(CPUState*) {
-    constexpr Renderer::Gx2::RegisterWrite Defaults[] = {
-        {0xA200, 0x49749716}, {0xA205, 0x280240},   {0xA10C, 0x00FFFF01}, {0xA10D, 0x00FFFF01},
-        {0xA380, 0},          {0xA381, 0},          {0xA382, 0},          {0xA383, 0},
-        {0xA37F, 0},          {0xA280, 0x00080008}, {0xA103, 0xFFFFFFFF}, {0xA104, 1},
-        {0xA10E, 0},          {0xA351, 0xAA00},     {0xA2AC, 0},          {0xA343, 0},
+    const uint32_t DefaultBlend = EncodeBlendControlReg(4u, 5u, 0u, 1u, 4u, 5u, 0u);
+    const Renderer::Gx2::RegisterWrite Defaults[] = {
+        {0xA200, 0x49749716},
+        {0xA205, 0x280240},
+        {0xA10C, 0x00FFFF01},
+        {0xA10D, 0x00FFFF01},
+        {0xA380, 0},
+        {0xA381, 0},
+        {0xA382, 0},
+        {0xA383, 0},
+        {0xA37F, 0},
+        {0xA280, 0x00080008},
+        {0xA103, 0xFFFFFFFF},
+        {0xA104, 1},
+        {0xA10E, 0},
+        {0xA351, 0xAA00},
+        {0xA2AC, 0},
+        {0xA343, 0},
+        {0xA202, 0x00CC0000},
+        {0xA1E0, DefaultBlend},
+        {0xA1E1, DefaultBlend},
+        {0xA1E2, DefaultBlend},
+        {0xA1E3, DefaultBlend},
+        {0xA1E4, DefaultBlend},
+        {0xA1E5, DefaultBlend},
+        {0xA1E6, DefaultBlend},
+        {0xA1E7, DefaultBlend},
     };
     Renderer::Gx2::ApplyRegisters(Defaults, std::size(Defaults));
     Renderer::Gx2::SetTargetChannelMasks(0xFFFFFFFFu);
-    ColorBlend.SetColorControl(0u, 1u);
-    ColorBlend.SetBlendControl(0u, 4u, 5u, 0u, 1u, 4u, 5u, 0u);
-    ApplyColorBlend();
 }
 
 static void ApplyClearColor(CPUState* Cpu, const uint8_t* Desc) {
@@ -120,26 +137,30 @@ static void GX2SetTargetChannelMasksReg(CPUState* Cpu) {
 static void ApplyColorCtrl(CPUState* Cpu, const uint8_t* Desc) {
     const uint8_t* D = Desc ? Desc : GuestDesc(Cpu, Arg(Cpu, 0), 4u);
     if (!D) return;
-    const uint32_t W = ReadBeWord(D);
-    ColorBlend.SetColorControl((W >> 8) & 0xFFu, ((W >> 4) & 7u) != 1u ? 1u : 0u);
-    ApplyColorBlend();
+    const Renderer::Gx2::RegisterWrite W{0xA202u, ReadBeWord(D)};
+    Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 static void ApplyBlendCtrl(CPUState* Cpu, const uint8_t* Desc) {
     const uint8_t* D = Desc ? Desc : GuestDesc(Cpu, Arg(Cpu, 0), 8u);
     if (!D) return;
-    const uint32_t Target = ReadBeWord(D), W = ReadBeWord(D + 4u);
-    ColorBlend.SetBlendControl(Target, W & 0x1Fu, (W >> 8) & 0x1Fu, (W >> 5) & 7u, (W >> 29) & 1u, (W >> 16) & 0x1Fu,
-                               (W >> 24) & 0x1Fu, (W >> 21) & 7u);
-    ApplyColorBlend();
+    const uint32_t Target = ReadBeWord(D);
+    if (Target >= 8u) return;
+    const Renderer::Gx2::RegisterWrite W{0xA1E0u + Target, ReadBeWord(D + 4u)};
+    Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 static void GX2SetColorControl(CPUState* Cpu) {
-    ColorBlend.SetColorControl(Arg(Cpu, 1), Arg(Cpu, 3));
-    ApplyColorBlend();
+    const uint32_t Reg = ((Arg(Cpu, 2) & 1u) << 1) | ((Arg(Cpu, 3) == 0u) ? (1u << 4) : 0u) |
+                         ((Arg(Cpu, 1) & 0xFFu) << 8) | ((Arg(Cpu, 0) & 0xFFu) << 16);
+    const Renderer::Gx2::RegisterWrite W{0xA202u, Reg};
+    Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 static void GX2SetBlendControl(CPUState* Cpu) {
-    ColorBlend.SetBlendControl(Arg(Cpu, 0), Arg(Cpu, 1), Arg(Cpu, 2), Arg(Cpu, 3), Arg(Cpu, 4), Arg(Cpu, 5),
-                               Arg(Cpu, 6), Arg(Cpu, 7));
-    ApplyColorBlend();
+    const uint32_t Target = Arg(Cpu, 0);
+    if (Target >= 8u) return;
+    const Renderer::Gx2::RegisterWrite W{0xA1E0u + Target,
+                                         EncodeBlendControlReg(Arg(Cpu, 1), Arg(Cpu, 2), Arg(Cpu, 3), Arg(Cpu, 4),
+                                                               Arg(Cpu, 5), Arg(Cpu, 6), Arg(Cpu, 7))};
+    Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 static void GX2SetColorControlReg(CPUState* Cpu) {
     DescriptorCommand(Cpu, ApplyColorCtrl, 4u);

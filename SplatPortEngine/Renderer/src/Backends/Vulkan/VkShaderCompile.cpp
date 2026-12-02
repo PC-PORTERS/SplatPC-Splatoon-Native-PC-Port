@@ -11,7 +11,7 @@ namespace SplatPortEngine::Renderer::Vulkan {
 
 namespace Detail {
 
-inline constexpr uint32_t CacheRevision = 1u;
+inline constexpr uint32_t CacheRevision = 2u;
 inline constexpr uint64_t MagicHeader = (0x52425350ull << 32) | CacheRevision; // "RBSP" | revision
 
 std::string GlobalCacheDir;

@@ -30,6 +30,20 @@ bool HasExtension(const std::vector<VkExtensionProperties>& Extensions, const ch
     return false;
 }
 
+void AppendValidationLayerIfAvailable(std::vector<const char*>& Layers) {
+    uint32_t LayerCount = 0u;
+    vkEnumerateInstanceLayerProperties(&LayerCount, nullptr);
+    std::vector<VkLayerProperties> Props(LayerCount);
+    vkEnumerateInstanceLayerProperties(&LayerCount, Props.data());
+    for (const auto& L : Props) {
+        if (std::strcmp(L.layerName, "VK_LAYER_KHRONOS_validation") == 0) {
+            Layers.push_back("VK_LAYER_KHRONOS_validation");
+            return;
+        }
+    }
+    Utils::TraceLog(Utils::LogLevel::Warning, "vk", "VK_LAYER_KHRONOS_validation unavailable; val=0");
+}
+
 const char* FindMissingRequiredFeature(const VkPhysicalDeviceFeatures& Core,
                                        const VkPhysicalDeviceVulkan12Features& V12,
                                        const VkPhysicalDeviceVulkan13Features& V13) {

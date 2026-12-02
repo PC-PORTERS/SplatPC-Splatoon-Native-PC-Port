@@ -2,6 +2,7 @@
 #include "Gx2/FrameInterp.hpp"
 #include "Gx2/Perf.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 
@@ -15,7 +16,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 namespace DescriptorDetail {
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan ZeroUbo{};
 static ::SplatPortEngine::Renderer::Vulkan::UploadSpan GetZeroUbo() {
-    if (!::SplatPortEngine::Renderer::Vulkan::IsUploadSpanResident(ZeroUbo)) {
+    if (!::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(ZeroUbo)) {
         ZeroUbo = ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(65536, 256);
         if (ZeroUbo.Data) std::memset(ZeroUbo.Data, 0, 65536);
     }
@@ -90,8 +91,8 @@ bool StageBuildUniformsAndTextures(uint8_t* Mem, Program& Prog, unsigned Stage, 
         for (uint32_t M = Prog.TexScaleMask[Stage]; M != 0u; M &= M - 1u) {
             const unsigned T = static_cast<unsigned>(std::countr_zero(M));
             const uint8_t Dim = Vk.TextureDim[T];
-            const unsigned Idx = (Dim == 3u) ? 1u : (Dim == 5u ? 2u : (Dim == 4u ? 3u : 0u));
-            const TexObject* Tex = (Dim <= 1u) ? nullptr : S.Units[(Stage == 0 ? 32u : 0u) + T][Idx];
+            const unsigned Idx = (Dim == 1u) ? 4u : (Dim == 3u) ? 1u : (Dim == 5u) ? 2u : (Dim == 4u) ? 3u : 0u;
+            const TexObject* Tex = (Dim == 0u) ? nullptr : S.Units[(Stage == 0 ? 32u : 0u) + T][Idx];
             const auto Scale = Tex ? Tex->CoordinateScale : std::array<float, 2>{1.0f, 1.0f};
             Put(Vk.OffsetTexScale[T], Scale.data(), 8);
         }
@@ -138,6 +139,11 @@ bool StageBuildUniformsAndTextures(uint8_t* Mem, Program& Prog, unsigned Stage, 
                    ::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(S.UboBindingPoints[GlBind])) {
             Span = S.UboBindingPoints[GlBind];
         } else {
+            const char* Reason = (GlBind < 0 || GlBind >= 48)  ? "bad_bind"
+                                 : (!Blk.Address || !Blk.Size) ? "empty_blk"
+                                                               : "bad_mem";
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteZeroUbo(Prog.Id, Stage, Bank, Blk.Address, Blk.Size,
+                                                                        Reason);
             Span = DescriptorDetail::GetZeroUbo();
         }
         if (!Span.BufferHandle) return false;
@@ -160,32 +166,53 @@ bool StageBuildUniformsAndTextures(uint8_t* Mem, Program& Prog, unsigned Stage, 
         const uint32_t Unit = (Stage == 0 ? 32u : 0u) + T;
         const uint32_t Dim = Vk.TextureDim[T];
         const bool Integer = Vk.TextureInteger[T], Shadow = Vk.TextureShadow[T];
-        const uint32_t TargetIdx = (Dim == 3u) ? 1u : (Dim == 5u ? 2u : (Dim == 4u ? 3u : 0u));
-        TexObject* Tex = (Dim <= 1u) ? nullptr : S.Units[Unit][TargetIdx];
+        const uint32_t TargetIdx = (Dim == 1u) ? 4u : (Dim == 3u) ? 1u : (Dim == 5u) ? 2u : (Dim == 4u) ? 3u : 0u;
+        TexObject* Tex = (Dim == 0u) ? nullptr : S.Units[Unit][TargetIdx];
         const auto& Samp = S.Samplers[(Stage == 0 ? 18u : 0u) + T];
         TexParams Params = Tex ? Tex->Params : TexParams{};
         if (Tex && Samp.Valid) Params = Samp.Params;
+        const char* DummyReason = nullptr;
         bool Ok = Tex && Tex->ImagePtr && Tex->ImagePtr->Handle && Tex->CompleteStorage;
-        if (Ok && Tex->Integer &&
-            (Params.MagFilter != VK_FILTER_NEAREST || Params.MinFilter != VK_FILTER_NEAREST ||
-             (Params.Mipmapped && Params.MipmapMode != VK_SAMPLER_MIPMAP_MODE_NEAREST)))
-            Ok = false;
+        if (!Ok) DummyReason = !Tex ? "no_tex" : (!Tex->ImagePtr || !Tex->ImagePtr->Handle) ? "no_img" : "incomplete";
         if (Ok && Shadow && !Tex->Depth) {
             if (TexObject* Copy = EnsureShadowDepthCopy(*Tex))
                 Tex = Copy;
-            else
+            else {
                 Ok = false;
+                DummyReason = "shadow_copy";
+            }
         }
-        if (Ok && Integer != Tex->Integer && (Tex->Compressed || !Integer)) Ok = false;
+        if (Ok && Integer != Tex->Integer && (Tex->Compressed || !Integer)) {
+            Ok = false;
+            DummyReason = "int_mismatch";
+        }
         if (!Ok) {
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDummyTexture(
+                Prog.Id, Stage, Unit, Dim, Integer, Shadow, S.BoundTextures[Unit].Address, Tex ? Tex->Gx2Format : 0u,
+                (Tex && Tex->ImagePtr) ? Tex->ImagePtr->Desc.Width : 0u,
+                (Tex && Tex->ImagePtr) ? Tex->ImagePtr->Desc.Height : 0u, DummyReason);
             Tex = DummyTexture(Dim ? Dim : 2u, Integer, false, Shadow);
             Params = Tex->Params;
         }
         VkImageView View = TextureObjectView(*Tex, Dim ? Dim : 2u, Integer, false);
         if (!View) {
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDummyTexture(
+                Prog.Id, Stage, Unit, Dim, Integer, Shadow, S.BoundTextures[Unit].Address, Tex ? Tex->Gx2Format : 0u,
+                (Tex && Tex->ImagePtr) ? Tex->ImagePtr->Desc.Width : 0u,
+                (Tex && Tex->ImagePtr) ? Tex->ImagePtr->Desc.Height : 0u, "null_view");
             Tex = DummyTexture(Dim ? Dim : 2u, Integer, false, Shadow);
             Params = Tex->Params;
             View = TextureObjectView(*Tex, Dim ? Dim : 2u, Integer, false);
+        }
+        if (IsRenderingActive() && Tex->ImagePtr) {
+            for (const ColorTarget* Color : S.Framebuffer.Colors) {
+                if (Color && &Color->Img == Tex->ImagePtr) {
+                    D.ReadsActiveAttachment = true;
+                    break;
+                }
+            }
+            if (!D.ReadsActiveAttachment && S.Framebuffer.Depth && &S.Framebuffer.Depth->Img == Tex->ImagePtr)
+                D.ReadsActiveAttachment = true;
         }
         const VkSampler Sampler = TextureObjectSampler(Params, Shadow, Integer || Tex->Integer);
         auto& Img = D.Images[D.ImageCount++];

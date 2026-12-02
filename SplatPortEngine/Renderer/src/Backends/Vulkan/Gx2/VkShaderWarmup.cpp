@@ -1,13 +1,15 @@
 #include "Gx2/RenderApi.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkProgramLinkerDetail.hpp"
+#include "Backends/Vulkan/Gx2/VkShaderWarmupTypes.hpp"
 #include "Utils.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkImages.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
-#include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -17,28 +19,39 @@
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 namespace WarmDetail {
-constexpr uint32_t WarmMagic = 0x4D574252u;
-constexpr uint32_t WarmVersion = 1u;
-constexpr uint32_t TagProgram = 1u;
-
-struct WarmProgRec {
-    uint64_t Key{0};
-    uint32_t Rect{0};
-    uint32_t Points{0};
-};
 
 std::mutex WarmMutex;
 std::FILE* WarmFile{nullptr};
 std::unordered_set<uint64_t> SeenPrograms;
+std::unordered_set<uint64_t> SeenPipelines;
+std::vector<WarmPipeRec> PendingPipelines;
+std::atomic<bool> HasPending{false};
 bool Started{false};
 
 static std::string WarmFilePath() {
     const std::string Dir = TranslationCacheDir();
     if (Dir.empty()) return {};
     char Buf[64];
-    std::snprintf(Buf, sizeof(Buf), "/v2_c%d_warm.bin",
+    std::snprintf(Buf, sizeof(Buf), "/v4_c%d_warm.bin",
                   ::SplatPortEngine::Renderer::Vulkan::GetCaps().NegativeOneToOne ? 1 : 0);
     return Dir + Buf;
+}
+
+static bool FormatsSupported(const WarmPipeRec& W) {
+    for (VkFormat F : W.Colors) {
+        if (F != VK_FORMAT_UNDEFINED &&
+            !::SplatPortEngine::Renderer::Vulkan::FormatSupports(F, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT))
+            return false;
+    }
+    return W.Depth == VK_FORMAT_UNDEFINED ||
+           ::SplatPortEngine::Renderer::Vulkan::FormatSupports(W.Depth, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT);
+}
+
+static void AppendRecord(uint32_t Tag, const void* Data, uint32_t Size) {
+    const uint32_t Header[2] = {Tag, Size};
+    std::fwrite(Header, 4, 2, WarmFile);
+    std::fwrite(Data, 1, Size, WarmFile);
+    std::fflush(WarmFile);
 }
 } // namespace WarmDetail
 
@@ -46,15 +59,66 @@ void WarmRecordProgram(uint64_t Key, uint32_t Rect, uint32_t Points) {
     std::lock_guard Lock(WarmDetail::WarmMutex);
     if (!WarmDetail::WarmFile || !Key || !WarmDetail::SeenPrograms.insert(Key).second) return;
     const WarmDetail::WarmProgRec Rec{Key, Rect, Points};
-    const uint32_t Header[2] = {WarmDetail::TagProgram, sizeof(Rec)};
-    std::fwrite(Header, 4, 2, WarmDetail::WarmFile);
-    std::fwrite(&Rec, 1, sizeof(Rec), WarmDetail::WarmFile);
-    std::fflush(WarmDetail::WarmFile);
+    WarmDetail::AppendRecord(WarmDetail::TagProgram, &Rec, sizeof(Rec));
 }
 
-void WarmRecordPipeline(const std::string&, const std::vector<uint8_t>&) {}
+void WarmRecordPipeline(const WarmPipelineSpec& Spec) {
+    std::lock_guard Lock(WarmDetail::WarmMutex);
+    if (!WarmDetail::WarmFile || !Spec.Prog || !Spec.Prog->WarmKey || Spec.InputCount > 32u) return;
+    const WarmDetail::WarmPipeRec Rec{Spec.Prog->WarmKey,
+                                      Spec.Topology,
+                                      Spec.PsUintMask,
+                                      Spec.PsSintMask,
+                                      Spec.Colors,
+                                      Spec.Depth,
+                                      uint8_t(Spec.Stencil ? 1u : 0u),
+                                      uint8_t(Spec.Sw.Discard ? 1u : 0u),
+                                      uint8_t(Spec.Sw.HalfZ ? 1u : 0u),
+                                      uint8_t(Spec.Sw.ZClip ? 1u : 0u),
+                                      Spec.Sw.LogicOp,
+                                      static_cast<uint8_t>(Spec.InputCount),
+                                      Spec.InputAttrs,
+                                      Spec.Blend};
+    if (!WarmDetail::SeenPipelines.insert(Utils::HashBytes(&Rec, sizeof(Rec))).second) return;
+    WarmDetail::AppendRecord(WarmDetail::TagPipeline, &Rec, sizeof(Rec));
+}
 
-void WarmPoll() {}
+void WarmPoll() {
+    if (!WarmDetail::HasPending.load(std::memory_order_acquire)) return;
+    std::vector<WarmPipelineSpec> Ready;
+    {
+        std::lock_guard Lock(WarmDetail::WarmMutex);
+        for (auto It = WarmDetail::PendingPipelines.begin(); It != WarmDetail::PendingPipelines.end();) {
+            const auto& W = *It;
+            Program* Prog = FindCachedProgram(W.ProgramKey);
+            if (!Prog || !WarmDetail::FormatsSupported(W)) {
+                It = WarmDetail::PendingPipelines.erase(It);
+                continue;
+            }
+            if (!Prog->Compiled.Ready()) {
+                ++It;
+                continue;
+            }
+            const bool Ok = Prog->Compiled.Get([](const auto& J) { return LinkerDetail::GetQueue().Get(J); });
+            if (Ok) {
+                Ready.push_back(WarmPipelineSpec{Prog,
+                                                 W.Topology,
+                                                 W.Colors,
+                                                 W.Blend,
+                                                 W.Depth,
+                                                 W.Stencil != 0,
+                                                 W.PsUintMask,
+                                                 W.PsSintMask,
+                                                 W.InputCount,
+                                                 W.Attrs,
+                                                 {W.Discard != 0, W.HalfZ != 0, W.ZClip != 0, W.LogicOp}});
+            }
+            It = WarmDetail::PendingPipelines.erase(It);
+        }
+        WarmDetail::HasPending.store(!WarmDetail::PendingPipelines.empty(), std::memory_order_release);
+    }
+    for (const auto& Spec : Ready) EnqueueWarmPipeline(Spec);
+}
 
 void WarmStart(void (*Progress)(double)) {
     if (WarmDetail::Started) return;
@@ -71,13 +135,18 @@ void WarmStart(void (*Progress)(double)) {
             std::fread(Hdr, 4, 2, F) == 2 && Hdr[0] == WarmDetail::WarmMagic && Hdr[1] == WarmDetail::WarmVersion;
         if (ValidFile) {
             uint32_t RecHdr[2]{};
-            while (std::fread(RecHdr, 4, 2, F) == 2) {
+            while (std::fread(RecHdr, 4, 2, F) == 2 && RecHdr[1] <= (1u << 20)) {
                 if (RecHdr[0] == WarmDetail::TagProgram && RecHdr[1] == sizeof(WarmDetail::WarmProgRec)) {
                     WarmDetail::WarmProgRec Rec{};
                     if (std::fread(&Rec, 1, sizeof(Rec), F) == sizeof(Rec) && SeenKeys.insert(Rec.Key).second) {
                         WarmDetail::SeenPrograms.insert(Rec.Key);
                         Programs.push_back(Rec);
                     }
+                } else if (RecHdr[0] == WarmDetail::TagPipeline && RecHdr[1] == sizeof(WarmDetail::WarmPipeRec)) {
+                    WarmDetail::WarmPipeRec Rec{};
+                    if (std::fread(&Rec, 1, sizeof(Rec), F) != sizeof(Rec)) break;
+                    if (WarmDetail::SeenPipelines.insert(Utils::HashBytes(&Rec, sizeof(Rec))).second)
+                        WarmDetail::PendingPipelines.push_back(Rec);
                 } else {
                     std::fseek(F, long(RecHdr[1]), SEEK_CUR);
                 }
@@ -85,11 +154,11 @@ void WarmStart(void (*Progress)(double)) {
         }
         std::fclose(F);
     }
+    WarmDetail::HasPending.store(!WarmDetail::PendingPipelines.empty(), std::memory_order_release);
 
     if (!Programs.empty()) {
-        std::atomic<size_t> Next{0};
-        std::atomic<size_t> Done{0};
-        const unsigned Workers = std::clamp(std::thread::hardware_concurrency(), 2u, 8u);
+        std::atomic<size_t> Next{0}, Done{0};
+        const unsigned Workers = std::clamp(std::thread::hardware_concurrency(), 2u, 12u);
         std::vector<std::thread> Pool;
         for (unsigned W = 0; W < Workers; ++W) {
             Pool.emplace_back([&] {
@@ -114,11 +183,14 @@ void WarmStart(void (*Progress)(double)) {
         }
         // Progress invokes Vulkan splash presentation, which must run only on this owner thread.
         while (Done.load(std::memory_order_relaxed) < Programs.size()) {
+            WarmPoll();
             if (Progress) Progress(double(Done.load(std::memory_order_relaxed)) / double(Programs.size()));
             std::this_thread::sleep_for(std::chrono::milliseconds(30));
         }
         for (auto& T : Pool) T.join();
-        Utils::TraceLog(Utils::LogLevel::Info, "warm", "Warmed %zu cached shader programs\n", Programs.size());
+        WarmPoll();
+        Utils::TraceLog(Utils::LogLevel::Info, "warm", "Warmed %zu programs and queued %zu pipelines\n",
+                        Programs.size(), WarmDetail::SeenPipelines.size());
     }
 
     if (ValidFile) {
@@ -132,6 +204,10 @@ void WarmStart(void (*Progress)(double)) {
 
 void ShutdownWarmup() {
     std::lock_guard Lock(WarmDetail::WarmMutex);
+    WarmDetail::PendingPipelines.clear();
+    WarmDetail::SeenPrograms.clear();
+    WarmDetail::SeenPipelines.clear();
+    WarmDetail::HasPending.store(false, std::memory_order_release);
     if (WarmDetail::WarmFile) {
         std::fclose(WarmDetail::WarmFile);
         WarmDetail::WarmFile = nullptr;

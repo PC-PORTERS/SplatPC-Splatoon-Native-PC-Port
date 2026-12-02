@@ -31,6 +31,7 @@ struct StageDescriptors {
     uint32_t WriteCount{0};
     uint32_t BufferCount{0};
     uint32_t ImageCount{0};
+    bool ReadsActiveAttachment{false};
 };
 
 RenderState& State();
@@ -119,10 +120,11 @@ VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::a
                        const std::array<VkPipelineColorBlendAttachmentState, 8>& Blend, VkFormat Depth, bool Stencil,
                        uint32_t PsUintMask, uint32_t PsSintMask, uint32_t InputCount, const void* InputAttrs,
                        bool Xfb = false);
+void EnqueueWarmPipeline(const WarmPipelineSpec& Spec);
 void WarmStart(void (*Progress)(double) = nullptr);
 void WarmPoll();
 void WarmRecordProgram(uint64_t Key, uint32_t Rect, uint32_t Points);
-void WarmRecordPipeline(const std::string& Key, const std::vector<uint8_t>& Blob);
+void WarmRecordPipeline(const WarmPipelineSpec& Spec);
 void ShutdownShadersAndPipelines();
 void PresentSplash(double Progress);
 void DestroySplash();

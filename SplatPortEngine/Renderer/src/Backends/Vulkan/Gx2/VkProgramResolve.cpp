@@ -7,6 +7,7 @@
 #include "Utils.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/Gx2/VkProgramLinkerDetail.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkShader.hpp"
 
@@ -46,16 +47,21 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
                      uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background) {
     OutReused = false;
     if (!VsGlsl || !*VsGlsl || !PsGlsl || !*PsGlsl) return nullptr;
-    uint64_t H = Utils::HashBytes(VsGlsl, std::strlen(VsGlsl)) ^
-                 (Utils::HashBytes(PsGlsl, std::strlen(PsGlsl)) * Utils::GoldenRatio64);
-    H ^= uint64_t(Rect) << 32 | Points;
+    auto Mix = [](uint64_t& Acc, uint64_t Val) { Acc ^= Val + Utils::GoldenRatio64 + (Acc << 6) + (Acc >> 2); };
+    uint64_t H = Utils::HashBytes(VsGlsl, std::strlen(VsGlsl));
+    Mix(H, Utils::HashBytes(PsGlsl, std::strlen(PsGlsl)));
+    Mix(H, (uint64_t(Rect) << 32) | Points);
     for (const auto& Stage : Info) {
-        H ^= uint64_t(Stage.UniformMode) ^ (uint64_t(Stage.RegisterCount) << 8);
-        if (!Stage.Remapped.empty())
-            H ^= Utils::HashBytes(Stage.Remapped.data(), Stage.Remapped.size() * sizeof(R700UniformEntry));
-        H ^= Utils::HashBytes(Stage.BufferBindings.data(), sizeof(Stage.BufferBindings));
+        Mix(H, (uint64_t(Stage.UniformMode) << 16) | Stage.RegisterCount);
+        Mix(H, (uint64_t(Stage.StreamoutMask) << 32) | Stage.Vk.PixelOutputs);
+        for (const auto& Entry : Stage.Remapped) {
+            const uint32_t Words[] = {Entry.IsRegister, Entry.Bank, Entry.Index, Entry.MappedIndex};
+            Mix(H, Utils::HashBytes(Words, sizeof(Words)));
+        }
+        Mix(H, Utils::HashBytes(Stage.AttributeLocations.data(), sizeof(Stage.AttributeLocations)));
+        Mix(H, Utils::HashBytes(Stage.BufferBindings.data(), sizeof(Stage.BufferBindings)));
+        Mix(H, Utils::HashBytes(Stage.TextureCompare.data(), Stage.TextureCompare.size()));
     }
-    H ^= Utils::HashBytes(Info[0].AttributeLocations.data(), sizeof(Info[0].AttributeLocations));
 
     auto& Linked = LinkerDetail::ProgramsBySource()[H];
     OutReused = (Linked != nullptr);
@@ -88,6 +94,11 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
                                                         : ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
                                                               VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource);
                 Prog->Valid = Prog->Vs && Ps && (!Prog->Rect || Prog->Gs) && LinkerDetail::CreateProgramLayouts(*Prog);
+                if (!Prog->Valid) {
+                    Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg", "LinkInvalid id=%u vs=%d ps=%d rect=%u gs=%d",
+                                    Prog->Id, Prog->Vs != VK_NULL_HANDLE, Ps != VK_NULL_HANDLE, Prog->Rect,
+                                    Prog->Gs != VK_NULL_HANDLE);
+                }
                 return Prog->Valid;
             },
             Background);
@@ -116,9 +127,15 @@ static ShaderProgramInfo ActiveShaderProgram(const RenderState& S, uint8_t* Mem,
 Program* ResolveActiveProgram(uint8_t* Mem) {
     auto& S = State();
     WarmStart();
+    WarmPoll();
     const auto Vs = ActiveShaderProgram(S, Mem, false);
     const auto Ps = ActiveShaderProgram(S, Mem, true);
-    if (!Vs || !Ps) return nullptr;
+    if (!Vs || !Ps) {
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail(
+            !Vs ? "no_vs" : "no_ps", S.VsFromRegs ? S.Regs[0xA216u] : S.CurVs, S.PsFromRegs ? S.Regs[0xA210u] : S.CurPs,
+            (S.VsFromRegs ? 1u : 0u) | (S.PsFromRegs ? 2u : 0u), S.CurrentFboId);
+        return nullptr;
+    }
 
     const auto* Fs = S.FindFetchInfo(S.ActiveFetch);
     const std::span<const R700FetchAttribute> Attrs =
@@ -131,19 +148,34 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
     uint64_t MemoKey = 0u;
     if (Program* FastHit =
             TryResolveProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, MemoKey)) {
-        return EnsureProgramCompiled(FastHit);
+        Program* Out = EnsureProgramCompiled(FastHit);
+        if (!Out) {
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail("ensure_fast", Vs.Address, Ps.Address,
+                                                                            FastHit->Id, FastHit->Valid ? 1u : 0u);
+        }
+        return Out;
     }
 
     const auto Keys = ComputeShaderKeys({Mem + Vs.Address, Vs.Size}, {Mem + Ps.Address, Ps.Size}, S.Regs, Attrs,
                                         S.CurVsAttribs, Rect, Points);
     if (Program* Hit = LookupProgramMru(Keys.ExactKey)) {
         RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Hit);
-        return EnsureProgramCompiled(Hit);
+        Program* Out = EnsureProgramCompiled(Hit);
+        if (!Out) {
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail("ensure_exact", Vs.Address, Ps.Address,
+                                                                            Hit->Id, Hit->Valid ? 1u : 0u);
+        }
+        return Out;
     }
-    if (Program* Hit = EnsureProgramCompiled(FindCachedProgram(Keys.CanonKey))) {
-        StoreCachedProgram(Keys.ExactKey, Hit);
-        RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Hit);
-        return Hit;
+    if (Program* CachedCanon = FindCachedProgram(Keys.CanonKey)) {
+        if (Program* Hit = EnsureProgramCompiled(CachedCanon)) {
+            StoreCachedProgram(Keys.ExactKey, Hit);
+            RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Hit);
+            return Hit;
+        }
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail("ensure_canon", Vs.Address, Ps.Address,
+                                                                        CachedCanon->Id, CachedCanon->Valid ? 1u : 0u);
+        return nullptr;
     }
 
     std::string VsGlsl, PsGlsl;
@@ -153,27 +185,44 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
         const std::span<const uint8_t> VsBytes{Mem + Vs.Address, Vs.Size};
         const std::span<const uint8_t> PsBytes{Mem + Ps.Address, Ps.Size};
         const std::span<const uint32_t> Regs{S.Regs.data(), S.Regs.size()};
-        auto VsStage = ::SplatPortEngine::Renderer::Gx2::TranslateGx2VertexShader(VsBytes, Regs, Attrs, S.CurVsAttribs);
-        auto PsStage = ::SplatPortEngine::Renderer::Gx2::TranslateGx2PixelShader(PsBytes, Regs);
-        if (!VsStage.Ok || !PsStage.Ok) return nullptr;
+        const bool NegativeOneToOne = ::SplatPortEngine::Renderer::Vulkan::GetCaps().NegativeOneToOne;
+        auto VsStage = ::SplatPortEngine::Renderer::Gx2::TranslateGx2VertexShader(VsBytes, Regs, Attrs, S.CurVsAttribs,
+                                                                                  NegativeOneToOne);
+        auto PsStage = ::SplatPortEngine::Renderer::Gx2::TranslateGx2PixelShader(PsBytes, Regs, NegativeOneToOne);
+        if (!VsStage.Ok || !PsStage.Ok) {
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail(
+                !VsStage.Ok ? "trans_vs" : "trans_ps", Vs.Address, Ps.Address, S.CurVsAttribs, uint32_t(Attrs.size()));
+            return nullptr;
+        }
         Info[0] = VsStage.Info;
         Info[1] = PsStage.Info;
         VsGlsl = std::move(VsStage.Source);
         PsGlsl = std::move(PsStage.Source);
-        if (VsGlsl.empty() || PsGlsl.empty()) return nullptr;
+        if (VsGlsl.empty() || PsGlsl.empty()) {
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail(
+                "empty_glsl", Vs.Address, Ps.Address, uint32_t(VsGlsl.size()), uint32_t(PsGlsl.size()));
+            return nullptr;
+        }
         StoreTranslation(Keys.ExactKey, VsGlsl, PsGlsl, Info, Keys.CanonKey);
     }
-    if (VsGlsl.empty() || PsGlsl.empty()) return nullptr;
+    if (VsGlsl.empty() || PsGlsl.empty()) {
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail(
+            "empty_cached", Vs.Address, Ps.Address, uint32_t(VsGlsl.size()), uint32_t(PsGlsl.size()));
+        return nullptr;
+    }
 
     bool Reused = false;
     Program* Prog = LinkProgram(VsGlsl.c_str(), PsGlsl.c_str(), Info, Rect, Points, true, Reused, false);
-    if (Prog) {
-        if (!Prog->WarmKey) Prog->WarmKey = Keys.ExactKey;
-        WarmRecordProgram(Keys.ExactKey, Rect, Points);
-        StoreCachedProgram(Keys.ExactKey, Prog);
-        if (Keys.CanonKey) StoreCachedProgram(Keys.CanonKey, Prog);
-        RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Prog);
+    if (!Prog) {
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail("link_fail", Vs.Address, Ps.Address, Rect,
+                                                                        Points);
+        return nullptr;
     }
+    if (!Prog->WarmKey) Prog->WarmKey = Keys.ExactKey;
+    WarmRecordProgram(Keys.ExactKey, Rect, Points);
+    StoreCachedProgram(Keys.ExactKey, Prog);
+    if (Keys.CanonKey) StoreCachedProgram(Keys.CanonKey, Prog);
+    RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Prog);
     return Prog;
 }
 

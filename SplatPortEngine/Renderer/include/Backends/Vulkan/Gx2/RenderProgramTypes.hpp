@@ -60,6 +60,29 @@ struct PipelineSwitches {
     bool Discard{false};
     bool HalfZ{false};
     bool ZClip{true};
+    uint8_t LogicOp{0xCCu};
+};
+
+struct VertexAttrSlot {
+    uint32_t Location{0};
+    VkFormat Format{VK_FORMAT_UNDEFINED};
+    uint32_t Stride{0};
+    uint32_t Rate{0};
+    uint32_t Divisor{1};
+};
+
+struct WarmPipelineSpec {
+    Program* Prog{nullptr};
+    VkPrimitiveTopology Topology{VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    std::array<VkFormat, 8> Colors{};
+    std::array<VkPipelineColorBlendAttachmentState, 8> Blend{};
+    VkFormat Depth{VK_FORMAT_UNDEFINED};
+    bool Stencil{false};
+    uint32_t PsUintMask{0};
+    uint32_t PsSintMask{0};
+    uint32_t InputCount{0};
+    std::array<VertexAttrSlot, 32> InputAttrs{};
+    PipelineSwitches Sw{};
 };
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2

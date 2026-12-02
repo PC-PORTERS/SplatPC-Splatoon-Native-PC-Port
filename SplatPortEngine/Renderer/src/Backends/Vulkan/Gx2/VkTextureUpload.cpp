@@ -4,6 +4,7 @@
 #include "Gx2/Surface.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -82,30 +83,47 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
     }
     S.BoundTextures[Slot].Address = TexAddr;
     std::memcpy(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28);
-    const uint32_t Word4 = Internal::ReadDescriptorWord(Data, 0x90u);
+    uint32_t Word4 = Internal::ReadDescriptorWord(Data, 0x90u);
+    if (Word4 == 0u) {
+        const uint32_t Comp = Internal::ReadDescriptorWord(Data, TextureOffset::CompMap);
+        const uint32_t Encoded = Comp ? Comp : 0x00010203u;
+        Word4 = 0x8000u;
+        for (unsigned C = 0; C < 4u; ++C) Word4 |= ((Encoded >> (24u - C * 8u)) & 7u) << (16u + C * 3u);
+    }
     ExtractTextureRegisters(S.Regs.data(), Data, Slot);
 
     auto& Entry = LookupOrCreateTexEntry(Mem, Data, Slot);
     const uint32_t W = Internal::ReadDescriptorWord(Data, SurfaceOffset::Width);
-    const uint32_t H = Internal::ReadDescriptorWord(Data, SurfaceOffset::Height);
+    const uint32_t RawH = Internal::ReadDescriptorWord(Data, SurfaceOffset::Height);
     const uint32_t Fmt = Internal::ReadDescriptorWord(Data, SurfaceOffset::Format);
     const uint32_t ImgPtr = Internal::ReadDescriptorWord(Data, SurfaceOffset::Image);
     const uint32_t ImgSz = Internal::ReadDescriptorWord(Data, SurfaceOffset::ImageSize);
     const uint32_t Dim = Internal::ReadDescriptorWord(Data, SurfaceOffset::Dim);
-    const TexTarget Target = (Dim == 3u)   ? TexTarget::TextureCubeArray
+    const TexTarget Target = (Dim == 0u)   ? TexTarget::Texture1D
+                             : (Dim == 3u) ? TexTarget::TextureCubeArray
                              : (Dim == 5u) ? TexTarget::Texture2DArray
                              : (Dim == 2u) ? TexTarget::Texture3D
                                            : TexTarget::Texture2D;
-    const uint32_t FirstSlice = Internal::ReadDescriptorWord(Data, TextureOffset::ViewFirstSlice);
+    const uint32_t H = (Target == TexTarget::Texture1D) ? 1u : RawH;
     const uint32_t SurfaceLayers = std::max(1u, Internal::ReadDescriptorWord(Data, SurfaceOffset::Depth));
-    const uint32_t Layers =
-        (Target == TexTarget::Texture2D) ? 1u
-        : (Dim == 2u)
-            ? SurfaceLayers
-            : std::min(SurfaceLayers, std::max(1u, Internal::ReadDescriptorWord(Data, TextureOffset::ViewNumSlices)));
+    const uint32_t FirstSlice =
+        std::min(SurfaceLayers - 1u, Internal::ReadDescriptorWord(Data, TextureOffset::ViewFirstSlice));
+    const uint32_t Remaining = SurfaceLayers - FirstSlice;
+    uint32_t Layers = 1u;
+    if (Target == TexTarget::Texture3D) {
+        Layers = SurfaceLayers;
+    } else if (Target != TexTarget::Texture2D && Target != TexTarget::Texture1D) {
+        Layers = std::max(1u, Internal::ReadDescriptorWord(Data, TextureOffset::ViewNumSlices));
+        if (Target == TexTarget::TextureCubeArray && Layers < 6u && Remaining >= 6u) Layers = 6u;
+        Layers = std::min(Remaining, Layers);
+    }
     const uint32_t MipLevels =
         std::min(14u, std::max(1u, Internal::ReadDescriptorWord(Data, SurfaceOffset::MipLevels)));
-    if (!W || !H) return;
+    if (!W || !H) {
+        S.Units[Slot].fill(nullptr);
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteTexUploadSkip("zero_dim", TexAddr, Slot, Fmt, Dim, W, H);
+        return;
+    }
 
     if (Entry.Created && Entry.Tex.Target != Target) {
         ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Entry.Img);
@@ -158,26 +176,31 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
         Entry.MipLevels = MipLevels;
         Internal::UploadTextureStorageAndMips(Entry, Mem, Data, Target, Dim, W, H, SurfaceLayers, Layers, MipLevels,
                                               Fmt, FirstSlice, ImgPtr, ImgSz);
+    } else if (!ImgPtr && !Entry.Img.Handle) {
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteTexUploadSkip("no_imgptr", TexAddr, Slot, Fmt, Dim, W, H);
     }
 
-    if (Target != TexTarget::Texture2D && Entry.Img.Handle && !Entry.NoColorAlias) {
+    if (Target != TexTarget::Texture2D && Target != TexTarget::Texture1D && Entry.Img.Handle && !Entry.NoColorAlias) {
         const uint32_t Pitch = Internal::ReadDescriptorWord(Data, SurfaceOffset::Pitch);
         ColorImageKey Low{};
         Low[0] = ImgPtr;
+        if (Entry.CopiedDestination != Entry.Img.ContentGeneration) {
+            Entry.CopiedSources.clear();
+            Entry.CopiedDestination = Entry.Img.ContentGeneration;
+        }
         bool Copied = false;
         for (auto It = S.CbMap.lower_bound(Low); It != S.CbMap.end() && It->first[0] == ImgPtr; ++It) {
             const auto& Key = It->first;
             const uint32_t LayerLim = (Dim == 2u) ? std::max(1u, Layers >> Key[5]) : Layers;
-            if (Key[1] != Fmt || Key[2] != W || Key[3] != H || Key[4] != Pitch || Key[5] >= MipLevels ||
+            const bool FmtMatch = (Key[1] == Fmt) || ((Key[1] & ~0x400u) == (Fmt & ~0x400u) &&
+                                                      ((Key[1] & 0x3Fu) == 0x1Au || (Key[1] & 0x3Fu) == 0x19u));
+            if (!FmtMatch || Key[2] != W || Key[3] != H || Key[4] != Pitch || Key[5] >= MipLevels ||
                 Key[6] < FirstSlice || Key[6] - FirstSlice >= LayerLim || std::max(1u, Key[7]) != 1u) {
                 continue;
             }
             auto& Cb = const_cast<ColorTarget&>(It->second);
-            if (Entry.CopiedDestination != Entry.Img.ContentGeneration) {
-                Entry.CopiedSources.clear();
-                Entry.CopiedDestination = Entry.Img.ContentGeneration;
-            }
-            if (Entry.CopiedSources[Cb.Id] == Cb.Img.ContentGeneration && !Copied) continue;
+            // Once an earlier view mutates the destination, later overlapping views must re-restore their bytes.
+            if (!Copied && Entry.CopiedSources[Cb.Id] == Cb.Img.ContentGeneration) continue;
             Internal::EndRendering();
             ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
             const bool Is3d = (Entry.Img.Desc.Type == VK_IMAGE_TYPE_3D);
@@ -194,6 +217,11 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
                 Copied = true;
             }
         }
+    }
+    if (!Entry.Img.Handle || !Entry.Tex.ImagePtr || !Entry.Tex.CompleteStorage) {
+        S.Units[Slot].fill(nullptr);
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteTexUploadSkip("incomplete", TexAddr, Slot, Fmt, Dim, W, H);
+        return;
     }
     Entry.Tex.Swizzle = Word4;
     Internal::BindUnit(Slot, &Entry.Tex);

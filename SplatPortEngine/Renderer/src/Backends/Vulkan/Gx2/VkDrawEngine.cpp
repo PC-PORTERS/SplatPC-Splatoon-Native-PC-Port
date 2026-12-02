@@ -5,6 +5,7 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils.hpp"
 #include "Utils/Binary.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
@@ -45,11 +46,19 @@ unsigned SinceSubmit{0};
 bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count, uint32_t FirstVertex,
                       const Internal::IndexStream& Indices) {
     ::SplatPortEngine::Renderer::Vulkan::CommandBatchScope Batch;
-    if (!Prog || !Prog->Valid) return false;
     auto& S = Internal::State();
+    if (!Prog || !Prog->Valid) {
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSkip(Prog ? "prog_invalid" : "no_prog",
+                                                                     Prog ? Prog->Id : 0u, Prim, Count, S.CurrentFboId);
+        return false;
+    }
     const bool StreamoutOnly =
         (Prog->Info[0].StreamoutMask != 0u) && (S.Regs[0xA2ACu] & 1u) && (S.Regs[0xA204u] & (1u << 22));
-    if (!Internal::EnsureRendering(StreamoutOnly)) return false;
+    if (!Internal::EnsureRendering(StreamoutOnly)) {
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSkip("no_render_pass", Prog->Id, Prim, Count,
+                                                                     S.CurrentFboId);
+        return false;
+    }
 
     const VkPrimitiveTopology Topology = Internal::PrimitiveToVk(Prim);
     std::array<VkFormat, 8> Colors{};
@@ -62,7 +71,11 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
     if (Internal::CurrentDynamicSerial() != ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial())
         Internal::ResetCommandTracking();
-    if (!Internal::ApplyDynamicState(Cb, Topology, Indices.Indexed && Indices.Restart)) return false;
+    if (!Internal::ApplyDynamicState(Cb, Topology, Indices.Indexed && Indices.Restart)) {
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSkip("dyn_state", Prog->Id, Prim, Count,
+                                                                     S.CurrentFboId);
+        return false;
+    }
     uint64_t Epoch = Internal::CurrentTrackingEpoch();
 
     const uint32_t Loops = S.DrawFirstInstance ? S.DrawInstances : 1u;
@@ -103,13 +116,20 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         Internal::BindVertexInputs(Mem, *Prog, InputCount, InputAttrs.data(), VbBuffers, VbOffsets);
         const VkPipeline Pipe = Internal::GetPipeline(*Prog, Topology, Colors, Blend, DepthFmt, Stencil, UintMask,
                                                       SintMask, InputCount, InputAttrs.data(), false);
-        if (!Pipe) return Any;
+        if (!Pipe) {
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSkip("no_pipe", Prog->Id, Prim, Count,
+                                                                         S.CurrentFboId);
+            return Any;
+        }
 
         Internal::StageDescriptors Sd{};
         if (!Internal::StageBuildUniformsAndTextures(Mem, *Prog, 0, Sd) ||
             !Internal::StageBuildUniformsAndTextures(Mem, *Prog, 1, Sd)) {
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSkip("stage_desc", Prog->Id, Prim, Count,
+                                                                         S.CurrentFboId);
             return Any;
         }
+        if (Sd.ReadsActiveAttachment) Internal::EndRendering();
         if (!Internal::EnsureRendering(StreamoutOnly)) return Any;
         Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
         if (Internal::CurrentDynamicSerial() != ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial())
@@ -153,6 +173,70 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
             }
             if (S.Framebuffer.Depth && ((S.Raster.DepthTest && S.Raster.DepthWrite) || S.Raster.StencilTest))
                 ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.Framebuffer.Depth->Img);
+        }
+        if (::SplatPortEngine::Renderer::Vulkan::DebugDiag::IsCaptureFrame()) {
+            const auto* Cb0 = S.Framebuffer.Colors[0];
+            const auto* Db = S.Framebuffer.Depth;
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSummary({S.CurrentFboId,
+                                                                             Cb0 ? Cb0->Id : 0u,
+                                                                             Cb0 ? Cb0->Gx2Format : 0u,
+                                                                             Db ? Db->Id : 0u,
+                                                                             Db ? Db->Gx2Format : 0u,
+                                                                             Prog->Id,
+                                                                             Prim,
+                                                                             Count,
+                                                                             S.Raster.Viewport[0],
+                                                                             S.Raster.Viewport[1],
+                                                                             S.Raster.Viewport[2],
+                                                                             S.Raster.Viewport[3],
+                                                                             S.Raster.ScissorTest,
+                                                                             S.Raster.Scissor[0],
+                                                                             S.Raster.Scissor[1],
+                                                                             S.Raster.Scissor[2],
+                                                                             S.Raster.Scissor[3],
+                                                                             S.Raster.ClipUpperLeft,
+                                                                             (S.Regs[0xA204u] & (1u << 19)) != 0u,
+                                                                             S.Raster.DepthTest,
+                                                                             S.Raster.DepthWrite,
+                                                                             uint32_t(S.Raster.DepthFunc),
+                                                                             S.Raster.Cull,
+                                                                             uint32_t(S.Raster.CullFace),
+                                                                             uint32_t(S.Raster.FrontFace),
+                                                                             S.Raster.BlendMask,
+                                                                             uint8_t(Blend[0].colorWriteMask),
+                                                                             InputCount});
+        }
+        if (::SplatPortEngine::Renderer::Vulkan::DebugDiag::IsCaptureFrame()) {
+            const auto* Cb0 = S.Framebuffer.Colors[0];
+            const auto* Db = S.Framebuffer.Depth;
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSummary({S.CurrentFboId,
+                                                                             Cb0 ? Cb0->Id : 0u,
+                                                                             Cb0 ? Cb0->Gx2Format : 0u,
+                                                                             Db ? Db->Id : 0u,
+                                                                             Db ? Db->Gx2Format : 0u,
+                                                                             Prog->Id,
+                                                                             Prim,
+                                                                             Count,
+                                                                             S.Raster.Viewport[0],
+                                                                             S.Raster.Viewport[1],
+                                                                             S.Raster.Viewport[2],
+                                                                             S.Raster.Viewport[3],
+                                                                             S.Raster.ScissorTest,
+                                                                             S.Raster.Scissor[0],
+                                                                             S.Raster.Scissor[1],
+                                                                             S.Raster.Scissor[2],
+                                                                             S.Raster.Scissor[3],
+                                                                             S.Raster.ClipUpperLeft,
+                                                                             (S.Regs[0xA204u] & (1u << 19)) != 0u,
+                                                                             S.Raster.DepthTest,
+                                                                             S.Raster.DepthWrite,
+                                                                             uint32_t(S.Raster.DepthFunc),
+                                                                             S.Raster.Cull,
+                                                                             uint32_t(S.Raster.CullFace),
+                                                                             uint32_t(S.Raster.FrontFace),
+                                                                             S.Raster.BlendMask,
+                                                                             uint8_t(Blend[0].colorWriteMask),
+                                                                             InputCount});
         }
         ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite();
         Any = true;

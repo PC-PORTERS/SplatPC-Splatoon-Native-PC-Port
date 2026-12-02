@@ -68,7 +68,11 @@ uint64_t SubmitWithSemaphores(const VkSemaphore* WaitSemaphore, VkPipelineStageF
     Submit.pWaitSemaphoreInfos = &WaitInfo;
 
     Detail::DrainUploadFlushes(GetDevice());
-    const VkResult Res = vkQueueSubmit2(GetQueue(), 1u, &Submit, VK_NULL_HANDLE);
+    VkResult Res = VK_SUCCESS;
+    {
+        std::lock_guard QueueLock(Detail::GetDeviceState().QueueMutex);
+        Res = vkQueueSubmit2(GetQueue(), 1u, &Submit, VK_NULL_HANDLE);
+    }
     if (Res != VK_SUCCESS)
         Utils::TraceLog(Utils::LogLevel::Fatal, "vk", "vkQueueSubmit2 failed (%d)", static_cast<int>(Res));
 

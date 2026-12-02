@@ -19,6 +19,17 @@ struct StencilFace {
     bool operator==(const StencilFace&) const = default;
 };
 
+struct TargetBlendState {
+    VkBlendFactor SrcRgb{VK_BLEND_FACTOR_ONE};
+    VkBlendFactor DstRgb{VK_BLEND_FACTOR_ZERO};
+    VkBlendFactor SrcAlpha{VK_BLEND_FACTOR_ONE};
+    VkBlendFactor DstAlpha{VK_BLEND_FACTOR_ZERO};
+    VkBlendOp EqRgb{VK_BLEND_OP_ADD};
+    VkBlendOp EqAlpha{VK_BLEND_OP_ADD};
+
+    bool operator==(const TargetBlendState&) const = default;
+};
+
 struct RasterState {
     bool DepthTest{false};
     bool DepthWrite{true};
@@ -30,12 +41,9 @@ struct RasterState {
     VkCullModeFlags CullFace{VK_CULL_MODE_BACK_BIT};
     VkFrontFace FrontFace{VK_FRONT_FACE_COUNTER_CLOCKWISE};
     bool Blend{false};
-    VkBlendFactor BlendSrcRgb{VK_BLEND_FACTOR_ONE};
-    VkBlendFactor BlendDstRgb{VK_BLEND_FACTOR_ZERO};
-    VkBlendFactor BlendSrcAlpha{VK_BLEND_FACTOR_ONE};
-    VkBlendFactor BlendDstAlpha{VK_BLEND_FACTOR_ZERO};
-    VkBlendOp BlendEqRgb{VK_BLEND_OP_ADD};
-    VkBlendOp BlendEqAlpha{VK_BLEND_OP_ADD};
+    uint8_t BlendMask{0};
+    uint8_t LogicOp{0xCCu};
+    std::array<TargetBlendState, 8> TargetBlends{};
     std::array<float, 4> BlendColor{};
     std::array<uint8_t, 8> ColorMask{15, 15, 15, 15, 15, 15, 15, 15};
     bool AlphaToCoverage{false};

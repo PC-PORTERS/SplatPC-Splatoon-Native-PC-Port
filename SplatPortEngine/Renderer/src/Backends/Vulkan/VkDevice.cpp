@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/VkInternal.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Utils.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkShader.hpp"
@@ -29,8 +30,8 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL DebugMessengerCallback(VkDebugUtilsMessage
     uint64_t& Count = IsError ? S.ValidationErrors : S.ValidationWarnings;
     ++Count;
     if (IsError) S.LastValidationError = Data && Data->pMessage ? Data->pMessage : "";
-    if (Count <= 32u || (Count & (Count - 1u)) == 0u) {
-        Utils::TraceLog(Utils::LogLevel::Info, "vk", "%s #%llu: %s",
+    if (Count <= 64u || (Count & (Count - 1u)) == 0u) {
+        Utils::TraceLog(IsError ? Utils::LogLevel::Error : Utils::LogLevel::Warning, "vk", "%s #%llu: %s",
                         IsError ? "VALIDATION ERROR" : "validation warning", static_cast<unsigned long long>(Count),
                         Data && Data->pMessage ? Data->pMessage : "");
     }
@@ -68,22 +69,11 @@ bool InitDevice(SDL_Window* Window, bool NativeDepth) {
     S.DebugUtils = Detail::HasExtension(Available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
     std::string ValEnv = Utils::GetEnv("SPLAT_VK_VALIDATION");
-    const bool Validation = !ValEnv.empty() && ValEnv != "0";
+    const bool Validation = DebugDiag::ValidationEnabledByDefault();
     const bool SyncValidation = Validation && (ValEnv == "sync" || ValEnv == "2");
 
     std::vector<const char*> Layers;
-    if (Validation) {
-        uint32_t LayerCount = 0u;
-        vkEnumerateInstanceLayerProperties(&LayerCount, nullptr);
-        std::vector<VkLayerProperties> Props(LayerCount);
-        vkEnumerateInstanceLayerProperties(&LayerCount, Props.data());
-        for (const auto& L : Props) {
-            if (std::strcmp(L.layerName, "VK_LAYER_KHRONOS_validation") == 0) {
-                Layers.push_back("VK_LAYER_KHRONOS_validation");
-                break;
-            }
-        }
-    }
+    if (Validation) Detail::AppendValidationLayerIfAvailable(Layers);
     if (S.DebugUtils) Extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
     VkApplicationInfo AppInfo{};
@@ -135,13 +125,16 @@ bool InitDevice(SDL_Window* Window, bool NativeDepth) {
     S.Caps.D24S8 = FormatSupports(VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
                                                                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                                                                    VK_FORMAT_FEATURE_TRANSFER_SRC_BIT);
+    S.Caps.D32S8 = FormatSupports(VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                                                                    VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                                                    VK_FORMAT_FEATURE_TRANSFER_SRC_BIT);
     Detail::InitSyncObjects(S.Device, S.QueueFamily);
     SetShaderDeviceHooks({GetDevice, nullptr});
     S.Ready = true;
 
-    Utils::TraceLog(Utils::LogLevel::Info, "vk", "Selected GPU: %s (push_desc=%d border=%d xfb=%d)",
-                    S.Caps.DeviceName.c_str(), S.Caps.PushDescriptor ? 1 : 0, S.Caps.CustomBorderColor ? 1 : 0,
-                    S.Caps.TransformFeedback ? 1 : 0);
+    Utils::TraceLog(Utils::LogLevel::Info, "vk", "Selected GPU: %s (val=%d push_desc=%d border=%d xfb=%d)",
+                    S.Caps.DeviceName.c_str(), S.Caps.Validation ? 1 : 0, S.Caps.PushDescriptor ? 1 : 0,
+                    S.Caps.CustomBorderColor ? 1 : 0, S.Caps.TransformFeedback ? 1 : 0);
     if (S.Surface != VK_NULL_HANDLE && !CreateOrRecreateSwapchain()) {
         Utils::TraceLog(Utils::LogLevel::Warning, "vk", "Swapchain creation deferred until window is visible");
     }
@@ -153,7 +146,10 @@ void ShutdownDevice() {
     S.FormatProps.clear();
     if (S.Device == VK_NULL_HANDLE) return;
 
-    vkDeviceWaitIdle(S.Device);
+    {
+        std::lock_guard QueueLock(S.QueueMutex);
+        vkDeviceWaitIdle(S.Device);
+    }
     Ui::ShutdownOverlay();
     ShutdownShaderCache();
     Detail::PollCompletedSubmissions();

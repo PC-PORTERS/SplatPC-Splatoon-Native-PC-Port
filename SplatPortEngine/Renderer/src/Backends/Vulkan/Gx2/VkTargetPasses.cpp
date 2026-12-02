@@ -6,6 +6,8 @@
 #include "Gx2/Surface.hpp"
 #include "Gx2/SurfaceLayout.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkTextureViewFormat.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
@@ -48,6 +50,10 @@ static float QuantizeUnorm(float Value, uint32_t Bits) {
 
 static void ClearBound(bool Color, bool Depth, bool Stencil) {
     auto& S = Internal::State();
+    ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteClear(
+        Color ? (Depth ? "ClearBuf" : "ClearCol") : "ClearDS", S.CurrentFboId, S.Framebuffer.Valid, S.TargetMasks,
+        S.Framebuffer.Depth != nullptr, S.Raster.ClearColor[0], S.Raster.ClearColor[1], S.Raster.ClearColor[2],
+        S.Raster.ClearColor[3], S.Raster.ClearDepth, S.DisplayExtent.width, S.DisplayExtent.height);
     if (!S.Framebuffer.Valid || !Internal::EnsureRendering()) return;
     const VkRect2D Area = Internal::GetRenderArea();
     VkClearRect Rect{};
@@ -68,7 +74,8 @@ static void ClearBound(bool Color, bool Depth, bool Stencil) {
             Att.colorAttachment = I;
             if (Target->Fmt.Integer) {
                 for (unsigned C = 0; C < 4; ++C) {
-                    if (Target->Gx2Format == 0x322u) {
+                    if (Internal::IsSignedIntVkFormat(Target->Fmt.Attachment) ||
+                        (Target->Gx2Format & 0xF00u) == 0x300u) {
                         Att.clearValue.color.int32[C] = static_cast<int32_t>(S.Raster.ClearColor[C]);
                     } else {
                         Att.clearValue.color.uint32[C] = static_cast<uint32_t>(std::max(0.0f, S.Raster.ClearColor[C]));
@@ -96,14 +103,29 @@ static void ClearBound(bool Color, bool Depth, bool Stencil) {
             Clears.push_back(Att);
         }
     }
-    if (Clears.empty()) return;
-    vkCmdClearAttachments(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), uint32_t(Clears.size()),
-                          Clears.data(), 1, &Rect);
-    for (const auto& C : Clears) {
-        if (C.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) {
-            ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.Framebuffer.Colors[C.colorAttachment]->Img);
-        } else {
-            ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.Framebuffer.Depth->Img);
+    if (!Clears.empty()) {
+        vkCmdClearAttachments(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), uint32_t(Clears.size()),
+                              Clears.data(), 1, &Rect);
+        for (const auto& C : Clears) {
+            if (C.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) {
+                ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.Framebuffer.Colors[C.colorAttachment]->Img);
+            } else {
+                ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.Framebuffer.Depth->Img);
+            }
+        }
+    }
+    if ((Depth || Stencil) && !S.Framebuffer.Depth && S.DepthTargetPtr && S.DepthTargetPtr->Img.Handle) {
+        const VkImageAspectFlags Aspect = (Depth ? VK_IMAGE_ASPECT_DEPTH_BIT : 0u) |
+                                          ((Stencil && S.DepthTargetPtr->Stencil) ? VK_IMAGE_ASPECT_STENCIL_BIT : 0u);
+        if (Aspect) {
+            Internal::EndRendering();
+            ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+            const VkClearDepthStencilValue Val{float(std::clamp(S.Raster.ClearDepth, 0.0, 1.0)),
+                                               S.Raster.ClearStencil & 255u};
+            const VkImageSubresourceRange Range{Aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+            vkCmdClearDepthStencilImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(),
+                                        S.DepthTargetPtr->Img.Handle, VK_IMAGE_LAYOUT_GENERAL, &Val, 1, &Range);
+            ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.DepthTargetPtr->Img);
         }
     }
 }
@@ -143,6 +165,7 @@ void ClearDepthBuffer(uint32_t DbAddr, uint8_t* Mem, float Depth, uint8_t Stenci
     const uint64_t EndSlice = uint64_t(FirstSlice) + SliceCount;
 
     auto* const Bound = S.DepthTargetPtr;
+    const ColorImageKey SavedKey = S.DepthTargetKey;
     const FramebufferState Fb = S.Framebuffer;
     const uint32_t FboId = S.CurrentFboId;
     SetDepthBuffer(DbAddr, Mem, Desc.data());
@@ -155,6 +178,7 @@ void ClearDepthBuffer(uint32_t DbAddr, uint8_t* Mem, float Depth, uint8_t Stenci
         SetDepthBuffer(DbAddr, Mem, Desc.data());
     }
     S.DepthTargetPtr = Bound;
+    S.DepthTargetKey = SavedKey;
     S.Framebuffer = Fb;
     S.CurrentFboId = FboId;
 
@@ -194,11 +218,13 @@ void ClearColorBuffer(uint32_t CbAddr, uint8_t* Mem, float R, float G, float B, 
     auto& S = Internal::State();
     S.Raster.ClearColor = {R, G, B, A};
     auto* const Bound = S.ColorTargets[0];
+    const ColorImageKey SavedKey = S.ColorTargetKeys[0];
     const FramebufferState Fb = S.Framebuffer;
     const uint32_t FboId = S.CurrentFboId;
     SetColorBuffer(CbAddr, Mem, Descriptor, 0);
     ColorTarget* Target = S.ColorTargets[0];
     S.ColorTargets[0] = Bound;
+    S.ColorTargetKeys[0] = SavedKey;
     S.Framebuffer = Fb;
     S.CurrentFboId = FboId;
     if (!Target || !Target->Img.Handle || Target->Fmt.Compressed) return;
@@ -206,7 +232,7 @@ void ClearColorBuffer(uint32_t CbAddr, uint8_t* Mem, float R, float G, float B, 
     VkClearColorValue Value{};
     if (Target->Fmt.Integer) {
         for (unsigned C = 0; C < 4u; ++C) {
-            if (Target->Gx2Format == 0x322u)
+            if (Internal::IsSignedIntVkFormat(Target->Fmt.Attachment) || (Target->Gx2Format & 0xF00u) == 0x300u)
                 Value.int32[C] = static_cast<int32_t>(S.Raster.ClearColor[C]);
             else
                 Value.uint32[C] = static_cast<uint32_t>(std::max(0.0f, S.Raster.ClearColor[C]));
@@ -216,6 +242,8 @@ void ClearColorBuffer(uint32_t CbAddr, uint8_t* Mem, float R, float G, float B, 
         UnormBitWidths(Target->Fmt.Attachment, Bits);
         for (unsigned C = 0; C < 4u; ++C) Value.float32[C] = QuantizeUnorm(S.Raster.ClearColor[C], Bits[C]);
     }
+    ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteClear("ClearCB", Target->Id, true, S.TargetMasks, false, R, G,
+                                                              B, A, 0.0, Target->Width, Target->Height);
     Internal::ClearImageColor(Target->Img, Value);
 }
 

@@ -4,6 +4,7 @@
 #include "Gx2/Perf.hpp"
 #include "HostBridge.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkShader.hpp"
@@ -81,6 +82,10 @@ void CopyToScanBuffer(uint32_t CbAddr, uint32_t ScanTarget, uint8_t* Mem, const 
         S.ScanTvSourceId = Scan.Id;
     else
         S.ScanDrcSourceId = Scan.Id;
+    ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteScanCopy(Pad != 0u, CbAddr, Scan.Id, Scan.Width, Scan.Height,
+                                                                 Scan.Gx2Format);
+    ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteScanCopy(Pad != 0u, CbAddr, Scan.Id, Scan.Width, Scan.Height,
+                                                                 Scan.Gx2Format);
 
     ::SplatPortEngine::Renderer::Vulkan::Image* Img = &Scan.Img;
     if (S.ScanFormats[Pad] & 0x400u) {
@@ -174,6 +179,9 @@ void PresentFrame(void* SdlWindow, bool GamepadMode) {
         ::SplatPortEngine::Renderer::Vulkan::SubmitCommands(false);
     }
     QueryPoll();
+    ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteFramePresent(
+        Internal::Counters().Draws, ::SplatPortEngine::Renderer::Vulkan::GetValidationErrorCount(),
+        ::SplatPortEngine::Renderer::Vulkan::GetValidationWarningCount());
 }
 
 void StartSplashWarmup() {

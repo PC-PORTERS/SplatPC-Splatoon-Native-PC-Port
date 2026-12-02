@@ -4,6 +4,7 @@
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -142,6 +143,7 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
         for (const uint32_t Sem : Plan.Imports) {
             if (Sem < 255u) Imported[Sem] = true;
         }
+        Plan.ImportedSemantics = Imported;
         for (const auto& Attr : Attributes) {
             if (Attr.Buffer >= 32u || Attr.Semantic >= 256u || Mapping[Attr.Semantic] < 0 ||
                 uint32_t(Mapping[Attr.Semantic]) >= Limit) {
@@ -152,7 +154,7 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
             Plan.Attributes.push_back(
                 {uint32_t(Mapping[Attr.Semantic]), Attr.Buffer, Attr.Offset, Attr.Divisor, Attr.Format,
                  Native.Components ? AttributeFormatToVk(Native.Type, Native.Components) : VK_FORMAT_UNDEFINED,
-                 Attr.PerInstance});
+                 Attr.PerInstance, Imported[Attr.Semantic]});
         }
     }
 
@@ -185,8 +187,17 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
     };
     std::array<BoundLoc, 32> Bound{};
     for (const auto& Attr : Plan.Attributes) {
-        if (!Vbos[Attr.Buffer].Buffer) continue;
-        if (Attr.Format == VK_FORMAT_UNDEFINED) break;
+        const bool NoVbo = !Vbos[Attr.Buffer].Buffer;
+        if (NoVbo || Attr.Format == VK_FORMAT_UNDEFINED) {
+            if (Attr.Imported) {
+                const auto& Ab = S.Attrib[Attr.Buffer];
+                ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteNullVertex(
+                    Prog.Id, 0u, int32_t(Attr.Location), Attr.Buffer, Attr.GuestFormat, Ab.GuestAddr, Ab.Size,
+                    Ab.Stride, NoVbo ? "no_vbo_imp" : "fmt_undef_imp");
+            }
+            if (NoVbo) continue;
+            break;
+        }
         const auto& Ab = S.Attrib[Attr.Buffer];
         uint32_t Off = Attr.Offset;
         if (Attr.PerInstance && S.SingleInstanceFetch)
@@ -204,6 +215,10 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
             OutBuffers[OutCount] = Vbos[B.Buffer].Buffer;
             OutOffsets[OutCount] = Vbos[B.Buffer].Offset + B.Offset;
         } else {
+            if (Sem < 256u && Plan.ImportedSemantics[Sem]) {
+                ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteNullVertex(Prog.Id, Sem, Loc, 0xFFu, 0u, 0u, 0u, 0u,
+                                                                               "unbound_imp");
+            }
             if (!VertexDetail::NullVertex.Handle) {
                 VertexDetail::NullVertex = ::SplatPortEngine::Renderer::Vulkan::CreateBuffer(
                     16, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, ::SplatPortEngine::Renderer::Vulkan::MemoryUse::Upload);

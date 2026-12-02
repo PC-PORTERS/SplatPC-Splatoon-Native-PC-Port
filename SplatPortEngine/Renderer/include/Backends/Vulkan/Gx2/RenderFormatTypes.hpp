@@ -12,6 +12,7 @@ enum class TexTarget : uint32_t {
     Texture2DArray = 1,
     Texture3D = 2,
     TextureCubeArray = 3,
+    Texture1D = 4,
 };
 
 struct VkFormatInfo {
@@ -50,6 +51,7 @@ struct TexObject {
     uint32_t Id{0};
     ::SplatPortEngine::Renderer::Vulkan::Image* ImagePtr{nullptr};
     TexTarget Target{TexTarget::Texture2D};
+    uint32_t Gx2Format{0};
     VkFormat ViewFormat{VK_FORMAT_UNDEFINED};
     uint32_t Levels{1};
     uint32_t Layers{1};
@@ -64,6 +66,7 @@ struct TexObject {
 
     VkImageView CachedView{VK_NULL_HANDLE};
     uint64_t CachedImageSerial{0};
+    uint32_t CachedGx2Format{0};
     VkFormat CachedViewFormat{VK_FORMAT_UNDEFINED};
     uint32_t CachedSwizzle{0};
     uint32_t CachedBaseLevel{0};

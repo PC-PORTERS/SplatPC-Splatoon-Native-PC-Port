@@ -44,7 +44,7 @@ uint32_t& NextProgramId() {
     auto& Queue = QueueSlot();
     if (!Queue)
         Queue = std::make_unique<::SplatPortEngine::Renderer::Vulkan::CompileQueue>(
-            std::clamp(std::thread::hardware_concurrency(), 2u, 8u));
+            std::clamp(std::thread::hardware_concurrency(), 2u, 12u));
     return *Queue;
 }
 

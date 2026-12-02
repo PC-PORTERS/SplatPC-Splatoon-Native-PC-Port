@@ -72,12 +72,10 @@ struct FetchBundle {
     bool Valid{false};
 };
 
-FetchBundle BuildFetchShader(std::span<const R700FetchAttribute> Attributes, uint32_t NumAttribs,
-                             const uint32_t* FormatTable) {
+FetchBundle BuildFetchShader(std::span<const R700FetchAttribute> Attributes, const uint32_t* FormatTable) {
     FetchBundle Bundle{};
-    Bundle.Attrs.reserve(NumAttribs);
-    for (uint32_t I = 0u; I < NumAttribs && I < Attributes.size(); ++I) {
-        const auto& A = Attributes[I];
+    Bundle.Attrs.reserve(Attributes.size());
+    for (const auto& A : Attributes) {
         if (A.Semantic >= 256u || A.Buffer >= 16u) return FetchBundle{};
         if ((A.Format & 0x3Fu) >= 20u) return FetchBundle{};
         LatteParsedFetchShaderAttribute Attr{};
@@ -106,7 +104,7 @@ FetchBundle BuildFetchShader(std::span<const R700FetchAttribute> Attributes, uin
 }
 
 ShaderStageGlsl DecompileStage(std::span<const uint8_t> Bytecode, std::span<const uint32_t> ContextRegisters,
-                               const LatteFetchShader* Fetch, bool IsPixel) {
+                               const LatteFetchShader* Fetch, bool IsPixel, bool NativeNegativeOneToOne) {
     ShaderStageGlsl Out;
     if (Bytecode.empty() || (Bytecode.size() & 7u) != 0u) return Out;
     if (ContextRegisters.size() < 0x10000u) return Out;
@@ -123,7 +121,7 @@ ShaderStageGlsl DecompileStage(std::span<const uint8_t> Bytecode, std::span<cons
         LatteDecompilerOptions Options{};
         Options.strictMul = true;
         Options.nativeVulkan = true;
-        Options.nativeVulkanNegativeOneToOne = true;
+        Options.nativeVulkanNegativeOneToOne = NativeNegativeOneToOne;
 
         LatteDecompilerOutput_t Result{};
         if (IsPixel) {
@@ -228,24 +226,27 @@ std::vector<OutputDeclaration> ExtractVertexOutputs(std::string_view Source) {
 } // namespace Detail
 
 ShaderStageGlsl TranslateGx2VertexShader(std::span<const uint8_t> Bytecode, std::span<const uint32_t> ContextRegisters,
-                                         std::span<const R700FetchAttribute> Attributes, uint32_t NumAttribs) {
-    if (NumAttribs > Attributes.size()) return {};
-    const Detail::FetchBundle Bundle = Detail::BuildFetchShader(Attributes, NumAttribs, FetchHardwareFormatTable());
+                                         std::span<const R700FetchAttribute> Attributes, uint32_t /*NumAttribs*/,
+                                         bool NativeNegativeOneToOne) {
+    const Detail::FetchBundle Bundle = Detail::BuildFetchShader(Attributes, FetchHardwareFormatTable());
     if (!Bundle.Valid) return {};
-    return Detail::DecompileStage(Bytecode, ContextRegisters, &Bundle.Fetch, false);
+    return Detail::DecompileStage(Bytecode, ContextRegisters, &Bundle.Fetch, false, NativeNegativeOneToOne);
 }
 
-ShaderStageGlsl TranslateGx2PixelShader(std::span<const uint8_t> Bytecode, std::span<const uint32_t> ContextRegisters) {
-    return Detail::DecompileStage(Bytecode, ContextRegisters, nullptr, true);
+ShaderStageGlsl TranslateGx2PixelShader(std::span<const uint8_t> Bytecode, std::span<const uint32_t> ContextRegisters,
+                                        bool NativeNegativeOneToOne) {
+    return Detail::DecompileStage(Bytecode, ContextRegisters, nullptr, true, NativeNegativeOneToOne);
 }
 
 ShaderProgramGlsl TranslateGx2Program(std::span<const uint8_t> VertexBytecode, std::span<const uint8_t> PixelBytecode,
                                       std::span<const uint32_t> ContextRegisters,
-                                      std::span<const R700FetchAttribute> Attributes, uint32_t NumAttribs) {
+                                      std::span<const R700FetchAttribute> Attributes, uint32_t NumAttribs,
+                                      bool NativeNegativeOneToOne) {
     ShaderProgramGlsl Out;
-    Out.Vertex = TranslateGx2VertexShader(VertexBytecode, ContextRegisters, Attributes, NumAttribs);
+    Out.Vertex =
+        TranslateGx2VertexShader(VertexBytecode, ContextRegisters, Attributes, NumAttribs, NativeNegativeOneToOne);
     if (!Out.Vertex.Ok) return Out;
-    Out.Pixel = TranslateGx2PixelShader(PixelBytecode, ContextRegisters);
+    Out.Pixel = TranslateGx2PixelShader(PixelBytecode, ContextRegisters, NativeNegativeOneToOne);
     return Out;
 }
 

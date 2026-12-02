@@ -25,6 +25,7 @@ void SaveContextState(uint32_t ContextState) {
     Snap.VertexShader = S.CurVs;
     Snap.PixelShader = S.CurPs;
     Snap.FetchShader = S.ActiveFetch;
+    Snap.CurVsAttribs = S.CurVsAttribs;
     Snap.VertexFromRegs = S.VsFromRegs;
     Snap.PixelFromRegs = S.PsFromRegs;
     S.ContextSnapshots[ContextState] = std::move(Snap);
@@ -41,6 +42,7 @@ void RestoreContextState(uint32_t ContextState, uint8_t* Mem) {
     S.DepthTargetKey = Snap.DepthTargetKey;
     S.CurVs = Snap.VertexShader;
     S.CurPs = Snap.PixelShader;
+    S.CurVsAttribs = Snap.CurVsAttribs;
     S.VsFromRegs = Snap.VertexFromRegs;
     S.PsFromRegs = Snap.PixelFromRegs;
     ++S.RegGeneration;
@@ -57,11 +59,16 @@ void RestoreContextState(uint32_t ContextState, uint8_t* Mem) {
         }
     }
     S.ActiveFetch = Snap.FetchShader;
+    S.BoundAliasMemoEntries.fill({});
     for (unsigned Slot = 0; Slot < S.BoundTextures.size(); ++Slot) {
         const auto& B = Snap.BoundTextures[Slot];
-        if (B.Address &&
-            (PrevTextures[Slot].Address != B.Address ||
-             std::memcmp(PrevTextures[Slot].Descriptor.data(), B.Descriptor.data(), B.Descriptor.size()) != 0)) {
+        if (!B.Address) {
+            S.Units[Slot].fill(nullptr);
+            continue;
+        }
+        if (PrevTextures[Slot].Address != B.Address ||
+            std::memcmp(PrevTextures[Slot].Descriptor.data(), B.Descriptor.data(), B.Descriptor.size()) != 0) {
+            S.Units[Slot].fill(nullptr);
             UploadTexture(B.Address, Slot, Mem, B.Descriptor.data());
         }
     }

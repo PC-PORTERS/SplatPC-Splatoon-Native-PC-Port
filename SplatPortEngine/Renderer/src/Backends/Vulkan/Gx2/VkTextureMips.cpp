@@ -4,6 +4,7 @@
 #include "Gx2/SurfaceLayout.hpp"
 #include "Gx2/TexturePack.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 
@@ -47,9 +48,12 @@ void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_
 
     if (!StorageOk || !EnsureTextureStorage(Entry, Target, Vf.Format, W, H, Layers, MipLevels, Vf.Depth)) {
         Entry.Tex.CompleteStorage = false;
+        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteTexUploadSkip(
+            !StorageOk ? "storage_fail" : "create_img_fail", ImgPtr, Fmt, uint32_t(Vf.Format), Dim, W, H);
         return;
     }
 
+    Entry.Tex.Gx2Format = Fmt;
     Entry.Tex.ViewFormat = Vf.Format;
     Entry.Tex.Levels = MipLevels;
     Entry.Tex.Layers = Layers;
@@ -65,11 +69,16 @@ void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_
     D.BitsPerElement = Vf.Compressed ? Vf.Block * 8u : Vf.Bpp * 8u;
     D.TileMode = ReadDescriptorWord(Data, SurfaceOffset::TileMode);
     D.Swizzle = ReadDescriptorWord(Data, SurfaceOffset::Swizzle);
+    D.IsDepth = Vf.Depth;
     const SurfaceDesc Sd{Dim,        W,        H,  SurfaceLayers,
                          MipLevels,  Fmt,      0u, ReadDescriptorWord(Data, SurfaceOffset::Use),
                          D.TileMode, D.Swizzle};
     const auto Layout = CalcSurfaceLayout(Sd);
-    if (Layout) D.SurfaceHeight = Layout->PaddedHeight;
+    if (Layout) {
+        D.SurfaceHeight = Layout->PaddedHeight;
+        if (D.TileMode == 0u) D.TileMode = Layout->LevelTile[0];
+        if (D.Pitch < D.Width) D.Pitch = Layout->LevelPitch[0];
+    }
 
     const size_t SliceBytes = size_t(D.Width) * D.Height * (D.BitsPerElement / 8u);
     const size_t Level0Bytes = SliceBytes * Layers;
@@ -112,41 +121,53 @@ void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_
         ClearImageColor(Entry.Img, VkClearColorValue{});
     }
 
-    const uint32_t MipPtr = ReadDescriptorWord(Data, SurfaceOffset::Mipmaps);
+    const uint32_t RawMipPtr = ReadDescriptorWord(Data, SurfaceOffset::Mipmaps);
     const uint32_t MipBytes = ReadDescriptorWord(Data, SurfaceOffset::MipmapSize);
+    const uint32_t BaseTile = D.TileMode;
+    uint32_t MipPtr = RawMipPtr;
+    uint32_t MipSwizzle = Layout ? Layout->Swizzle : D.Swizzle;
+    if (BaseTile >= 4u && BaseTile <= 15u && Layout && MipLevels > 1u && Layout->LevelTile[1] >= 4u &&
+        Layout->LevelTile[1] <= 15u) {
+        MipSwizzle = RawMipPtr & 0x700u;
+        MipPtr &= ~0x700u;
+    }
+    uint32_t UploadedLevels = 1u;
     for (uint32_t Level = 1u; Level < MipLevels && !Vf.Depth; ++Level) {
+        uint32_t Offset = (Level == 1u) ? 0u : ReadDescriptorWord(Data, SurfaceOffset::MipOffsets + 4u * (Level - 1u));
+        if (Level >= 2u && Offset == 0u && Layout) Offset = Layout->MipOffsets[Level - 1u];
+        if (!Layout || !MipPtr || !MipBytes || Offset >= MipBytes || !MemoryAccessible(Mem, MipPtr, MipBytes)) break;
         const uint32_t Mw = std::max(1u, W >> Level);
         const uint32_t Mh = std::max(1u, H >> Level);
         const uint32_t Ml = (Dim == 2u) ? std::max(1u, Layers >> Level) : Layers;
-        const uint32_t Offset =
-            (Level == 1u) ? 0u : ReadDescriptorWord(Data, SurfaceOffset::MipOffsets + 4u * (Level - 1u));
         D.Width = Vf.Compressed ? (Mw + 3u) / 4u : Mw;
         D.Height = Vf.Compressed ? (Mh + 3u) / 4u : Mh;
         const size_t Plane = size_t(D.Width) * D.Height * (D.BitsPerElement / 8u);
         const auto Span = ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(Plane * Ml, 16);
-        if (!Span.Data) continue;
-        bool MipOk = Layout && MipPtr && Offset < MipBytes && MemoryAccessible(Mem, MipPtr, MipBytes);
-        if (MipOk) {
-            D.Pitch = Layout->LevelPitch[Level];
-            D.SurfaceHeight = Layout->LevelHeight[Level];
-            D.TileMode = Layout->LevelTile[Level];
-            D.Swizzle = Layout->Swizzle;
-            for (unsigned Z = 0; Z < Ml && MipOk; ++Z) {
-                D.Slice = FirstSlice + Z;
-                MipOk = DetileMip0(D, Mem + MipPtr + Offset, MipBytes - Offset, Span.Data + Z * Plane);
-            }
+        if (!Span.Data) break;
+        D.Pitch = Layout->LevelPitch[Level];
+        D.SurfaceHeight = Layout->LevelHeight[Level];
+        D.TileMode = Layout->LevelTile[Level];
+        D.Swizzle = MipSwizzle;
+        bool MipOk = true;
+        for (unsigned Z = 0; Z < Ml && MipOk; ++Z) {
+            D.Slice = FirstSlice + Z;
+            MipOk = DetileMip0(D, Mem + MipPtr + Offset, MipBytes - Offset, Span.Data + Z * Plane);
         }
-        if (!MipOk) std::memset(Span.Data, 0, Plane * Ml);
+        if (!MipOk) break;
         UploadImageSpan(Entry.Img, Level, 0, (Target == TexTarget::Texture3D) ? 1u : Ml, Mw, Mh,
                         (Target == TexTarget::Texture3D) ? Ml : 1u, Span);
+        UploadedLevels = Level + 1u;
     }
 
+    Entry.Tex.Levels = UploadedLevels;
     Entry.Tex.Params.MinFilter = Entry.Tex.Params.MagFilter = Vf.Integer ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
     Entry.Tex.Params.WrapS = Entry.Tex.Params.WrapT = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if (Target != TexTarget::Texture2D) Entry.Tex.Params.WrapR = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    Entry.Tex.Params.Mipmapped = MipLevels > 1u;
+    if (Target != TexTarget::Texture2D && Target != TexTarget::Texture1D)
+        Entry.Tex.Params.WrapR = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    Entry.Tex.Params.BaseLevel = 0u;
+    Entry.Tex.Params.MaxLevel = UploadedLevels - 1u;
+    Entry.Tex.Params.Mipmapped = UploadedLevels > 1u;
     Entry.Tex.Params.MipmapMode = Vf.Integer ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    Entry.Tex.Params.MaxLevel = MipLevels - 1u;
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

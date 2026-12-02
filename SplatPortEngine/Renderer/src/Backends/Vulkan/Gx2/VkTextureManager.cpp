@@ -73,7 +73,9 @@ uint64_t TextureWriteGeneration(uint8_t* Mem, const uint8_t* Data) {
 
 bool EnsureTextureStorage(TextureEntry& Entry, TexTarget Target, VkFormat Format, uint32_t W, uint32_t H,
                           uint32_t Layers, uint32_t Levels, bool DepthFormat) {
-    const VkImageType Type = (Target == TexTarget::Texture3D) ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
+    const VkImageType Type = (Target == TexTarget::Texture3D)   ? VK_IMAGE_TYPE_3D
+                             : (Target == TexTarget::Texture1D) ? VK_IMAGE_TYPE_1D
+                                                                : VK_IMAGE_TYPE_2D;
     const auto& D = Entry.Img.Desc;
     const bool CubeWant = (Target == TexTarget::TextureCubeArray);
     if (Entry.Img.Handle && D.Format == Format && D.Width == W && D.Height == H && D.Levels == Levels &&
@@ -131,7 +133,8 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
 void InvalidateTextures(uint32_t Addr, uint32_t Size) {
     PerfScope Scope(PerfSlot::Invalidate);
-    if (!Addr || !Size || Size == 0xFFFFFFFFu) return;
+    // Global blanket invalidation (0xFFFFFFFF) matches main/Cemu: real CPU writes flush their own range.
+    if (!Size || !Addr || Size == 0xFFFFFFFFu) return;
     auto& S = Internal::State();
     const uint64_t Start = Addr;
     const uint64_t End = uint64_t(Addr) + Size;

@@ -19,7 +19,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 namespace ShaderStoreDetail {
 constexpr uint32_t TranslationMagic = 0x4C544252u;
-constexpr uint32_t TranslationVersion = 3u;
+constexpr uint32_t TranslationVersion = 4u;
 
 // Translations cached before the decompiler fixes: an undeclared cube map index or a vertex output declared twice.
 static bool TranslationPredatesFixes(const std::string& Text) {
@@ -52,7 +52,7 @@ std::thread WriterThread;
 
 static std::string CacheFilePath(const std::string& Dir, uint64_t Key) {
     char Buf[64];
-    std::snprintf(Buf, sizeof(Buf), "/v2_c%d_%016llx.tl",
+    std::snprintf(Buf, sizeof(Buf), "/v4_c%d_%016llx.tl",
                   ::SplatPortEngine::Renderer::Vulkan::GetCaps().NegativeOneToOne ? 1 : 0,
                   static_cast<unsigned long long>(Key));
     return Dir + Buf;

@@ -45,7 +45,9 @@ void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const u
 
     auto& S = Internal::State();
     const auto SavedColors = S.ColorTargets;
+    const auto SavedColorKeys = S.ColorTargetKeys;
     auto* SavedDepth = S.DepthTargetPtr;
+    const auto SavedDepthKey = S.DepthTargetKey;
     const bool SrcDepth = (Internal::ReadDescriptorWord(Src, SurfaceOffset::Use) & 4u) != 0u;
     const bool DstDepth = (Internal::ReadDescriptorWord(Dst, SurfaceOffset::Use) & 4u) != 0u;
     std::array<uint8_t, SurfaceOffset::SizeOf + 0x28> Sw{}, Dw{};
@@ -164,7 +166,9 @@ void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const u
     }
 
     S.ColorTargets = SavedColors;
+    S.ColorTargetKeys = SavedColorKeys;
     S.DepthTargetPtr = SavedDepth;
+    S.DepthTargetKey = SavedDepthKey;
     Internal::BindTargetFramebuffer();
     ++S.UniformGeneration[0];
     ++S.UniformGeneration[1];

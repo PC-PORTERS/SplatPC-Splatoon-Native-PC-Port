@@ -1,6 +1,7 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/Perf.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkTextureViewFormat.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 
@@ -23,14 +24,9 @@ struct PipelineReqTemplate {
     uint32_t DepthId{0};
     uint32_t TargetMasks{0};
     std::array<uint32_t, 8> ColorIds{};
-    bool Blend{false};
+    uint8_t BlendMask{0};
     bool Stencil{false};
-    VkBlendFactor BlendSrcRgb{VK_BLEND_FACTOR_ONE};
-    VkBlendFactor BlendDstRgb{VK_BLEND_FACTOR_ZERO};
-    VkBlendFactor BlendSrcAlpha{VK_BLEND_FACTOR_ONE};
-    VkBlendFactor BlendDstAlpha{VK_BLEND_FACTOR_ZERO};
-    VkBlendOp BlendEqRgb{VK_BLEND_OP_ADD};
-    VkBlendOp BlendEqAlpha{VK_BLEND_OP_ADD};
+    std::array<TargetBlendState, 8> TargetBlends{};
     std::array<uint8_t, 8> ColorMasks{};
     std::array<VkFormat, 8> Colors{};
     std::array<VkPipelineColorBlendAttachmentState, 8> BlendStates{};
@@ -57,12 +53,9 @@ void ResolveDrawAttachments(Program& Prog, std::array<VkFormat, 8>& OutColors,
     }
     const bool Match = Tpl.Prog == &Prog && Tpl.FboId == S.CurrentFboId && Tpl.DepthId == DepthId &&
                        Tpl.Depth == DepthFmt && Tpl.Stencil == Stencil && Tpl.TargetMasks == S.TargetMasks &&
-                       Tpl.ColorIds == ColorIds && Tpl.Blend == S.Raster.Blend &&
+                       Tpl.ColorIds == ColorIds && Tpl.BlendMask == S.Raster.BlendMask &&
                        Tpl.ColorMasks == S.Raster.ColorMask &&
-                       (!S.Raster.Blend ||
-                        (Tpl.BlendSrcRgb == S.Raster.BlendSrcRgb && Tpl.BlendDstRgb == S.Raster.BlendDstRgb &&
-                         Tpl.BlendSrcAlpha == S.Raster.BlendSrcAlpha && Tpl.BlendDstAlpha == S.Raster.BlendDstAlpha &&
-                         Tpl.BlendEqRgb == S.Raster.BlendEqRgb && Tpl.BlendEqAlpha == S.Raster.BlendEqAlpha));
+                       (!S.Raster.BlendMask || Tpl.TargetBlends == S.Raster.TargetBlends);
     if (Match) {
         OutColors = Tpl.Colors;
         OutBlend = Tpl.BlendStates;
@@ -81,24 +74,26 @@ void ResolveDrawAttachments(Program& Prog, std::array<VkFormat, 8>& OutColors,
         OutColors[I] = T ? T->Fmt.Attachment : VK_FORMAT_UNDEFINED;
         if (!T) continue;
         if (T->Fmt.Integer && ((Outputs >> I) & 1u)) {
-            if (T->Gx2Format == 0x322u)
+            if (IsSignedIntVkFormat(T->Fmt.Attachment) || (T->Gx2Format & 0xF00u) == 0x300u)
                 OutSintMask |= 1u << I;
             else
                 OutUintMask |= 1u << I;
         }
         auto& B = OutBlend[I];
-        B.blendEnable = (S.Raster.Blend && !T->Fmt.Integer &&
+        const bool TargetBlend = ((S.Raster.BlendMask >> I) & 1u) != 0u;
+        B.blendEnable = (TargetBlend && !T->Fmt.Integer &&
                          ::SplatPortEngine::Renderer::Vulkan::FormatSupports(
                              T->Fmt.Attachment, VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT))
                             ? VK_TRUE
                             : VK_FALSE;
         if (B.blendEnable) {
-            B.srcColorBlendFactor = S.Raster.BlendSrcRgb;
-            B.dstColorBlendFactor = S.Raster.BlendDstRgb;
-            B.colorBlendOp = S.Raster.BlendEqRgb;
-            B.srcAlphaBlendFactor = S.Raster.BlendSrcAlpha;
-            B.dstAlphaBlendFactor = S.Raster.BlendDstAlpha;
-            B.alphaBlendOp = S.Raster.BlendEqAlpha;
+            const auto& TB = S.Raster.TargetBlends[I];
+            B.srcColorBlendFactor = TB.SrcRgb;
+            B.dstColorBlendFactor = TB.DstRgb;
+            B.colorBlendOp = TB.EqRgb;
+            B.srcAlphaBlendFactor = TB.SrcAlpha;
+            B.dstAlphaBlendFactor = TB.DstAlpha;
+            B.alphaBlendOp = TB.EqAlpha;
         }
         B.colorWriteMask = ((Outputs >> I) & 1u) ? S.Raster.ColorMask[I] : 0u;
     }
@@ -109,14 +104,9 @@ void ResolveDrawAttachments(Program& Prog, std::array<VkFormat, 8>& OutColors,
            DepthId,
            S.TargetMasks,
            ColorIds,
-           S.Raster.Blend,
+           S.Raster.BlendMask,
            Stencil,
-           S.Raster.BlendSrcRgb,
-           S.Raster.BlendDstRgb,
-           S.Raster.BlendSrcAlpha,
-           S.Raster.BlendDstAlpha,
-           S.Raster.BlendEqRgb,
-           S.Raster.BlendEqAlpha,
+           S.Raster.TargetBlends,
            S.Raster.ColorMask,
            OutColors,
            OutBlend,

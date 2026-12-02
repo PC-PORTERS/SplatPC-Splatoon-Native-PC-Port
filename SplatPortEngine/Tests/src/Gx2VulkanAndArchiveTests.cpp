@@ -1,0 +1,131 @@
+#include "Cafe/Gx2/Gx2DisplayListDetail.hpp"
+#include "Core/MemoryAccess.hpp"
+#include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Gx2/RenderApi.hpp"
+#include "Gx2/Surface.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace SplatPortEngine::Tests {
+
+namespace TestDetail {
+
+void DummyListCommand(::CPUState*) {}
+void DummyDescriptorCommand(::CPUState*, const uint8_t*) {}
+
+} // namespace TestDetail
+
+TEST_CASE("Vulkan depth formats keep FloatD24S8 on D24_UNORM_S8_UINT by default", "[renderer][vulkan][gx2]") {
+    using namespace Renderer::Backends::Gx2;
+    using namespace Renderer::Backends::Gx2::Internal;
+
+    const VkFormatInfo Fmt0811 = GetVkFormat(SurfaceFormat::FloatD24S8);
+    REQUIRE(Fmt0811.Depth);
+    REQUIRE(Fmt0811.Format == VK_FORMAT_D24_UNORM_S8_UINT);
+    REQUIRE(Fmt0811.Attachment == VK_FORMAT_D24_UNORM_S8_UINT);
+    REQUIRE(Fmt0811.Bpp == 4u);
+
+    const VkFormatInfo Fmt081C = GetVkFormat(0x081Cu);
+    REQUIRE(Fmt081C.Depth);
+    REQUIRE(Fmt081C.Format == VK_FORMAT_D32_SFLOAT_S8_UINT);
+    REQUIRE(Fmt081C.Attachment == VK_FORMAT_D32_SFLOAT_S8_UINT);
+}
+
+TEST_CASE("Native context snapshot preserves CurVsAttribs alongside shader bindings", "[renderer][vulkan][gx2]") {
+    using namespace Renderer::Backends::Gx2;
+    using namespace Renderer::Backends::Gx2::Internal;
+
+    auto& S = State();
+    S = RenderState{};
+    S.CurVs = 0x10001000u;
+    S.CurPs = 0x10002000u;
+    S.ActiveFetch = 0x10003000u;
+    S.CurVsAttribs = 0x0000003Fu;
+
+    SaveContextState(0x20000000u);
+
+    S.CurVs = 0x99990000u;
+    S.CurPs = 0x99990001u;
+    S.ActiveFetch = 0x99990002u;
+    S.CurVsAttribs = 0x00000001u;
+
+    RestoreContextState(0x20000000u, nullptr);
+    REQUIRE(S.CurVs == 0x10001000u);
+    REQUIRE(S.CurPs == 0x10002000u);
+    REQUIRE(S.ActiveFetch == 0x10003000u);
+    REQUIRE(S.CurVsAttribs == 0x0000003Fu);
+
+    S = RenderState{};
+}
+
+TEST_CASE("Blanket texture invalidation skips full cache walk safely", "[renderer][vulkan][gx2]") {
+    using namespace Renderer::Backends::Gx2;
+
+    Internal::State() = RenderState{};
+    InvalidateTextures(0u, 0xFFFFFFFFu);
+    InvalidateTextures(0x1000u, 0xFFFFFFFFu);
+    REQUIRE(Internal::State().TexMap.empty());
+}
+
+TEST_CASE("Display list archive preserves commands across staging buffer reuse", "[runtime][gx2][dl]") {
+    using namespace Runtime::Cafe::Gx2Detail;
+
+    std::vector<RecordedCommand> Src(2);
+    Src[0].Fn = TestDetail::DummyListCommand;
+    Src[0].R = {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
+    Src[0].F = {1.5, -2.25, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0};
+    Src[0].Words = {0xDEAD0001u, 0xBEEF0002u};
+
+    Src[1].DescFn = TestDetail::DummyDescriptorCommand;
+    Src[1].R[0] = 0xCAFE0000u;
+    Src[1].Descriptor = {0x11u, 0x22u, 0x33u, 0x44u, 0x55u};
+
+    const uint64_t Offset = ArchiveCommands(Src);
+    REQUIRE(Offset != NotArchivedOffset());
+
+    const SharedCommands Restored = RestoreArchivedCommands(Offset);
+    REQUIRE(Restored != nullptr);
+    REQUIRE(Restored->size() == 2u);
+    REQUIRE((*Restored)[0].Fn == TestDetail::DummyListCommand);
+    REQUIRE((*Restored)[0].R == Src[0].R);
+    REQUIRE((*Restored)[0].F == Src[0].F);
+    REQUIRE((*Restored)[0].Words == Src[0].Words);
+    REQUIRE((*Restored)[1].DescFn == TestDetail::DummyDescriptorCommand);
+    REQUIRE((*Restored)[1].R[0] == 0xCAFE0000u);
+    REQUIRE((*Restored)[1].Descriptor == Src[1].Descriptor);
+}
+
+TEST_CASE("Display list archive restores copied tagged list after LRU eviction", "[runtime][gx2][dl]") {
+    using namespace Runtime::Cafe::Gx2Detail;
+
+    std::vector<uint8_t> Mem(0x20000u, 0u);
+    constexpr uint32_t StagingBuf = 0x1000u;
+    constexpr uint32_t CopyBuf = 0x4000u;
+
+    auto Cmds = std::make_shared<std::vector<RecordedCommand>>(1);
+    (*Cmds)[0].Fn = TestDetail::DummyListCommand;
+    (*Cmds)[0].R[0] = 0x42424242u;
+
+    const uint32_t Id = PublishRecording(Mem.data(), StagingBuf, true, false, 0u, 0x123456789ABCDEF0ull, Cmds, {});
+    Runtime::Write32(Mem.data(), StagingBuf, DlTagNop);
+    Runtime::Write32(Mem.data(), StagingBuf + 4u, DlTagMagic);
+    Runtime::Write32(Mem.data(), StagingBuf + 8u, Id);
+
+    // Copy tagged header to another guest buffer and overwrite the staging buffer.
+    Runtime::Write32(Mem.data(), CopyBuf, DlTagNop);
+    Runtime::Write32(Mem.data(), CopyBuf + 4u, DlTagMagic);
+    Runtime::Write32(Mem.data(), CopyBuf + 8u, Id);
+    Runtime::Write32(Mem.data(), StagingBuf + 8u, Id + 1u);
+
+    SharedCommands FoundCmds;
+    SharedBaked FoundBaked;
+    REQUIRE(FindRecordedList(Mem.data(), CopyBuf, 32u, FoundCmds, FoundBaked));
+    REQUIRE(FoundCmds != nullptr);
+    REQUIRE(FoundCmds->size() == 1u);
+    REQUIRE((*FoundCmds)[0].R[0] == 0x42424242u);
+}
+
+} // namespace SplatPortEngine::Tests

@@ -77,7 +77,7 @@ static void GX2SetPolygonControlReg(CPUState* Cpu) {
 }
 
 static void GX2SetRasterizerClipControl(CPUState* Cpu) {
-    const Renderer::Gx2::RegisterWrite W{0xA204u, ((Arg(Cpu, 0) & 1u) ? 0u : (1u << 22)) |
+    const Renderer::Gx2::RegisterWrite W{0xA204u, (1u << 24) | ((Arg(Cpu, 0) & 1u) ? 0u : (1u << 22)) |
                                                       ((Arg(Cpu, 1) & 1u) ? 0u : (3u << 26))};
     Renderer::Gx2::ApplyRegisters(&W, 1u);
 }

@@ -30,7 +30,9 @@ struct DeviceCaps {
     bool GeometryShader{false};
     bool ImageCubeArray{false};
     bool RobustBufferAccess{false};
+    bool LogicOp{false};
     bool D24S8{false};
+    bool D32S8{false};
     bool NegativeOneToOne{false};
     bool ProvokingVertexLast{false};
     bool DepthClamp{false};

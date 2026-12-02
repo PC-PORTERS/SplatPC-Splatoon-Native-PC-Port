@@ -66,6 +66,10 @@ uint64_t HashSnapshot(std::span<const uint8_t> Bytes);
 SharedBaked BakeCommandList(const std::vector<RecordedCommand>& Commands, const BakedHotCommands& Hot,
                             CommandFn DrawIndexed, CommandFn DrawIndexed2, CommandFn DrawEx);
 
+uint64_t ArchiveCommands(const std::vector<RecordedCommand>& Commands);
+SharedCommands RestoreArchivedCommands(uint64_t Offset);
+uint64_t NotArchivedOffset();
+
 bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedCommands& OutCmds, SharedBaked& OutBaked);
 uint32_t FindRecordedListId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size);
 bool TryReuseContent(uint64_t Hash, SharedCommands& OutCmds, uint32_t& OutId);

@@ -9,19 +9,11 @@
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
-struct VertexAttrInput {
-    uint32_t Location{0};
-    VkFormat Format{VK_FORMAT_UNDEFINED};
-    uint32_t Stride{0};
-    uint32_t Rate{0};
-    uint32_t Divisor{1};
-};
-
 VkPipeline CreateGraphicsPipeline(Program& P, VkPrimitiveTopology Topology, const std::array<VkFormat, 8>& Colors,
                                   const std::array<VkPipelineColorBlendAttachmentState, 8>& Blend, VkFormat Depth,
                                   bool Stencil, uint32_t PsUintMask, uint32_t PsSintMask, uint32_t InputCount,
                                   const void* InputAttrsVoid, bool Xfb, const PipelineSwitches& Sw) {
-    const auto* InputAttrs = static_cast<const VertexAttrInput*>(InputAttrsVoid);
+    const auto* InputAttrs = static_cast<const VertexAttrSlot*>(InputAttrsVoid);
     VkPipelineShaderStageCreateInfo Stages[3]{};
     uint32_t StageCount = 0;
     auto AddStage = [&](VkShaderStageFlagBits S, VkShaderModule M) {
@@ -119,6 +111,21 @@ VkPipeline CreateGraphicsPipeline(Program& P, VkPrimitiveTopology Topology, cons
     Ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
     VkPipelineColorBlendStateCreateInfo BlendState{};
     BlendState.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    if (Sw.LogicOp != 0xCCu && ::SplatPortEngine::Renderer::Vulkan::GetCaps().LogicOp) {
+        BlendState.logicOpEnable = VK_TRUE;
+        switch (Sw.LogicOp) {
+        case 0x00u: BlendState.logicOp = VK_LOGIC_OP_CLEAR; break;
+        case 0xEEu: BlendState.logicOp = VK_LOGIC_OP_OR; break;
+        case 0xFFu: BlendState.logicOp = VK_LOGIC_OP_SET; break;
+        default:
+            BlendState.logicOpEnable = VK_FALSE;
+            BlendState.logicOp = VK_LOGIC_OP_COPY;
+            break;
+        }
+    } else {
+        BlendState.logicOpEnable = VK_FALSE;
+        BlendState.logicOp = VK_LOGIC_OP_COPY;
+    }
     BlendState.attachmentCount = 8;
     BlendState.pAttachments = Blend.data();
 
