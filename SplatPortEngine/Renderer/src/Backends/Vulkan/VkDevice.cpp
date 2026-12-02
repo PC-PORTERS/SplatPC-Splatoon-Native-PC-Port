@@ -229,7 +229,7 @@ std::string GetLastValidationError() {
 
 void SetDebugName(VkObjectType Type, uint64_t Handle, const char* Name) {
     const auto& S = Detail::GetDeviceState();
-    if (!S.Caps.Validation || !vkSetDebugUtilsObjectNameEXT || Handle == 0u) return;
+    if (!S.DebugUtils || !vkSetDebugUtilsObjectNameEXT || Handle == 0u) return;
     VkDebugUtilsObjectNameInfoEXT Info{};
     Info.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
     Info.objectType = Type;

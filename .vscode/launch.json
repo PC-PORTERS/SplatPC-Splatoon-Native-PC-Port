@@ -37,6 +37,49 @@
             ]
         },
         {
+            "name": "Debug Splatoon (RenderDoc)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/Game/Splatoon",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/Game",
+            "environment": [
+                {
+                    "name": "ENABLE_VULKAN_RENDERDOC_CAPTURE",
+                    "value": "1"
+                },
+                {
+                    "name": "RENDERDOC_CAPFILE",
+                    "value": "${workspaceFolder}/Game/captures/Splatoon"
+                },
+                {
+                    "name": "SPLAT_VK_VALIDATION",
+                    "value": "0"
+                },
+                {
+                    "name": "SPLAT_VK_DEBUG",
+                    "value": "1"
+                }
+            ],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "/usr/bin/gdb",
+            "preLaunchTask": "Build Splatoon",
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "Pass SIGPIPE through without breaking",
+                    "text": "handle SIGPIPE nostop noprint pass",
+                    "ignoreFailures": true
+                }
+            ]
+        },
+        {
             "name": "Debug SplatPortTests",
             "type": "cppdbg",
             "request": "launch",

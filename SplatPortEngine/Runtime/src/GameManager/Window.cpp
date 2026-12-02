@@ -1,4 +1,5 @@
 #include "GameManager/Window.hpp"
+#include "GameManager/WindowDetail.hpp"
 
 #include "Core/ScreenMode.hpp"
 #include "Core/Settings.hpp"
@@ -133,24 +134,13 @@ void SetWindowFullscreen(bool Full) {
 
 bool OpenPlatformWindow() {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC | SDL_INIT_SENSOR)) {
-        Utils::TraceLog(Utils::LogLevel::Error, "gx2", "SDL_Init failed: %s", SDL_GetError());
-        return false;
-    }
+    if (!Detail::InitSdlWithVulkanVideoFallback()) return false;
 
     const auto InitialSettings = Settings::Get();
     if (InitialSettings.Borderless) SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
 
-    const SDL_DisplayMode* Desktop = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    if (!Desktop || Desktop->w <= 0 || Desktop->h <= 0) return false;
-
-    Detail::Window = SDL_CreateWindow("Splatoon", Desktop->w, Desktop->h,
-                                      SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
-                                          SDL_WINDOW_FULLSCREEN);
-    if (!Detail::Window) {
-        Utils::TraceLog(Utils::LogLevel::Error, "gx2", "SDL_CreateWindow failed: %s", SDL_GetError());
-        return false;
-    }
+    Detail::Window = Detail::CreateVulkanPlatformWindow("Splatoon", InitialSettings.Fullscreen);
+    if (!Detail::Window) return false;
 
     Renderer::Gx2::SetAsyncWindow(Detail::Window);
     Detail::ThreadId = SDL_GetCurrentThreadID();
@@ -167,8 +157,10 @@ bool OpenPlatformWindow() {
     UpdateWindowTitle();
 
     if (!InitialSettings.Fullscreen) {
-        SetWindowFullscreen(false);
-        if (InitialSettings.Borderless) SetWindowBorderless(true);
+        if (InitialSettings.Borderless)
+            SetWindowBorderless(true);
+        else
+            SDL_SetWindowPosition(Detail::Window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     }
 
     Renderer::Ui::NoteBorderlessState(Detail::Borderless);
