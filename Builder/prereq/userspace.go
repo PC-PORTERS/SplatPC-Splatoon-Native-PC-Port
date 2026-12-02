@@ -46,6 +46,10 @@ func UserToolsDir() string {
 	if override := os.Getenv("SPLATPC_TOOLS_DIR"); override != "" {
 		return override
 	}
+	// RecompLauncher keeps caches in its data folder, under cache.
+	if data := os.Getenv("RECOMPLAUNCHER_DATA"); data != "" {
+		return filepath.Join(data, "cache", "tools")
+	}
 	if runtime.GOOS == "windows" {
 		localAppData := os.Getenv("LOCALAPPDATA")
 		if localAppData == "" {
