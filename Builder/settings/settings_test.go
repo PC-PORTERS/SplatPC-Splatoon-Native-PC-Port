@@ -48,6 +48,13 @@ func TestOutputDirFor(t *testing.T) {
 	if got, want := OutputDirFor("/tmp/splatpc", true), filepath.Join("/opt/splatpc", "Game"); got != want {
 		t.Errorf("Expected standalone AppImage output dir %s, got %s", want, got)
 	}
+
+	t.Setenv("RECOMPLAUNCHER_DATA", filepath.Join("/games/splatpc", "recompdata"))
+	for _, standalone := range []bool{true, false} {
+		if got, want := OutputDirFor("/tmp/splatpc", standalone), filepath.Join("/games/splatpc", "recompdata", "Game"); got != want {
+			t.Errorf("Expected launcher data output dir %s, got %s", want, got)
+		}
+	}
 }
 
 func TestWriteSettingsIniFresh(t *testing.T) {
