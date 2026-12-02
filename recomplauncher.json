@@ -15,8 +15,7 @@
   "prepare": {
     "program": ["SplatPC-Builder.exe", "SplatPC-Builder-x86_64.AppImage"],
     "args": ["--prepare", "--game", "{game}"],
-    "label": "Recompiler, fonts and game files from your dump",
-    "timeout": 10800
+    "label": "Recompiler, fonts and game files from your dump"
   },
   "config": [
     {
