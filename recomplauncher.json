@@ -28,7 +28,7 @@
         "plaza_60fps": "1",
         "frame_rate": "60",
         "gsync": "0",
-        "fullscreen": "1",
+        "fullscreen": "0",
         "simple_overlay": "0",
         "shader_quality": "0",
         "antialiasing": "1",
@@ -70,7 +70,7 @@
         { "label": "Fullscreen", "set": { "fullscreen": "1" } },
         { "label": "Windowed", "set": { "fullscreen": "0" } }
       ],
-      "defaults": { "fullscreen": "1" }
+      "defaults": { "fullscreen": "0" }
     },
     {
       "id": "frame_rate",

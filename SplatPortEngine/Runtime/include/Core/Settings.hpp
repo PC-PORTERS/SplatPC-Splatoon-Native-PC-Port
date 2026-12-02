@@ -45,7 +45,7 @@ struct Values {
     int ResolutionIndex{0};
     int FrameRate{60};
     bool Gsync{false};
-    bool Fullscreen{true};
+    bool Fullscreen{false};
     bool Borderless{false};
     bool Rumble{false};
     bool FpsOverlay{false};

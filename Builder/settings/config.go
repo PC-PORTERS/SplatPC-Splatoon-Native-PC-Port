@@ -51,7 +51,7 @@ type Configuration struct {
 	FrameRate        int    // 30, 60, 120, 180
 	Plaza60FPS       bool
 	ShaderQuality    int  // 0: Off, 1: Low, 2: Balanced, 3: High
-	Fullscreen       bool // default true
+	Fullscreen       bool // default false
 	GSync            bool // default false
 	FPSOverlay       bool
 	Gyro             bool
@@ -117,7 +117,7 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		FrameRate:        60,
 		Plaza60FPS:       true,
 		ShaderQuality:    0, // Original clean game at 60 fps
-		Fullscreen:       true,
+		Fullscreen:       false,
 		GSync:            false,
 		FPSOverlay:       false,
 		Gyro:             true,
