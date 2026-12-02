@@ -125,21 +125,29 @@ static bool DepthTransferPass(DepthTarget& Source, ::SplatPortEngine::Renderer::
     if (!Pipe) return false;
     EndRendering();
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
+        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
     ::SplatPortEngine::Renderer::Vulkan::ImageViewDesc Dv{};
     Dv.Type = VK_IMAGE_VIEW_TYPE_2D;
     Dv.Format = Format;
     Dv.Aspect = DepthOut ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     Dv.BaseLevel = Level;
     Dv.BaseLayer = Layer;
+    const uint32_t Tw = std::max(1u, Destination.Desc.Width >> Level);
+    const uint32_t Th = std::max(1u, Destination.Desc.Height >> Level);
+    const auto DstScale = std::array<float, 2>{float(Tw) / GuestW, float(Th) / GuestH};
+    const auto SrcScale = ImageCoordinateScale(Source.Img, Source.Width, Source.Height);
+    const uint32_t Nw = std::min(Tw, uint32_t(std::max(1.0f, float(W) * DstScale[0] + 0.5f)));
+    const uint32_t Nh = std::min(Th, uint32_t(std::max(1.0f, float(H) * DstScale[1] + 0.5f)));
     VkRenderingAttachmentInfo Att{};
     Att.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     Att.imageView = ::SplatPortEngine::Renderer::Vulkan::GetImageView(Destination, Dv);
     Att.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-    Att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    Att.loadOp = (Nw == Tw && Nh == Th) ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
     Att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    const uint32_t Tw = std::max(1u, Destination.Desc.Width >> Level);
-    const uint32_t Th = std::max(1u, Destination.Desc.Height >> Level);
     VkRenderingInfo Info{};
     Info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
     Info.renderArea = {{0, 0}, {Tw, Th}};
@@ -149,10 +157,6 @@ static bool DepthTransferPass(DepthTarget& Source, ::SplatPortEngine::Renderer::
     Info.pDepthAttachment = DepthOut ? &Att : nullptr;
     vkCmdBeginRendering(Cb, &Info);
     vkCmdBindPipeline(Cb, VK_PIPELINE_BIND_POINT_GRAPHICS, Pipe);
-    const auto DstScale = std::array<float, 2>{float(Tw) / GuestW, float(Th) / GuestH};
-    const auto SrcScale = ImageCoordinateScale(Source.Img, Source.Width, Source.Height);
-    const uint32_t Nw = std::min(Tw, uint32_t(std::max(1.0f, float(W) * DstScale[0] + 0.5f)));
-    const uint32_t Nh = std::min(Th, uint32_t(std::max(1.0f, float(H) * DstScale[1] + 0.5f)));
     const VkViewport Vp{0.0f, 0.0f, float(Nw), float(Nh), 0.0f, 1.0f};
     const VkRect2D Sc{{0, 0}, {Nw, Nh}};
     vkCmdSetViewport(Cb, 0, 1, &Vp);

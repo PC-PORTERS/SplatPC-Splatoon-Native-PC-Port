@@ -212,6 +212,13 @@ bool CreateLogicalDeviceForSelectedGpu(DeviceState& S, bool NativeDepth) {
     S.Caps.ImageCubeArray = true;
     S.Caps.RobustBufferAccess = E2.features.robustBufferAccess != 0;
     S.Caps.LogicOp = E2.features.logicOp != 0;
+    uint32_t Families = 0u;
+    vkGetPhysicalDeviceQueueFamilyProperties(S.Physical, &Families, nullptr);
+    std::vector<VkQueueFamilyProperties> FamilyProps(Families);
+    vkGetPhysicalDeviceQueueFamilyProperties(S.Physical, &Families, FamilyProps.data());
+    if (S.QueueFamily < FamilyProps.size()) {
+        S.Caps.TimestampValidBits = FamilyProps[S.QueueFamily].timestampValidBits;
+    }
     return true;
 }
 

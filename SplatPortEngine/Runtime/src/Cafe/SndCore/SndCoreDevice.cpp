@@ -1,6 +1,5 @@
 #include "Cafe/SndCore/SndCoreDetail.hpp"
 #include "Core/Settings.hpp"
-#include "Mods/ModLoader.hpp"
 #include "Utils.hpp"
 
 #include <filesystem>
@@ -33,22 +32,20 @@ static std::atomic<uint64_t> DeviceFrames{0};
 static std::atomic<uint64_t> DeviceSignalFrames{0};
 
 static void AxAudioCallback(ma_device*, void* Output, const void*, ma_uint32 Frames) {
-    SndCoreRenderFrames(static_cast<float*>(Output), Frames);
-    Mods::OnAudioFrames(static_cast<const float*>(Output), Frames);
-    DeviceFrames.fetch_add(Frames, std::memory_order_relaxed);
+    auto* Out = static_cast<float*>(Output);
+    ReadAudioRing(Out, Frames);
 
-    const auto* Samples = static_cast<const float*>(Output);
-    for (uint32_t N = 0; N < Frames; ++N) {
-        if (Samples[N * 2u] != 0.0f || Samples[N * 2u + 1u] != 0.0f) {
-            DeviceSignalFrames.fetch_add(1u, std::memory_order_relaxed);
-        }
+    DeviceFrames.fetch_add(Frames, std::memory_order_relaxed);
+    uint32_t SignalCount = 0u;
+    for (uint32_t N = 0u; N < Frames; ++N) {
+        if (Out[N * 2u] != 0.0f || Out[N * 2u + 1u] != 0.0f) ++SignalCount;
     }
+    if (SignalCount) DeviceSignalFrames.fetch_add(SignalCount, std::memory_order_relaxed);
 
     // Apply ESC menu volume on host output only so the guest mix stays unchanged.
     const float Volume = Settings::GVolume.load(std::memory_order_relaxed);
     if (Volume != 1.0f) {
-        float* Out = static_cast<float*>(Output);
-        for (uint32_t N = 0; N < Frames * 2u; ++N) Out[N] *= Volume;
+        for (uint32_t N = 0u; N < Frames * 2u; ++N) Out[N] *= Volume;
     }
 }
 
@@ -79,6 +76,8 @@ bool OpenAudioDevice() {
     Config.playback.format = ma_format_f32;
     Config.playback.channels = 2;
     Config.sampleRate = AxSampleRate;
+    Config.periodSizeInMilliseconds = 10;
+    Config.periods = 3;
     Config.dataCallback = AxAudioCallback;
 
     const std::string Requested = RequestedDeviceName();
@@ -114,14 +113,19 @@ bool OpenAudioDevice() {
         Mute == "1" && ma_device_set_master_volume(&MaDevice, 0.0f) == MA_SUCCESS) {
         Utils::TraceLog(Utils::LogLevel::Info, "snd_core", "Test playback muted (mixer active)");
     }
+    StartAudioRing();
+
     if (ma_device_start(&MaDevice) != MA_SUCCESS) {
         Utils::TraceLog(Utils::LogLevel::Error, "snd_core", "miniaudio: failed to start playback device");
+        StopAudioRing();
         ma_device_uninit(&MaDevice);
+        ma_context_uninit(&MaContext);
+        ContextOpen = false;
         return false;
     }
 
     DeviceOpen = true;
-    Utils::TraceLog(Utils::LogLevel::Info, "snd_core", "AXInit: miniaudio stereo 32000 Hz, 96-sample AX frames");
+    Utils::TraceLog(Utils::LogLevel::Info, "snd_core", "AXInit: miniaudio stereo 32000 Hz, buffered producer (32 ms)");
     Utils::TraceLog(Utils::LogLevel::Info, "snd_core", "Playback device: %s", MaDevice.playback.name);
     return true;
 }
@@ -129,9 +133,11 @@ bool OpenAudioDevice() {
 void CloseAudioDevice() {
     if (DeviceOpen) {
         ma_device_stop(&MaDevice);
+        StopAudioRing();
         ma_device_uninit(&MaDevice);
         DeviceOpen = false;
     }
+    StopAudioRing();
     if (ContextOpen) {
         ma_context_uninit(&MaContext);
         ContextOpen = false;

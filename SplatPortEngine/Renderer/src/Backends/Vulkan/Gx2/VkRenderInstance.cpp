@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkGpuProfile.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
@@ -59,6 +60,7 @@ void EndRendering() {
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
     QueryRenderingEnd(Cb);
     vkCmdEndRendering(Cb);
+    ::SplatPortEngine::Renderer::Vulkan::EndGpuPass(Cb);
     InstanceDetail::Rendering = false;
     ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite();
 }
@@ -96,9 +98,14 @@ bool EnsureRendering(bool StreamoutOnly) {
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
     if (InstanceDetail::DynamicSerial != ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial())
         ResetCommandTracking();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
+        VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
 
     VkRenderingAttachmentInfo Colors[8]{};
+    bool ClearedAny = false;
     for (unsigned I = 0; I < 8u; ++I) {
         Colors[I].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         if (!Fb.Colors[I]) continue;
@@ -107,7 +114,15 @@ bool EnsureRendering(bool StreamoutOnly) {
         V.Format = Fb.Colors[I]->Fmt.Attachment;
         Colors[I].imageView = ::SplatPortEngine::Renderer::Vulkan::GetImageView(Fb.Colors[I]->Img, V);
         Colors[I].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-        Colors[I].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        if (Fb.Colors[I]->PendingClear) {
+            Colors[I].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            Colors[I].clearValue.color = Fb.Colors[I]->PendingClearColor;
+            Fb.Colors[I]->PendingClear = false;
+            ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Fb.Colors[I]->Img);
+            ClearedAny = true;
+        } else {
+            Colors[I].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        }
         Colors[I].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     }
     VkRenderingAttachmentInfo Depth{}, Stencil{};
@@ -118,9 +133,28 @@ bool EnsureRendering(bool StreamoutOnly) {
         V.Aspect = Fb.Depth->Img.Aspect;
         Depth.imageView = ::SplatPortEngine::Renderer::Vulkan::GetImageView(Fb.Depth->Img, V);
         Depth.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-        Depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        if (Fb.Depth->PendingDepthClear) {
+            Depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+            Depth.clearValue.depthStencil.depth = Fb.Depth->PendingClearDepth;
+            Fb.Depth->PendingDepthClear = false;
+            ClearedAny = true;
+        } else {
+            Depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        }
         Depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        if (Fb.Depth->Stencil) Stencil = Depth;
+        if (Fb.Depth->Stencil) {
+            Stencil = Depth;
+            if (Fb.Depth->PendingStencilClear) {
+                Stencil.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+                Stencil.clearValue.depthStencil.stencil = Fb.Depth->PendingClearStencil;
+                Fb.Depth->PendingStencilClear = false;
+                ClearedAny = true;
+            } else {
+                Stencil.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            }
+            Stencil.clearValue.depthStencil.depth = Depth.clearValue.depthStencil.depth;
+        }
+        if (ClearedAny) ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Fb.Depth->Img);
     }
 
     VkRenderingInfo Info{};
@@ -132,6 +166,9 @@ bool EnsureRendering(bool StreamoutOnly) {
     Info.pDepthAttachment = (Fb.Depth && !StreamoutOnly) ? &Depth : nullptr;
     Info.pStencilAttachment = (Fb.Depth && Fb.Depth->Stencil && !StreamoutOnly) ? &Stencil : nullptr;
 
+    ::SplatPortEngine::Renderer::Vulkan::BeginGpuPass(
+        Cb, S.CurrentFboId, static_cast<uint16_t>(std::min<uint32_t>(W, 0xFFFFu)),
+        static_cast<uint16_t>(std::min<uint32_t>(H, 0xFFFFu)), Fb.DepthOnly);
     vkCmdBeginRendering(Cb, &Info);
     InstanceDetail::Rendering = true;
     InstanceDetail::StreamoutOnly = StreamoutOnly;

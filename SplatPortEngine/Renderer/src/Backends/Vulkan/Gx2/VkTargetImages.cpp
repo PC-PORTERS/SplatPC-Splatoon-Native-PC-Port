@@ -135,11 +135,46 @@ void ClearImageDepth(::SplatPortEngine::Renderer::Vulkan::Image& Image, float De
     if (!Image.Handle) return;
     EndRendering();
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT);
     const VkClearDepthStencilValue ClearVal{Depth, Stencil};
     const VkImageSubresourceRange Range{Image.Aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
     vkCmdClearDepthStencilImage(Cb, Image.Handle, VK_IMAGE_LAYOUT_GENERAL, &ClearVal, 1, &Range);
     ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Image);
+}
+
+void FlushPendingColorClear(ColorTarget& Target) {
+    if (!Target.PendingClear) return;
+    Target.PendingClear = false;
+    ClearImageColor(Target.Img, Target.PendingClearColor);
+}
+
+void FlushPendingDepthClear(DepthTarget& Target) {
+    if (!Target.PendingDepthClear && !Target.PendingStencilClear) return;
+    const VkImageAspectFlags Aspect =
+        (Target.PendingDepthClear ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : 0u) |
+        ((Target.PendingStencilClear && Target.Stencil) ? VkImageAspectFlags(VK_IMAGE_ASPECT_STENCIL_BIT) : 0u);
+    const float Depth = Target.PendingClearDepth;
+    const uint32_t Stencil = Target.PendingClearStencil;
+    Target.PendingDepthClear = false;
+    Target.PendingStencilClear = false;
+    if (!Aspect || !Target.Img.Handle) return;
+    EndRendering();
+    VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
+    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    const VkClearDepthStencilValue ClearVal{Depth, Stencil};
+    const VkImageSubresourceRange Range{Aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+    vkCmdClearDepthStencilImage(Cb, Target.Img.Handle, VK_IMAGE_LAYOUT_GENERAL, &ClearVal, 1, &Range);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Target.Img);
+}
+
+void FlushAllPendingClears() {
+    auto& S = State();
+    if (!S.HasPendingTargetClears) return;
+    S.HasPendingTargetClears = false;
+    for (auto& [Key, Target] : S.CbMap) FlushPendingColorClear(Target);
+    for (auto& [Key, Target] : S.DepthMap) FlushPendingDepthClear(Target);
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

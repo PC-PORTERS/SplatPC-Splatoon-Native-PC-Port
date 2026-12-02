@@ -47,7 +47,10 @@ static void MixVoices(float* Out, uint32_t Frames) {
     AxVoiceState* Voices = VoicePool();
     for (unsigned Index = 0; Index < AxVoiceCount; ++Index) {
         auto& Voice = Voices[Index];
-        if (!Voice.Active.load() || !Voice.Playing.load() || !Voice.PcmAddr) continue;
+        if (!Voice.Active.load(std::memory_order_relaxed) || !Voice.Playing.load(std::memory_order_relaxed) ||
+            !Voice.PcmAddr) {
+            continue;
+        }
 
         std::array<Route, 72> Routes{};
         unsigned RouteCount = 0;
@@ -69,7 +72,7 @@ static void MixVoices(float* Out, uint32_t Frames) {
             }
         }
 
-        for (unsigned F = 0; F < Frames && Voice.Playing.load(); ++F) {
+        for (unsigned F = 0; F < Frames && Voice.Playing.load(std::memory_order_relaxed); ++F) {
             const float Current = SampleAt(Voice);
             const float Raw = (Voice.SrcType && Voice.PosFrac > 0.0f)
                                   ? Current + (NextSample(Voice, Current) - Current) * Voice.PosFrac
@@ -86,7 +89,7 @@ static void MixVoices(float* Out, uint32_t Frames) {
             Voice.MixL = std::clamp(Voice.MixL + Voice.MixDeltaL, 0.0f, 1.0f);
             Voice.MixR = std::clamp(Voice.MixR + Voice.MixDeltaR, 0.0f, 1.0f);
             Voice.PosFrac += Voice.SrcRatio;
-            while (Voice.PosFrac >= 1.0f && Voice.Playing.load()) {
+            while (Voice.PosFrac >= 1.0f && Voice.Playing.load(std::memory_order_relaxed)) {
                 Voice.PosFrac -= 1.0f;
                 AdvanceSample(Voice);
             }

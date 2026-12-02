@@ -110,8 +110,12 @@ void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem) {
     const uint32_t Image = ReadDescriptorWord(Bound.Descriptor.data(), SurfaceOffset::Image);
     const uint64_t ColorRev = S.EffectiveColorRevision();
     const uint64_t DepthRev = S.EffectiveDepthRevision();
+    const uint64_t ImgGen = ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration();
     auto& Memo = S.BoundAliasMemoEntries[Unit];
-    if (Memo.Image == Image && Memo.ColorRev == ColorRev && Memo.DepthRev == DepthRev) return;
+    if (Memo.Image == Image && Memo.ColorRev == ColorRev && Memo.DepthRev == DepthRev &&
+        (Memo.IsPlain || (!S.HasPendingTargetClears && Memo.ImgGen == ImgGen))) {
+        return;
+    }
 
     ColorImageKey First{};
     First[0] = Image;
@@ -120,11 +124,13 @@ void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem) {
     const bool NoDepth = (DIt == S.DepthMap.end() || DIt->first[0] != Image);
     const bool NoColor = (CIt == S.CbMap.end() || CIt->first[0] != Image);
     if (NoDepth && NoColor) {
-        Memo = {Image, ColorRev, DepthRev};
+        Memo = {Image, ColorRev, DepthRev, ImgGen, true};
         return;
     }
     const auto Snapshot = Bound;
     UploadTexture(Snapshot.Address, Unit, Mem, Snapshot.Descriptor.data());
+    S.BoundAliasMemoEntries[Unit] = {Image, ColorRev, DepthRev,
+                                     ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration(), false};
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

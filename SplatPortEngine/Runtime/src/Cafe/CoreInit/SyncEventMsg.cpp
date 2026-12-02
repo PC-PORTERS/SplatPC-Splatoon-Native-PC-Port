@@ -52,9 +52,18 @@ static std::unordered_map<uint32_t, std::unique_ptr<MsgQueueImpl>> Queues;
 
 template <class T>
 static T* CachedSyncLookup(uint32_t Addr, std::mutex& Lock, std::unordered_map<uint32_t, std::unique_ptr<T>>& Map) {
+    struct CacheEntry {
+        uint32_t Address{0};
+        T* Object{nullptr};
+    };
+    thread_local std::array<CacheEntry, 64> Recent{};
+    auto& Cached = Recent[((Addr >> 2) ^ (Addr >> 10)) & (Recent.size() - 1u)];
+    if (Cached.Object && Cached.Address == Addr) return Cached.Object;
+
     std::lock_guard Guard(Lock);
     auto& Slot = Map[Addr];
     if (!Slot) Slot = std::make_unique<T>();
+    Cached = {Addr, Slot.get()};
     return Slot.get();
 }
 

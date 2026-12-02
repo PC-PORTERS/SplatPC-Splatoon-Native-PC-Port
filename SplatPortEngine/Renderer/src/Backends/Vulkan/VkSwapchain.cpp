@@ -46,6 +46,7 @@ VkPresentModeKHR GetPresentMode() {
 }
 
 void DestroySwapchain() {
+    Detail::DestroyPresentBlit();
     Detail::DestroySwapchainObjects(false);
     auto& S = Detail::GetSwapState();
     const VkDevice Device = GetDevice();

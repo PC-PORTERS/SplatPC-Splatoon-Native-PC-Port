@@ -74,6 +74,7 @@ struct TexObject {
     uint32_t CachedLevels{0};
     uint32_t CachedLayers{0};
     uint8_t CachedViewFlags{0};
+    void* OwnerEntry{nullptr};
 };
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2

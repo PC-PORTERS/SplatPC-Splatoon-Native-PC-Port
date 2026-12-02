@@ -126,7 +126,12 @@ void DestroyImage(Image& Img) {
 
 void NoteImageGpuWrite(Image& Img) {
     Img.ContentGeneration = ++Detail::GetImageCounters().ImageGeneration;
-    NoteGpuWrite();
+    NoteGpuWrite(VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                 VK_ACCESS_2_MEMORY_WRITE_BIT);
+}
+
+uint64_t GetImageWriteGeneration() {
+    return Detail::GetImageCounters().ImageGeneration;
 }
 
 VkImageView GetImageView(Image& Img, const ImageViewDesc& Desc) {

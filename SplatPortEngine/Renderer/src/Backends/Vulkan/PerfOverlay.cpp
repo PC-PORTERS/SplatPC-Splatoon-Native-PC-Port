@@ -1,6 +1,7 @@
 #include "Runtime/Ui/ImGuiDetail.hpp"
 #include "Gx2/Perf.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkGpuProfile.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkShader.hpp"
@@ -8,6 +9,10 @@
 
 #include <algorithm>
 #include <cstdio>
+
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
 
 namespace SplatPortEngine::Renderer::Ui::Detail {
 
@@ -70,6 +75,32 @@ static void ComputeFrameStats(const std::vector<float>& History, float& OutCurFp
     OutWorstMs = Sorted.back();
 }
 
+static float SampleProcessCpuPct() {
+    static float CachedPct = 0.0f;
+#if defined(__linux__)
+    static bool Init = false;
+    static std::chrono::steady_clock::time_point LastWall{};
+    static double LastCpuSec = 0.0;
+    const auto Now = std::chrono::steady_clock::now();
+    const double Wall = Init ? std::chrono::duration<double>(Now - LastWall).count() : 0.0;
+    if (!Init || Wall >= 0.25) {
+        rusage Ru{};
+        if (getrusage(RUSAGE_SELF, &Ru) == 0) {
+            const double Cpu = double(Ru.ru_utime.tv_sec) + Ru.ru_utime.tv_usec * 1e-6 + double(Ru.ru_stime.tv_sec) +
+                               Ru.ru_stime.tv_usec * 1e-6;
+            if (Init && Wall > 0.0) CachedPct = float(std::max(0.0, (Cpu - LastCpuSec) / Wall * 100.0));
+            LastCpuSec = Cpu;
+            LastWall = Now;
+            Init = true;
+        }
+    }
+#endif
+    return CachedPct;
+}
+static double SlotLastMs(Gx2::PerfSlot Slot) {
+    return double(Gx2::PerfLastNs[static_cast<size_t>(Slot)].load(std::memory_order_relaxed)) / 1e6;
+}
+
 void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t Height) {
     float CurFps = 0.0f;
     float AvgFps = 0.0f;
@@ -97,17 +128,52 @@ void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t H
                              0.0f, GraphMax, ImVec2(280.0f, 64.0f));
         }
 
+        const auto Gpu = Vulkan::GetLastGpuFrameSnapshot();
+        const double CpuBusyMs = SlotLastMs(Gx2::PerfSlot::RenderBusy);
+        const double GpuMs = double(Gpu.TotalGpuNs) / 1e6;
+        const float ProcCpu = SampleProcessCpuPct();
         ImGui::Separator();
-        ImGui::TextUnformatted("Render phases (last frame)");
-        static const Gx2::PerfSlot Slots[] = {
-            Gx2::PerfSlot::RenderBusy, Gx2::PerfSlot::Draw,    Gx2::PerfSlot::Vertex,    Gx2::PerfSlot::Index,
-            Gx2::PerfSlot::Texture,    Gx2::PerfSlot::TexHash, Gx2::PerfSlot::ShaderKey, Gx2::PerfSlot::DisplayList,
-            Gx2::PerfSlot::SubmitWait, Gx2::PerfSlot::Present, Gx2::PerfSlot::Pipeline,  Gx2::PerfSlot::Stage};
-        for (const auto Slot : Slots) {
-            const double Ms = double(Gx2::PerfLastNs[static_cast<size_t>(Slot)].load(std::memory_order_relaxed)) / 1e6;
-            ImGui::Text("  %-12s %6.2f ms", Gx2::PerfSlotName(Slot), Ms);
-        }
+        ImGui::Text("CPU   %6.2f ms (proc %.0f%%)", CpuBusyMs, ProcCpu);
+        if (Gpu.Supported)
+            ImGui::Text("GPU   %6.2f ms (%u passes, %6.2f ms)", GpuMs, Gpu.PassCount, double(Gpu.PassGpuNs) / 1e6);
+        else
+            ImGui::TextDisabled("GPU   timestamps unsupported");
 
+        ImGui::Separator();
+        ImGui::TextUnformatted("CPU consumers (last frame)");
+        static const Gx2::PerfSlot Slots[] = {
+            Gx2::PerfSlot::RenderBusy,    Gx2::PerfSlot::Draw,       Gx2::PerfSlot::Vertex,
+            Gx2::PerfSlot::Index,         Gx2::PerfSlot::Texture,    Gx2::PerfSlot::TexUpload,
+            Gx2::PerfSlot::TexHash,       Gx2::PerfSlot::ShaderKey,  Gx2::PerfSlot::Uniform,
+            Gx2::PerfSlot::DisplayList,   Gx2::PerfSlot::SubmitWait, Gx2::PerfSlot::Present,
+            Gx2::PerfSlot::Pipeline,      Gx2::PerfSlot::Stage,      Gx2::PerfSlot::AudioMix,
+            Gx2::PerfSlot::AudioCallbacks};
+        for (const auto Slot : Slots) {
+            const double Ms = SlotLastMs(Slot);
+            if ((Slot == Gx2::PerfSlot::AudioMix || Slot == Gx2::PerfSlot::AudioCallbacks) && Ms < 0.01) continue;
+            ImGui::Text("  %-15s %6.2f ms", Gx2::PerfSlotName(Slot), Ms);
+        }
+        if (Gpu.Supported && Gpu.PassCount > 0u) {
+            ImGui::Separator();
+            ImGui::TextUnformatted("GPU top passes");
+            for (const auto& Pass : Gpu.TopPasses) {
+                if (!Pass.GpuNs) break;
+                ImGui::Text("  FBO %-4u %4ux%-4u %-2s %3ud %5.2f ms", Pass.FboId, Pass.Width, Pass.Height,
+                            Pass.DepthOnly ? "Z" : "C", Pass.Draws, double(Pass.GpuNs) / 1e6);
+            }
+        }
+        bool HasTopDl = false;
+        for (size_t I = 0u; I < 4u && I < Gx2::PerfLastTopDl.size() && Gx2::PerfLastTopDl[I].Ns; ++I) {
+            if (!HasTopDl) {
+                ImGui::Separator();
+                ImGui::TextUnformatted("CPU top DL/GX2 calls");
+                HasTopDl = true;
+            }
+            const auto& E = Gx2::PerfLastTopDl[I];
+            const char* Name = Gx2::PerfFunctionName(E.Key);
+            ImGui::Text("  %-18s %5.2f ms (%llu)", Name ? Name : "fn", double(E.Ns) / 1e6,
+                        static_cast<unsigned long long>(E.Calls));
+        }
         if (ImGui::CollapsingHeader("Backend")) {
             const auto& Caps = Vulkan::GetCaps();
             ImGui::Text("Device %s", Caps.DeviceName.c_str());
@@ -168,9 +234,14 @@ void BuildSimpleFpsOverlay(OverlayState& S) {
         else
             ImGui::TextDisabled("-- FPS");
         ImGui::Text("%.2f ms", LastMs);
+        const double CpuMs = SlotLastMs(Gx2::PerfSlot::RenderBusy);
+        const auto Gpu = Vulkan::GetLastGpuFrameSnapshot();
+        if (Gpu.Supported)
+            ImGui::Text("CPU %.1f ms | GPU %.1f ms", CpuMs, double(Gpu.TotalGpuNs) / 1e6);
+        else
+            ImGui::Text("CPU %.1f ms (proc %.0f%%)", CpuMs, SampleProcessCpuPct());
         if (S.MaxFps > 0.0f) ImGui::Text("max %.0f FPS", S.MaxFps);
     }
     ImGui::End();
 }
-
 } // namespace SplatPortEngine::Renderer::Ui::Detail

@@ -3,6 +3,7 @@
 #include "HostBridge.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils.hpp"
+#include "Backends/Vulkan/VkInternal.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkSwapchain.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -34,10 +35,11 @@ void CopyScanImage(::SplatPortEngine::Renderer::Vulkan::Image& Source,
         Desc.Width = Source.Desc.Width;
         Desc.Height = Source.Desc.Height;
         Desc.Format = Fmt;
-        Desc.Usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        Desc.Usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         if (!::SplatPortEngine::Renderer::Vulkan::CreateImage(Target, Desc)) return;
     }
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
+        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
     VkImageCopy Copy{};
     Copy.srcSubresource = Copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     Copy.extent = {Source.Desc.Width, Source.Desc.Height, 1};
@@ -90,7 +92,8 @@ static void InterpPresentScan(unsigned ScanIndex) {
     const uint32_t W = S.ScanW[ScanIndex & 1u], H = S.ScanH[ScanIndex & 1u];
     if (!Img || !Img->Handle || !W || !H) return;
     ::SplatPortEngine::Renderer::Vulkan::Image* Src = Img;
-    if (Img->Desc.Format == VK_FORMAT_R8G8B8A8_SRGB) {
+    if (Img->Desc.Format == VK_FORMAT_R8G8B8A8_SRGB &&
+        !::SplatPortEngine::Renderer::Vulkan::Detail::CanPresentDraw(*Img)) {
         CopyScanImage(*Img, PresentRaw);
         Src = &PresentRaw;
     }

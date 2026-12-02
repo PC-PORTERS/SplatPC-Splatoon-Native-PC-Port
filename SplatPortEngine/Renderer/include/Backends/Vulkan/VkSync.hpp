@@ -43,9 +43,13 @@ uint64_t SubmitWithSemaphores(const VkSemaphore* WaitSemaphore, VkPipelineStageF
 bool FinishCommands();
 uint64_t GetSubmissionCount();
 
-void NoteGpuWrite();
+void NoteGpuWrite(VkPipelineStageFlags2 Stage = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
+                                                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                  VkAccessFlags2 Access = VK_ACCESS_2_MEMORY_WRITE_BIT);
 bool IsGpuDirty();
+void BarrierFor(VkPipelineStageFlags2 DstStage, VkAccessFlags2 DstAccess);
 void BarrierIfDirty();
+void BarrierIfDirtyFor(VkPipelineStageFlags2 DstStage, VkAccessFlags2 DstAccess);
 void FullBarrier();
 uint64_t GetBarrierCount();
 

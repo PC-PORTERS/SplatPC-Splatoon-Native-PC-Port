@@ -89,8 +89,7 @@ bool MemoMatches(const ExactKeyMemoEntry& M, const RenderState& S, const uint8_t
         return false;
     }
     if (!RegistersMatch(M, S)) return false;
-    if (VsWritten != WriteUntracked && PsWritten != WriteUntracked && Batch != 0u && Batch == M.WatchBatch &&
-        VsWritten == M.VsWritten && PsWritten == M.PsWritten) {
+    if (Batch != 0u && Batch == M.WatchBatch && VsWritten == M.VsWritten && PsWritten == M.PsWritten) {
         return true;
     }
     return M.VsBytes.size() == VsSize && M.PsBytes.size() == PsSize &&

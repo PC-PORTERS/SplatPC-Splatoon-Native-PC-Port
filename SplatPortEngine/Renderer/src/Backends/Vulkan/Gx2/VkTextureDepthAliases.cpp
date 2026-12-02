@@ -57,6 +57,7 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
     for (const auto& [Key, DConst] : S.DepthMap) {
         if (Key[0] != ImgPtr || !Matches(Key) || DConst.Format != Source->Format) continue;
         auto& D = const_cast<DepthTarget&>(DConst);
+        FlushPendingDepthClear(D);
         if (Entry.CopiedDestination != Entry.Img.ContentGeneration) {
             Entry.CopiedSources.clear();
             Entry.CopiedDestination = Entry.Img.ContentGeneration;
@@ -89,6 +90,39 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
         Entry.CopiedDestination = Entry.Img.ContentGeneration;
         Entry.CopiedSources[D.Id] = D.Img.ContentGeneration;
     }
+    return true;
+}
+
+bool TryCopyShadowDepthDirect(const TexObject& Source, ::SplatPortEngine::Renderer::Vulkan::Image& Dst,
+                              VkFormat DstFmt) {
+    const auto* Entry = static_cast<const TextureEntry*>(Source.OwnerEntry);
+    if (!Entry || Entry->AliasSliceColors.size() != Dst.Desc.Layers || Dst.Desc.Levels != 1u ||
+        Dst.Desc.Type != VK_IMAGE_TYPE_2D) {
+        return false;
+    }
+    for (uint32_t L = 0u; L < Dst.Desc.Layers; ++L) {
+        ColorTarget* Cb = Entry->AliasSliceColors[L];
+        if (!Cb || !Cb->DepthAliasSource || Cb->Img.ContentGeneration != Cb->DepthAliasDstGen) return false;
+        DepthTarget* D = Cb->DepthAliasSource;
+        if (!D->Img.Handle || D->Format != DstFmt || D->Img.ContentGeneration != Cb->DepthAliasSrcGen ||
+            D->Img.Desc.Width != Dst.Desc.Width || D->Img.Desc.Height != Dst.Desc.Height) {
+            return false;
+        }
+    }
+    EndRendering();
+    VkCommandBuffer Cmd = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
+    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
+        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    for (uint32_t L = 0u; L < Dst.Desc.Layers; ++L) {
+        DepthTarget* D = Entry->AliasSliceColors[L]->DepthAliasSource;
+        FlushPendingDepthClear(*D);
+        VkImageCopy Region{};
+        Region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 0u, 1u};
+        Region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0u, L, 1u};
+        Region.extent = {Dst.Desc.Width, Dst.Desc.Height, 1u};
+        vkCmdCopyImage(Cmd, D->Img.Handle, VK_IMAGE_LAYOUT_GENERAL, Dst.Handle, VK_IMAGE_LAYOUT_GENERAL, 1u, &Region);
+    }
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Dst);
     return true;
 }
 

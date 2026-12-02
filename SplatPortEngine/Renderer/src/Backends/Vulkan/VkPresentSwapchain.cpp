@@ -70,28 +70,51 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     if (Res != VK_SUCCESS && Res != VK_SUBOPTIMAL_KHR) return false;
 
     VkCommandBuffer Cb = GetCommandBuffer();
-    BarrierIfDirty();
+    const bool DrawPresent = (Width > 0u && Height > 0u) && Detail::CanPresentDraw(Source);
+    if (DrawPresent) {
+        BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    } else {
+        BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    }
     VkImage Target = S.Images[Index];
 
-    VkImageMemoryBarrier2 ToTransfer{};
-    ToTransfer.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-    ToTransfer.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-    ToTransfer.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-    ToTransfer.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-    ToTransfer.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    ToTransfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    ToTransfer.srcQueueFamilyIndex = ToTransfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    ToTransfer.image = Target;
-    ToTransfer.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+    VkImageMemoryBarrier2 ToTarget{};
+    ToTarget.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
+    ToTarget.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+    ToTarget.dstStageMask =
+        DrawPresent ? VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    ToTarget.dstAccessMask = DrawPresent
+                                 ? (VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
+                                 : VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    ToTarget.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    ToTarget.newLayout = DrawPresent ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    ToTarget.srcQueueFamilyIndex = ToTarget.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    ToTarget.image = Target;
+    ToTarget.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
     VkDependencyInfo Dep{};
     Dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
     Dep.imageMemoryBarrierCount = 1u;
-    Dep.pImageMemoryBarriers = &ToTransfer;
+    Dep.pImageMemoryBarriers = &ToTarget;
     vkCmdPipelineBarrier2(Cb, &Dep);
 
+    VkImageLayout LastLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     VkClearColorValue Black{};
     VkImageSubresourceRange Range{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
-    if (Source.Handle != VK_NULL_HANDLE && Width > 0u && Height > 0u) {
+    if (DrawPresent &&
+        Detail::TryPresentDraw(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent, Source, Width, Height)) {
+        LastLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    } else if (Source.Handle != VK_NULL_HANDLE && Width > 0u && Height > 0u) {
+        if (DrawPresent) {
+            VkImageMemoryBarrier2 ToDst = ToTarget;
+            ToDst.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+            ToDst.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+            ToDst.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            ToDst.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            ToDst.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+            Dep.pImageMemoryBarriers = &ToDst;
+            vkCmdPipelineBarrier2(Cb, &Dep);
+        }
         VkImageBlit Blit{};
         Blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
         Blit.srcOffsets[1] = {int32_t(Width), int32_t(Height), 1};
@@ -107,22 +130,28 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
         Ui::EnsureOverlayReady(GetWindow(), GetInstance(), GetPhysicalDevice(), GetDevice(), GetQueueFamily(),
                                GetQueue(), S.Format, static_cast<uint32_t>(S.Images.size()))) {
         if (ImDrawData* Overlay = Ui::BeginOverlayFrame(S.Extent)) {
-            Ui::RenderOverlayDrawData(Overlay, Cb, Target, Detail::SwapchainImageView(Index), S.Extent);
+            if (Ui::RenderOverlayDrawData(Overlay, Cb, Target, Detail::SwapchainImageView(Index), S.Extent,
+                                          LastLayout)) {
+                LastLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            }
         }
     }
 
-    VkImageLayout LastLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     Buffer Readback{};
     const VkExtent2D Extent = S.Extent;
     if (S.CapturePresents) {
         Readback = CreateBuffer(VkDeviceSize(Extent.width) * Extent.height * 4u, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                 MemoryUse::Readback);
-        VkImageMemoryBarrier2 ToRead = ToTransfer;
-        ToRead.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-        ToRead.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        VkImageMemoryBarrier2 ToRead = ToTarget;
+        ToRead.srcStageMask = (LastLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                                  ? VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+                                  : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        ToRead.srcAccessMask = (LastLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                                   ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                                   : VK_ACCESS_2_TRANSFER_WRITE_BIT;
         ToRead.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
         ToRead.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-        ToRead.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        ToRead.oldLayout = LastLayout;
         ToRead.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         Dep.pImageMemoryBarriers = &ToRead;
         vkCmdPipelineBarrier2(Cb, &Dep);
@@ -145,10 +174,14 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
         LastLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     }
 
-    VkImageMemoryBarrier2 ToPresent = ToTransfer;
-    ToPresent.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    VkImageMemoryBarrier2 ToPresent = ToTarget;
+    ToPresent.srcStageMask = (LastLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                                 ? VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+                                 : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
     ToPresent.srcAccessMask =
-        (LastLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) ? VK_ACCESS_2_TRANSFER_WRITE_BIT : 0u;
+        (LastLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+            ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+            : ((LastLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) ? VK_ACCESS_2_TRANSFER_WRITE_BIT : 0u);
     ToPresent.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
     ToPresent.dstAccessMask = 0u;
     ToPresent.oldLayout = LastLayout;
@@ -157,7 +190,8 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     vkCmdPipelineBarrier2(Cb, &Dep);
 
     VkSemaphore Rendered = S.Rendered[Index];
-    const uint64_t Serial = SubmitWithSemaphores(&Acquired, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, &Rendered);
+    const uint64_t Serial = SubmitWithSemaphores(
+        &Acquired, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, &Rendered);
     if (Readback.Handle != VK_NULL_HANDLE) {
         if (WaitSerial(Serial) && InvalidateMappedMemory(Readback.Memory)) {
             S.LastPresentWidth = Extent.width;

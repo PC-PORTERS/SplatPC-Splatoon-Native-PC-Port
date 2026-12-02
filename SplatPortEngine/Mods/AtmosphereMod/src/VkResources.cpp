@@ -220,13 +220,10 @@ void DestroyUploadRing(VkUploadRing& Ring) {
     Ring = {};
 }
 
-void CmdMemoryBarrierFull(VkCommandBuffer Cmd) {
-    VkMemoryBarrier Barrier{};
-    Barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
-    Barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
-    Barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    vkCmdPipelineBarrier(Cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0u, 1u, &Barrier,
-                         0u, nullptr, 0u, nullptr);
+void CmdMemoryBarrier(VkCommandBuffer Cmd, VkAccessFlags SrcAccess, VkAccessFlags DstAccess,
+                      VkPipelineStageFlags SrcStage, VkPipelineStageFlags DstStage) {
+    const VkMemoryBarrier Barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, SrcAccess, DstAccess};
+    vkCmdPipelineBarrier(Cmd, SrcStage, DstStage, 0u, 1u, &Barrier, 0u, nullptr, 0u, nullptr);
 }
 
 void CmdImageBarrier(VkCommandBuffer Cmd, VkImage Image, VkImageAspectFlags Aspect, VkImageLayout OldLayout,

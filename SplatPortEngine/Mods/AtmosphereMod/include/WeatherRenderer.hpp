@@ -36,6 +36,7 @@ enum class WeatherBinding : uint32_t {
 struct WeatherBind {
     const VkImageResource* Images[static_cast<uint32_t>(WeatherBinding::Count)]{};
     VkImageView ExternalDepthView{VK_NULL_HANDLE};
+    VkImageView ExternalColorView{VK_NULL_HANDLE};
 };
 
 class WeatherRenderer {

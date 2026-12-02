@@ -86,14 +86,15 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
     }
 
     struct BoundLoc {
-        VkFormat Format{VK_FORMAT_UNDEFINED};
-        uint32_t Buffer{0};
-        uint32_t Offset{0};
-        uint32_t Stride{0};
-        uint32_t Rate{0};
-        uint32_t Divisor{0};
+        VkFormat Format;
+        uint32_t Buffer;
+        uint32_t Offset;
+        uint32_t Stride;
+        uint32_t Rate;
+        uint32_t Divisor;
     };
-    std::array<BoundLoc, 32> Bound{};
+    std::array<BoundLoc, 32> Bound;
+    uint32_t BoundMask = 0u;
     for (const auto& Attr : Plan.Attributes) {
         const bool NoVbo = !Vbos[Attr.Buffer].Buffer;
         if (NoVbo || Attr.Format == VK_FORMAT_UNDEFINED) {
@@ -112,12 +113,13 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
             Off += (S.InstanceUniform / std::max(1u, Attr.Divisor)) * Ab.Stride;
         const uint32_t Div = Attr.PerInstance ? (S.SingleInstanceFetch ? 1u : std::max(1u, Attr.Divisor)) : 0u;
         Bound[Attr.Location] = {Attr.Format, Attr.Buffer, Off, Ab.Stride, Attr.PerInstance ? 1u : 0u, Div};
+        BoundMask |= (1u << Attr.Location);
     }
 
     for (const unsigned Sem : Prog.AttributeSemantics) {
         const int Loc = Mapping[Sem];
         if (Loc < 0 || uint32_t(Loc) >= Limit) continue;
-        if (Bound[Loc].Format != VK_FORMAT_UNDEFINED) {
+        if (BoundMask & (1u << Loc)) {
             const auto& B = Bound[Loc];
             OutAttrs[OutCount] = {uint32_t(Loc), B.Format, B.Stride, B.Rate, std::max(1u, B.Divisor)};
             OutBuffers[OutCount] = Vbos[B.Buffer].Buffer;

@@ -14,7 +14,7 @@ bool DispatchComputePass(WeatherRuntimeState& State, VkCommandBuffer Cmd, VkPipe
     const VkDescriptorSet Set = BuildWeatherDescriptorSet(State, Bind, Uniform);
     if (!Set) return false;
 
-    CmdMemoryBarrierFull(Cmd);
+    CmdMemoryBarrierCompute(Cmd);
     vkCmdBindPipeline(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, Pipeline);
     vkCmdBindDescriptorSets(Cmd, VK_PIPELINE_BIND_POINT_COMPUTE, State.Pipes.Layout, 0u, 1u, &Set, 0u, nullptr);
     vkCmdDispatch(Cmd, GroupsX, GroupsY, GroupsZ);
@@ -92,7 +92,7 @@ void RunStaticAndSkyUpdates(WeatherRuntimeState& State, VkCommandBuffer Cmd, con
 }
 
 void RunBloomChain(WeatherRuntimeState& State, VkCommandBuffer Cmd, const WeatherParams& BaseParams, uint32_t Width,
-                   uint32_t Height) {
+                   uint32_t Height, VkImageView ColorView) {
     constexpr VkImageUsageFlags Usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
     for (int I = 0; I < 5; ++I) {
         const uint32_t Bw = std::max(1u, Width >> (I + 1));
@@ -112,11 +112,14 @@ void RunBloomChain(WeatherRuntimeState& State, VkCommandBuffer Cmd, const Weathe
     }
 
     WeatherParams Bp = BaseParams;
-    const VkImageResource* From = &State.Images.SceneCopy;
+    const VkImageResource* From = nullptr;
     for (int I = 0; I < 5; ++I) {
         Bp.Effects[0] = (I == 0) ? 0.0f : 1.0f;
         WeatherBind Bind{};
-        Bind.Images[static_cast<uint32_t>(WeatherBinding::Color)] = From;
+        if (I == 0)
+            Bind.ExternalColorView = ColorView;
+        else
+            Bind.Images[static_cast<uint32_t>(WeatherBinding::Color)] = From;
         Bind.Images[static_cast<uint32_t>(WeatherBinding::Out2D)] = &State.Images.Bloom[I];
         DispatchComputePass(State, Cmd, State.Pipes.BloomPass, Bind, Bp, (State.Images.Bloom[I].Width + 7u) / 8u,
                             (State.Images.Bloom[I].Height + 7u) / 8u, 1u);
@@ -157,7 +160,8 @@ bool UploadPendingRainCover(WeatherRuntimeState& State, VkCommandBuffer Cmd) {
     Copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
     Copy.imageExtent = {Cover.Size, Cover.Size, 1u};
 
-    CmdMemoryBarrierFull(Cmd);
+    CmdMemoryBarrier(Cmd, VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                     VK_PIPELINE_STAGE_TRANSFER_BIT);
     vkCmdCopyBufferToImage(Cmd, Span.Buffer, State.Images.Cover.Handle, VK_IMAGE_LAYOUT_GENERAL, 1u, &Copy);
     State.CoverMapping = Cover.Mapping;
     State.PendingCover = {};

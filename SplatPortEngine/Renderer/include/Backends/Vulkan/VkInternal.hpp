@@ -11,6 +11,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace SplatPortEngine::Renderer::Vulkan {
+struct Image;
+}
+
 namespace SplatPortEngine::Renderer::Vulkan::Detail {
 
 struct DeviceState {
@@ -46,6 +50,8 @@ struct SyncState {
     VkCommandBuffer Prologue{VK_NULL_HANDLE};
     bool Recorded{false};
     bool Dirty{false};
+    VkPipelineStageFlags2 DirtyStage{0};
+    VkAccessFlags2 DirtyAccess{0};
     uint64_t Submissions{0};
     uint64_t Barriers{0};
     std::deque<DeferredEntry> Deferred;
@@ -99,5 +105,9 @@ void MarkActiveUploadChunkSerial(uint64_t Serial);
 void RetainUploadChunksSince(uint64_t SinceSerial);
 VkCommandBuffer BeginCommandBufferInternal();
 void DestroySwapchainObjects(bool KeepHandle);
+bool CanPresentDraw(const Image& Source);
+bool TryPresentDraw(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetFormat, VkExtent2D Extent, Image& Source,
+                    uint32_t Width, uint32_t Height);
+void DestroyPresentBlit();
 
 } // namespace SplatPortEngine::Renderer::Vulkan::Detail

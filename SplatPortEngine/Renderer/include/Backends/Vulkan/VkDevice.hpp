@@ -40,6 +40,7 @@ struct DeviceCaps {
     bool Validation{false};
     bool SyncValidation{false};
     float MaxAnisotropy{1.0f};
+    uint32_t TimestampValidBits{0};
 };
 
 bool InitDevice(SDL_Window* Window, bool NativeDepth = true);

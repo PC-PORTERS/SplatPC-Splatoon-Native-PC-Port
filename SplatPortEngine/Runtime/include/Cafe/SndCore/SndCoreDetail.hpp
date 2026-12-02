@@ -136,6 +136,9 @@ void RunAuxCallbacks();
 void RunFinalMixCallbacks(float* Output);
 bool OpenAudioDevice();
 void CloseAudioDevice();
+void StartAudioRing();
+void StopAudioRing();
+void ReadAudioRing(float* Out, uint32_t Frames);
 uint32_t AxAcquireVoice(CPUState* Cpu, uint32_t Priority, uint32_t Callback, uint32_t Context);
 
 void RegisterDevice(CPUState* Cpu);

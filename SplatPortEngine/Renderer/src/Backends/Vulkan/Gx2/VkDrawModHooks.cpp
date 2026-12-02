@@ -87,7 +87,9 @@ void HandleModPostDraw(uint8_t* Mem, VkCommandBuffer Cb, uint32_t Prim, uint32_t
     ColorTarget* Tv = S.Framebuffer.Colors[0];
     if (!Tv) return;
     EndRendering();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
+        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
     SplatModPostProcessInfo PostInfo{};
     PostInfo.command_buffer = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
     PostInfo.color_image = Tv->Img.Handle;
@@ -108,7 +110,8 @@ void HandleModPostDraw(uint8_t* Mem, VkCommandBuffer Cb, uint32_t Prim, uint32_t
     ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteModHook("PostProc", Tv->Id, S.DepthTargetPtr->Id, Tv->Width,
                                                                 Tv->Height, Count);
     ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Tv->Img);
-    ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite();
+    ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                      VK_ACCESS_2_TRANSFER_WRITE_BIT);
     ResetCommandTracking();
 }
 

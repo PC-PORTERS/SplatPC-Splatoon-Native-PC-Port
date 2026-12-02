@@ -1,3 +1,4 @@
+#include "Backends/Vulkan/VkGpuProfile.hpp"
 #include "Backends/Vulkan/VkInternal.hpp"
 #include "Utils.hpp"
 
@@ -23,8 +24,9 @@ uint64_t SubmitWithSemaphores(const VkSemaphore* WaitSemaphore, VkPipelineStageF
     auto& S = Detail::GetSyncState();
     if (S.Current == VK_NULL_HANDLE) GetCommandBuffer();
     if (S.BeforeEnd) S.BeforeEnd();
-    vkEndCommandBuffer(S.Current);
     const uint64_t Serial = S.NextSerial++;
+    Detail::NoteGpuSubmitEnd(S.Current, Serial);
+    vkEndCommandBuffer(S.Current);
 
     VkCommandBufferSubmitInfo Cbs[2]{};
     Cbs[0].sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
@@ -108,33 +110,52 @@ bool FinishCommands() {
 uint64_t GetSubmissionCount() {
     return Detail::GetSyncState().Submissions;
 }
-void NoteGpuWrite() {
-    Detail::GetSyncState().Dirty = true;
+void NoteGpuWrite(VkPipelineStageFlags2 Stage, VkAccessFlags2 Access) {
+    auto& S = Detail::GetSyncState();
+    S.Dirty = true;
+    S.DirtyStage |= Stage;
+    S.DirtyAccess |= Access;
 }
 bool IsGpuDirty() {
     return Detail::GetSyncState().Dirty;
 }
 
-void FullBarrier() {
+void BarrierFor(VkPipelineStageFlags2 DstStage, VkAccessFlags2 DstAccess) {
     LeaveActiveRendering();
+    auto& S = Detail::GetSyncState();
     VkMemoryBarrier2 Barrier{};
     Barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-    Barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    Barrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-    Barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-    Barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    Barrier.srcStageMask = S.DirtyStage ? S.DirtyStage
+                                        : (VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
+                                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    Barrier.srcAccessMask = S.DirtyAccess ? S.DirtyAccess : VK_ACCESS_2_MEMORY_WRITE_BIT;
+    Barrier.dstStageMask = DstStage;
+    Barrier.dstAccessMask = DstAccess;
     VkDependencyInfo Dep{};
     Dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
     Dep.memoryBarrierCount = 1u;
     Dep.pMemoryBarriers = &Barrier;
     vkCmdPipelineBarrier2(GetCommandBuffer(), &Dep);
-    auto& S = Detail::GetSyncState();
     S.Dirty = false;
+    S.DirtyStage = 0;
+    S.DirtyAccess = 0;
     ++S.Barriers;
 }
 
+void FullBarrier() {
+    BarrierFor(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+}
+
+void BarrierIfDirtyFor(VkPipelineStageFlags2 DstStage, VkAccessFlags2 DstAccess) {
+    if (Detail::GetSyncState().Dirty) BarrierFor(DstStage, DstAccess);
+}
+
 void BarrierIfDirty() {
-    if (Detail::GetSyncState().Dirty) FullBarrier();
+    if (Detail::GetSyncState().Dirty) {
+        BarrierFor(VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
+                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                   VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+    }
 }
 
 uint64_t GetBarrierCount() {

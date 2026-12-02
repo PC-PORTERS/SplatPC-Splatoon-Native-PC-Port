@@ -54,6 +54,8 @@ VkDescriptorSet BuildWeatherDescriptorSet(WeatherRuntimeState& State, const Weat
         VkImageView View = VK_NULL_HANDLE;
         if (I == static_cast<uint32_t>(WeatherBinding::Depth) && Bind.ExternalDepthView != VK_NULL_HANDLE) {
             View = Bind.ExternalDepthView;
+        } else if (I == static_cast<uint32_t>(WeatherBinding::Color) && Bind.ExternalColorView != VK_NULL_HANDLE) {
+            View = Bind.ExternalColorView;
         } else {
             const VkImageResource* Img = Bind.Images[I];
             if (!Img || Img->View == VK_NULL_HANDLE) {

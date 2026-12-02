@@ -73,10 +73,12 @@ void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const u
     uint32_t SourceLevel = 0;
     if (SrcDepth) {
         if (auto* D = FindView(S.DepthMap)) {
+            Internal::FlushPendingDepthClear(*D);
             SrcImg = &D->Img;
             SrcDepthTarget = D;
         }
     } else if (auto* C = FindView(S.CbMap)) {
+        Internal::FlushPendingColorClear(*C);
         SrcImg = &C->Img;
     }
 
@@ -120,14 +122,35 @@ void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const u
     }
     const uint32_t W = std::min(std::max(1u, Sk[2] >> SrcMip), std::max(1u, Dk[2] >> DstMip));
     const uint32_t H = std::min(std::max(1u, Sk[3] >> SrcMip), std::max(1u, Dk[3] >> DstMip));
+    const bool FullDst = (DstMip == 0u && DstSlice == 0u && W >= Dk[2] && H >= Dk[3]);
+    if (DstColor) {
+        if (FullDst)
+            DstColor->PendingClear = false;
+        else
+            Internal::FlushPendingColorClear(*DstColor);
+    }
+    if (DstDepthTarget) {
+        if (FullDst) {
+            DstDepthTarget->PendingDepthClear = false;
+            DstDepthTarget->PendingStencilClear = false;
+        } else {
+            Internal::FlushPendingDepthClear(*DstDepthTarget);
+        }
+    }
     if (SrcDepth && !DstDepth && !HasTemporary && SrcDepthTarget && DstColor) {
         Internal::DepthToColorPass(*SrcDepthTarget, *DstColor, W, H);
+        if (DstMip == 0u && DstSlice == 0u && W == SrcDepthTarget->Width && H == SrcDepthTarget->Height) {
+            DstColor->DepthAliasSource = SrcDepthTarget;
+            DstColor->DepthAliasSrcGen = SrcDepthTarget->Img.ContentGeneration;
+            DstColor->DepthAliasDstGen = DstColor->Img.ContentGeneration;
+        }
     } else if (SrcDepth == DstDepth && (DstColor || DstDepthTarget)) {
         ::SplatPortEngine::Renderer::Vulkan::Image& DstImg = DstColor ? DstColor->Img : DstDepthTarget->Img;
         if (SrcImg->Handle && DstImg.Handle) {
             Internal::EndRendering();
             VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-            ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+            ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
+                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
             const VkImageAspectFlags Aspect = SrcDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
             const uint32_t SwMax = std::max(1u, Sk[2] >> SrcMip), ShMax = std::max(1u, Sk[3] >> SrcMip);
             const uint32_t DwMax = std::max(1u, Dk[2] >> DstMip), DhMax = std::max(1u, Dk[3] >> DstMip);

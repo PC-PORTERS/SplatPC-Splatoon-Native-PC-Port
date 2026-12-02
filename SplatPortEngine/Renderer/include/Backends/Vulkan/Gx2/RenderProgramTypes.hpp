@@ -47,6 +47,7 @@ struct Program {
 
     std::array<std::string, 2> UfBlockScratch;
     std::array<std::array<CachedUfSlot, 4>, 2> UfBlockSlots;
+    std::array<CachedUfFast, 2> UfFast;
     std::array<uint8_t, 2> UfBlockNext{};
     std::array<uint8_t, 2> UfBlockMru{};
     CachedAttrPlan VertexFetch{};

@@ -99,6 +99,7 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
         for (; DepthIt != S.DepthMap.end() && DepthIt->first[0] == ImgPtr; ++DepthIt) {
             if (!TextureViewMatches(DepthIt->first, Data)) continue;
             auto& D = const_cast<DepthTarget&>(DepthIt->second);
+            FlushPendingDepthClear(D);
             if (const auto CIt = S.CbMap.find(DepthIt->first);
                 CIt != S.CbMap.end() && CIt->second.Img.ContentGeneration > D.Img.ContentGeneration) {
                 continue;
@@ -153,6 +154,7 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
                 }
                 const auto PrevIt = Entry.CopiedSources.find(Cb.Id);
                 if (PrevIt == Entry.CopiedSources.end() || PrevIt->second != Cb.Img.ContentGeneration) {
+                    FlushPendingColorClear(Cb);
                     CopyCompressedTargetBlocks(Cb, Entry.Img, W, H, Compressed.Block);
                     Entry.CopiedDestination = Entry.Img.ContentGeneration;
                     Entry.CopiedSources[Cb.Id] = Cb.Img.ContentGeneration;
@@ -172,6 +174,7 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
                 return true;
             }
             if (TextureViewMatches(Key, Data) && Cb.Img.Handle) {
+                FlushPendingColorClear(Cb);
                 Cb.Tex.Swizzle = Word4;
                 BindUnit(Slot, &Cb.Tex);
                 return true;
@@ -180,6 +183,7 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
             const bool CompatColor = (Src32 && Dest32) || ((Key[1] & ~0x400u) == (Fmt & ~0x400u) &&
                                                            ((Key[1] & 0x3Fu) == 0x1Au || (Key[1] & 0x3Fu) == 0x19u));
             if (CompatColor && TextureViewMatches(Key, Data, true)) {
+                FlushPendingColorClear(Cb);
                 auto& View = S.ColorViews[{Cb.Id, Fmt, Word4}];
                 if (!View.Id) {
                     View = Cb.Tex;

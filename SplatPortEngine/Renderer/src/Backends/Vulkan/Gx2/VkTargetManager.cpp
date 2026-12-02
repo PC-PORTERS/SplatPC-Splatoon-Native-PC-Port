@@ -118,7 +118,11 @@ void SetColorBuffer(uint32_t CbAddr, uint8_t* Mem, const uint8_t* Descriptor, ui
             Fmt == 0x823u)
             Desc.Flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         if (!::SplatPortEngine::Renderer::Vulkan::CreateImage(Entry.Img, Desc)) return;
-        if (!Entry.Fmt.Compressed && !Entry.Fmt.Depth) Internal::ClearImageColor(Entry.Img, VkClearColorValue{});
+        if (!Entry.Fmt.Compressed && !Entry.Fmt.Depth) {
+            Entry.PendingClear = true;
+            Entry.PendingClearColor = VkClearColorValue{};
+            S.HasPendingTargetClears = true;
+        }
 
         Entry.Tex.Id = Entry.Id;
         Entry.Tex.Target = TexTarget::Texture2D;
@@ -189,7 +193,11 @@ void SetDepthBuffer(uint32_t DbAddr, uint8_t* Mem, const uint8_t* Descriptor) {
             ++S.DepthViewRevision;
             return;
         }
-        Internal::ClearImageDepth(Entry.Img, 0.0f, 0);
+        Entry.PendingDepthClear = true;
+        Entry.PendingStencilClear = Entry.Stencil;
+        Entry.PendingClearDepth = 0.0f;
+        Entry.PendingClearStencil = 0u;
+        S.HasPendingTargetClears = true;
         ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteTargetCreate(
             "DB", Key[0], Key[1], uint32_t(Desc.Format), Entry.Width, Entry.Height, Desc.Width, Desc.Height);
         Entry.Tex.ImagePtr = &Entry.Img;

@@ -33,15 +33,7 @@ void QueryEnd(uint32_t Type, uint32_t Address, uint8_t* Mem) {
     Q->Ended = true;
     QueryDetail::OpenSegment();
 
-    if (QueryDetail::PendingSubmitSerial() != ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial()) {
-        QueryDetail::PendingSubmitCount() = 0;
-        QueryDetail::PendingSubmitSerial() = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
-    }
-    uint64_t Serial = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
-    if (QueryDetail::OpenQueries().empty() && ++QueryDetail::PendingSubmitCount() >= 16u) {
-        Serial = ::SplatPortEngine::Renderer::Vulkan::SubmitCommands(false);
-        QueryDetail::PendingSubmitCount() = 0;
-    }
+    const uint64_t Serial = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
     if (const auto& Host = GetHostCallbacks(); Host.QueryRenderEnd) Host.QueryRenderEnd(Address, Serial, Host.User);
 }
 

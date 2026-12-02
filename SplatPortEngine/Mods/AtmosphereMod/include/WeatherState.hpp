@@ -50,7 +50,6 @@ struct WeatherImageSet {
     VkImageResource Dummy3D{};
     VkImageResource DummyStorage2D{};
     VkImageResource DummyStorage3D{};
-    VkImageResource SceneCopy{};
     VkImageResource Result{};
     VkImageResource Rays{};
     VkImageResource Cover{};
@@ -116,7 +115,7 @@ bool DispatchComputePass(WeatherRuntimeState& State, VkCommandBuffer Cmd, VkPipe
 void RunStaticAndSkyUpdates(WeatherRuntimeState& State, VkCommandBuffer Cmd, const WeatherParams& Params,
                             const AtmosphereSettings& Settings, uint32_t Width, uint32_t Height);
 void RunBloomChain(WeatherRuntimeState& State, VkCommandBuffer Cmd, const WeatherParams& BaseParams, uint32_t Width,
-                   uint32_t Height);
+                   uint32_t Height, VkImageView ColorView);
 bool UploadPendingRainCover(WeatherRuntimeState& State, VkCommandBuffer Cmd);
 
 } // namespace SplatPortEngine::Mods::Atmosphere

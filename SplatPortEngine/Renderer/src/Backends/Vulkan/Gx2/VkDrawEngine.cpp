@@ -7,6 +7,7 @@
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkGpuProfile.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -109,9 +110,9 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
             break;
         }
 
-        std::array<VertexAttrBytes, 32> InputAttrs{};
-        std::array<VkBuffer, 32> VbBuffers{};
-        std::array<VkDeviceSize, 32> VbOffsets{};
+        std::array<VertexAttrBytes, 32> InputAttrs;
+        std::array<VkBuffer, 32> VbBuffers;
+        std::array<VkDeviceSize, 32> VbOffsets;
         uint32_t InputCount = 0;
         Internal::BindVertexInputs(Mem, *Prog, InputCount, InputAttrs.data(), VbBuffers, VbOffsets);
         const VkPipeline Pipe = Internal::GetPipeline(*Prog, Topology, Colors, Blend, DepthFmt, Stencil, UintMask,
@@ -164,6 +165,7 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         }
         ++Internal::Counters().Draws;
         CountGpuDraw();
+        ::SplatPortEngine::Renderer::Vulkan::CountGpuPassDraw();
         FrameInterp::NoteFrameDraw();
         if (!StreamoutOnly) {
             for (unsigned A = 0; A < 8u; ++A) {
@@ -210,10 +212,14 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
                                                                              InputCount,
                                                                              S.Raster.LogicOp});
         }
-        ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite();
+        ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite(
+            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
+                VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
         Any = true;
     }
-    if (Any && ++DrawDetail::SinceSubmit >= 200u && !Internal::HasActiveQuerySegment() && !Internal::HasOpenQueries()) {
+    if (Any && ++DrawDetail::SinceSubmit >= 2048u && !Internal::HasActiveQuerySegment() &&
+        !Internal::HasOpenQueries() && (!Internal::IsRenderingActive() || DrawDetail::SinceSubmit >= 4096u)) {
         DrawDetail::SinceSubmit = 0;
         ::SplatPortEngine::Renderer::Vulkan::SubmitCommands(false);
     }

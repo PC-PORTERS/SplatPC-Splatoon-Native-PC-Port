@@ -16,6 +16,7 @@ STAMP_FILE="$GEN_DIR/.codegen.stamp"
 MODE="game"
 FORCE_CODEGEN=0
 BACKEND="${SPLATPORT_BACKEND:-Vulkan}"
+BUILD_TYPE="${SPLATPORT_BUILD_TYPE:-Release}"
 
 for arg in "$@"; do
     case "$arg" in
@@ -88,7 +89,7 @@ configure_cmake() {
         -S "$SRC_DIR"
         -B "$BUILD_DIR"
         -G Ninja
-        -DCMAKE_BUILD_TYPE=Release
+        -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
         -DSPLATPORT_BUILD_TESTS=ON
         -DSPLATPORT_HOST_DEBUG_INFO=ON
         -DSPLATPORT_RENDERER_BACKEND="$BACKEND"
@@ -110,6 +111,17 @@ ensure_configured() {
     fi
     if [[ ! -f "$backend_stamp" ]] || [[ "$(cat "$backend_stamp")" != "$BACKEND" ]]; then
         echo "[SplatPC] Backend changed -> reconfiguring (backend=$BACKEND)..."
+        configure_cmake
+        mkdir -p "$GEN_DIR"
+        printf '%s\n' "$BACKEND" > "$backend_stamp"
+        return 0
+    fi
+    local cached_type=""
+    if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
+        cached_type="$(grep -E '^CMAKE_BUILD_TYPE:STRING=' "$BUILD_DIR/CMakeCache.txt" | head -n1 | cut -d= -f2- || true)"
+    fi
+    if [[ "$cached_type" != "$BUILD_TYPE" ]]; then
+        echo "[SplatPC] Build type changed (${cached_type:-unset} -> $BUILD_TYPE) -> reconfiguring..."
         configure_cmake
         mkdir -p "$GEN_DIR"
         printf '%s\n' "$BACKEND" > "$backend_stamp"

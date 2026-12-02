@@ -201,26 +201,12 @@ void WeatherRenderer::OnShutdown(void*) {
     State.CoverLoading = {};
     State.CoverStarted = false;
 
-    for (VkImageResource* Img : {&State.Images.TransmittanceLut,
-                                 &State.Images.MultiScatterLut,
-                                 &State.Images.SkyViewLut,
-                                 &State.Images.ShapeNoise,
-                                 &State.Images.DetailNoise,
-                                 &State.Images.CloudDome,
-                                 &State.Images.Dummy2D,
-                                 &State.Images.Dummy3D,
-                                 &State.Images.DummyStorage2D,
-                                 &State.Images.DummyStorage3D,
-                                 &State.Images.SceneCopy,
-                                 &State.Images.Result,
-                                 &State.Images.Rays,
-                                 &State.Images.Cover,
-                                 &State.Images.Ao,
-                                 &State.Images.History,
-                                 &State.Images.NextHistory,
-                                 &State.Images.TaaOut,
-                                 &State.Images.Hist,
-                                 &State.Images.Curve}) {
+    for (VkImageResource* Img :
+         {&State.Images.TransmittanceLut, &State.Images.MultiScatterLut, &State.Images.SkyViewLut,
+          &State.Images.ShapeNoise, &State.Images.DetailNoise, &State.Images.CloudDome, &State.Images.Dummy2D,
+          &State.Images.Dummy3D, &State.Images.DummyStorage2D, &State.Images.DummyStorage3D, &State.Images.Result,
+          &State.Images.Rays, &State.Images.Cover, &State.Images.Ao, &State.Images.History, &State.Images.NextHistory,
+          &State.Images.TaaOut, &State.Images.Hist, &State.Images.Curve}) {
         DestroyImageResource(*Img);
     }
     for (int I = 0; I < 5; ++I) DestroyImageResource(State.Images.Bloom[I]);

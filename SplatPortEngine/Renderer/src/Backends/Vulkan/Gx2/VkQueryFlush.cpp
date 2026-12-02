@@ -52,6 +52,7 @@ void ConditionalEnd() {
 void FlushRenderer() {
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return;
     Internal::EndRendering();
+    Internal::FlushAllPendingClears();
     ::SplatPortEngine::Renderer::Vulkan::SubmitCommands(false);
     QueryPoll();
 }
@@ -59,6 +60,7 @@ void FlushRenderer() {
 bool FinishRenderer() {
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return false;
     Internal::EndRendering();
+    Internal::FlushAllPendingClears();
     if (FrameInterp::IsModeEnabled() && !Internal::HasPendingStreamouts()) {
         ::SplatPortEngine::Renderer::Vulkan::SubmitCommands(false);
         QueryPoll();

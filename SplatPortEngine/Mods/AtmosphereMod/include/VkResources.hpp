@@ -57,7 +57,16 @@ void BeginUploadFrame(VkUploadRing& Ring);
 VkUploadSpan AllocateUploadSpan(VkUploadRing& Ring, VkDeviceSize Size, VkDeviceSize Alignment);
 void DestroyUploadRing(VkUploadRing& Ring);
 
-void CmdMemoryBarrierFull(VkCommandBuffer Cmd);
+void CmdMemoryBarrier(VkCommandBuffer Cmd, VkAccessFlags SrcAccess, VkAccessFlags DstAccess,
+                      VkPipelineStageFlags SrcStage, VkPipelineStageFlags DstStage);
+inline void CmdMemoryBarrierCompute(VkCommandBuffer Cmd) {
+    CmdMemoryBarrier(Cmd, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+}
+inline void CmdMemoryBarrierFull(VkCommandBuffer Cmd) {
+    CmdMemoryBarrier(Cmd, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+}
 void CmdImageBarrier(VkCommandBuffer Cmd, VkImage Image, VkImageAspectFlags Aspect, VkImageLayout OldLayout,
                      VkImageLayout NewLayout, VkAccessFlags SrcAccess, VkAccessFlags DstAccess,
                      VkPipelineStageFlags SrcStage, VkPipelineStageFlags DstStage);

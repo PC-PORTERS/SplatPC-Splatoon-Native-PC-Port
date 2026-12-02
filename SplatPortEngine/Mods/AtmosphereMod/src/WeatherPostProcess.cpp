@@ -84,12 +84,15 @@ void WeatherRenderer::OnPostProcess(const SplatModPostProcessInfo* Info, void*) 
     const uint32_t W = Info->width;
     const uint32_t H = Info->height;
 
+    const VkImageView ColorView =
+        Info->color_view ? reinterpret_cast<VkImageView>(Info->color_view)
+                         : GetOrCreateExternalView(RuntimeState, ColorImage, ColorFormat, VK_IMAGE_ASPECT_COLOR_BIT);
     const VkImageView DepthView =
         Info->depth_view
             ? reinterpret_cast<VkImageView>(Info->depth_view)
             : GetOrCreateExternalView(RuntimeState, reinterpret_cast<VkImage>(Info->depth_image),
                                       static_cast<VkFormat>(Info->depth_format), VK_IMAGE_ASPECT_DEPTH_BIT);
-    if (DepthView == VK_NULL_HANDLE) {
+    if (ColorView == VK_NULL_HANDLE || DepthView == VK_NULL_HANDLE) {
         RuntimeState.HasLastCamera = false;
         return;
     }
@@ -135,20 +138,11 @@ void WeatherRenderer::OnPostProcess(const SplatModPostProcessInfo* Info, void*) 
     constexpr VkImageUsageFlags TargetUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
                                               VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    if (!CreateImageResource(RuntimeState.Images.SceneCopy, VK_IMAGE_TYPE_2D, VK_FORMAT_R16G16B16A16_SFLOAT, W, H, 1u,
-                             TargetUsage) ||
-        !CreateImageResource(RuntimeState.Images.Result, VK_IMAGE_TYPE_2D, VK_FORMAT_R16G16B16A16_SFLOAT, W, H, 1u,
+    if (!CreateImageResource(RuntimeState.Images.Result, VK_IMAGE_TYPE_2D, VK_FORMAT_R16G16B16A16_SFLOAT, W, H, 1u,
                              TargetUsage)) {
         return;
     }
-    EnsureImageGeneralLayout(Cmd, RuntimeState.Images.SceneCopy);
     EnsureImageGeneralLayout(Cmd, RuntimeState.Images.Result);
-
-    VkImageBlit Blit{};
-    Blit.srcSubresource = Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
-    Blit.srcOffsets[1] = Blit.dstOffsets[1] = {static_cast<int32_t>(W), static_cast<int32_t>(H), 1};
-    vkCmdBlitImage(Cmd, ColorImage, VK_IMAGE_LAYOUT_GENERAL, RuntimeState.Images.SceneCopy.Handle,
-                   VK_IMAGE_LAYOUT_GENERAL, 1u, &Blit, VK_FILTER_NEAREST);
 
     const bool UnormSrgb = IsUnormColorFormat(ColorFormat);
     WeatherParams Params{};
@@ -157,7 +151,7 @@ void WeatherRenderer::OnPostProcess(const SplatModPostProcessInfo* Info, void*) 
     ++RuntimeState.FrameIndex;
     FillWeatherParams(Params, RuntimeState, Camera, Sky, Settings, W, H, UnormSrgb);
 
-    if (Params.DepthRange[2] > 0.0f) RunBloomChain(RuntimeState, Cmd, Params, W, H);
+    if (Params.DepthRange[2] > 0.0f) RunBloomChain(RuntimeState, Cmd, Params, W, H, ColorView);
 
     const bool DepthReady = true;
     const bool Rays = Settings.SunRays && Sky.SunElevation > -1.5f && Sky.Rain < 0.6f;
@@ -193,7 +187,7 @@ void WeatherRenderer::OnPostProcess(const SplatModPostProcessInfo* Info, void*) 
     Comp.Images[static_cast<uint32_t>(WeatherBinding::Shape)] = &RuntimeState.Images.ShapeNoise;
     Comp.Images[static_cast<uint32_t>(WeatherBinding::Detail)] = &RuntimeState.Images.DetailNoise;
     Comp.ExternalDepthView = DepthView;
-    Comp.Images[static_cast<uint32_t>(WeatherBinding::Color)] = &RuntimeState.Images.SceneCopy;
+    Comp.ExternalColorView = ColorView;
     Comp.Images[static_cast<uint32_t>(WeatherBinding::Cover)] =
         RuntimeState.Images.Cover.Handle ? &RuntimeState.Images.Cover : nullptr;
     Comp.Images[static_cast<uint32_t>(WeatherBinding::Out2D)] = &RuntimeState.Images.Result;
@@ -211,10 +205,14 @@ void WeatherRenderer::OnPostProcess(const SplatModPostProcessInfo* Info, void*) 
     DispatchComputePass(RuntimeState, Cmd, RuntimeState.Pipes.Composite, Comp, Params, (W + 7u) / 8u, (H + 7u) / 8u,
                         1u);
 
-    CmdMemoryBarrierFull(Cmd);
+    CmdMemoryBarrier(Cmd, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
+                     VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                     VK_PIPELINE_STAGE_TRANSFER_BIT);
+    VkImageBlit Blit{};
+    Blit.srcSubresource = Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+    Blit.srcOffsets[1] = Blit.dstOffsets[1] = {static_cast<int32_t>(W), static_cast<int32_t>(H), 1};
     vkCmdBlitImage(Cmd, RuntimeState.Images.Result.Handle, VK_IMAGE_LAYOUT_GENERAL, ColorImage, VK_IMAGE_LAYOUT_GENERAL,
                    1u, &Blit, VK_FILTER_NEAREST);
-    CmdMemoryBarrierFull(Cmd);
 }
 
 } // namespace SplatPortEngine::Mods::Atmosphere

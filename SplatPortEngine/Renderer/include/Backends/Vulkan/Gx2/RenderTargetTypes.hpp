@@ -12,6 +12,8 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 using ColorImageKey = std::array<uint32_t, 9>;
 using TextureKey = std::pair<uintptr_t, std::array<uint32_t, 0x88 / 4>>;
 
+struct DepthTarget;
+
 struct ColorTarget {
     ::SplatPortEngine::Renderer::Vulkan::Image Img{};
     TexObject Tex{};
@@ -20,6 +22,11 @@ struct ColorTarget {
     uint32_t Gx2Format{0};
     VkFormatInfo Fmt{};
     uint32_t Id{0};
+    bool PendingClear{false};
+    VkClearColorValue PendingClearColor{};
+    DepthTarget* DepthAliasSource{nullptr};
+    uint64_t DepthAliasSrcGen{0};
+    uint64_t DepthAliasDstGen{0};
 };
 
 struct DepthTarget {
@@ -31,6 +38,10 @@ struct DepthTarget {
     VkFormat Format{VK_FORMAT_D32_SFLOAT};
     bool Stencil{false};
     uint32_t Id{0};
+    bool PendingDepthClear{false};
+    bool PendingStencilClear{false};
+    float PendingClearDepth{0.0f};
+    uint32_t PendingClearStencil{0};
 };
 
 struct TextureEntry {
@@ -50,6 +61,7 @@ struct TextureEntry {
     bool Verify{false};
 
     std::map<uint32_t, uint64_t> CopiedSources;
+    std::vector<ColorTarget*> AliasSliceColors;
     uint64_t CopiedDestination{0};
     std::vector<const std::map<ColorImageKey, ColorTarget>::value_type*> ColorCandidates;
     std::vector<const std::map<ColorImageKey, DepthTarget>::value_type*> DepthCandidates;

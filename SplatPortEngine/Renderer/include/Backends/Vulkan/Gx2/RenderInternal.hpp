@@ -76,6 +76,9 @@ void UploadImageSpan(::SplatPortEngine::Renderer::Vulkan::Image& Image, uint32_t
                      const ::SplatPortEngine::Renderer::Vulkan::UploadSpan& Span);
 void ClearImageColor(::SplatPortEngine::Renderer::Vulkan::Image& Image, const VkClearColorValue& Value);
 void ClearImageDepth(::SplatPortEngine::Renderer::Vulkan::Image& Image, float Depth, uint32_t Stencil);
+void FlushPendingColorClear(ColorTarget& Target);
+void FlushPendingDepthClear(DepthTarget& Target);
+void FlushAllPendingClears();
 void BindTargetFramebuffer();
 void ApplyChannelMasks();
 void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count);
@@ -101,6 +104,10 @@ void ShutdownDescriptorPools();
 void ShutdownVertexBuffers();
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadProgramUfBlock(Program& Prog, unsigned Stage, std::string& Block,
                                                                      VkDeviceSize BlockSize, VkDeviceSize Align);
+::SplatPortEngine::Renderer::Vulkan::UploadSpan BuildAndUploadProgramUfBlock(uint8_t* Mem, Program& Prog,
+                                                                             unsigned Stage, VkDeviceSize Align);
+VkClearColorValue MakeTargetClearColor(const ColorTarget& Target, const std::array<float, 4>& Color);
+void ClearBoundTargets(bool Color, bool Depth, bool Stencil);
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadGuestUniformBlock(uint8_t* Mem, uint32_t Addr, uint32_t Size,
                                                                         VkDeviceSize Bytes, VkDeviceSize Align,
                                                                         const uint8_t* OverrideSrc);

@@ -103,7 +103,7 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
         Detail::BuildSettingsMenuWindow(S);
     Detail::BuildQuitConfirmationPopup(S);
 
-    Gx2::SetPerfLive(ShowPerf);
+    Gx2::SetPerfLive(ShowPerf || ShowSimple);
     if (ShowPerf) Detail::BuildPerformanceAndDebugWindows(S, Extent.width, Extent.height);
     if (ShowSimple) Detail::BuildSimpleFpsOverlay(S);
 
@@ -111,21 +111,23 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     return ImGui::GetDrawData();
 }
 
-void RenderOverlayDrawData(ImDrawData* DrawData, VkCommandBuffer Cb, VkImage Target, VkImageView TargetView,
-                           VkExtent2D Extent) {
-    if (!DrawData || DrawData->CmdListsCount == 0) return;
+bool RenderOverlayDrawData(ImDrawData* DrawData, VkCommandBuffer Cb, VkImage Target, VkImageView TargetView,
+                           VkExtent2D Extent, VkImageLayout CurrentLayout) {
+    if (!DrawData || DrawData->CmdListsCount == 0) return false;
 
-    VkImageMemoryBarrier Barrier{};
-    Barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-    Barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    Barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    Barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-    Barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    Barrier.srcQueueFamilyIndex = Barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    Barrier.image = Target;
-    Barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
-    vkCmdPipelineBarrier(Cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0u, 0u,
-                         nullptr, 0u, nullptr, 1u, &Barrier);
+    if (CurrentLayout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+        VkImageMemoryBarrier Barrier{};
+        Barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        Barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        Barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        Barrier.oldLayout = CurrentLayout;
+        Barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        Barrier.srcQueueFamilyIndex = Barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        Barrier.image = Target;
+        Barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
+        vkCmdPipelineBarrier(Cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0u, 0u,
+                             nullptr, 0u, nullptr, 1u, &Barrier);
+    }
 
     VkRenderingAttachmentInfo Color{};
     Color.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -143,11 +145,7 @@ void RenderOverlayDrawData(ImDrawData* DrawData, VkCommandBuffer Cb, VkImage Tar
     vkCmdBeginRendering(Cb, &Rendering);
     ImGui_ImplVulkan_RenderDrawData(DrawData, Cb);
     vkCmdEndRendering(Cb);
-
-    std::swap(Barrier.oldLayout, Barrier.newLayout);
-    std::swap(Barrier.srcAccessMask, Barrier.dstAccessMask);
-    vkCmdPipelineBarrier(Cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0u, 0u,
-                         nullptr, 0u, nullptr, 1u, &Barrier);
+    return true;
 }
 
 void ShutdownOverlay() {

@@ -9,6 +9,17 @@
 
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
+struct CachedUfFast {
+    uint64_t UniformGen{UINT64_MAX};
+    uint64_t RegGen{UINT64_MAX};
+    uint64_t WatchBatch{0};
+    float PointSize{0.0f};
+    std::array<float, 2> FbScale{};
+    ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span{};
+    uint32_t Size{0};
+    int8_t MemRemap{-1};
+};
+
 struct CachedUfSlot {
     std::string Bytes;
     ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span{};

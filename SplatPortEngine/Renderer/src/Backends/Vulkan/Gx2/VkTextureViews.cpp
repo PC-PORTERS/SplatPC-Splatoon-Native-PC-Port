@@ -15,6 +15,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
 
 void ResetSamplerMruCache();
+bool TryCopyShadowDepthDirect(const TexObject& Source, Vk::Image& Dst, VkFormat DstFmt);
 
 namespace TexViewDetail {
 
@@ -130,17 +131,6 @@ TexObject* EnsureShadowDepthCopy(TexObject& Source) {
         Desc.Flags &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
         Desc.Usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         if (!Vk::CreateImage(Entry.Img, Desc)) return nullptr;
-        VkDeviceSize TotalBytes = 0;
-        for (uint32_t L = 0; L < Src.Desc.Levels; ++L)
-            TotalBytes += VkDeviceSize(std::max(1u, Src.Desc.Width >> L)) * std::max(1u, Src.Desc.Height >> L) *
-                          Src.Desc.Layers * Bpp;
-        Entry.Staging =
-            Vk::CreateBuffer(TotalBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                             Vk::MemoryUse::DeviceLocal);
-        if (!Entry.Staging.Handle) {
-            Vk::DestroyImage(Entry.Img);
-            return nullptr;
-        }
         Entry.SourceGeneration = ~0ull;
         if (!Entry.Tex.Id) Entry.Tex.Id = State().NextObjectId++;
     }
@@ -155,26 +145,40 @@ TexObject* EnsureShadowDepthCopy(TexObject& Source) {
     Entry.Tex.Depth = true;
     Entry.Tex.Integer = Entry.Tex.Compressed = false;
     if (Entry.SourceGeneration != Src.ContentGeneration) {
-        EndRendering();
-        VkCommandBuffer Cb = Vk::GetCommandBuffer();
-        Vk::BarrierIfDirty();
-        std::vector<VkBufferImageCopy> Regions;
-        VkDeviceSize Off = 0;
-        for (uint32_t L = 0; L < Src.Desc.Levels; ++L) {
-            const uint32_t W = std::max(1u, Src.Desc.Width >> L), H = std::max(1u, Src.Desc.Height >> L);
-            Regions.push_back({Off, 0u, 0u, {VK_IMAGE_ASPECT_COLOR_BIT, L, 0u, Src.Desc.Layers}, {}, {W, H, 1u}});
-            Off += VkDeviceSize(W) * H * Src.Desc.Layers * Bpp;
+        if (!TryCopyShadowDepthDirect(Source, Entry.Img, DstFmt)) {
+            VkDeviceSize TotalBytes = 0;
+            for (uint32_t L = 0; L < Src.Desc.Levels; ++L)
+                TotalBytes += VkDeviceSize(std::max(1u, Src.Desc.Width >> L)) * std::max(1u, Src.Desc.Height >> L) *
+                              Src.Desc.Layers * Bpp;
+            if (!Entry.Staging.Handle || Entry.Staging.Size < TotalBytes) {
+                Vk::DestroyBuffer(Entry.Staging);
+                Entry.Staging =
+                    Vk::CreateBuffer(TotalBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                     Vk::MemoryUse::DeviceLocal);
+                if (!Entry.Staging.Handle) return nullptr;
+            }
+            EndRendering();
+            VkCommandBuffer Cb = Vk::GetCommandBuffer();
+            Vk::BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                  VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            std::vector<VkBufferImageCopy> Regions;
+            VkDeviceSize Off = 0;
+            for (uint32_t L = 0; L < Src.Desc.Levels; ++L) {
+                const uint32_t W = std::max(1u, Src.Desc.Width >> L), H = std::max(1u, Src.Desc.Height >> L);
+                Regions.push_back({Off, 0u, 0u, {VK_IMAGE_ASPECT_COLOR_BIT, L, 0u, Src.Desc.Layers}, {}, {W, H, 1u}});
+                Off += VkDeviceSize(W) * H * Src.Desc.Layers * Bpp;
+            }
+            vkCmdCopyImageToBuffer(Cb, Src.Handle, VK_IMAGE_LAYOUT_GENERAL, Entry.Staging.Handle,
+                                   uint32_t(Regions.size()), Regions.data());
+            VkMemoryBarrier Barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                    VK_ACCESS_TRANSFER_READ_BIT};
+            vkCmdPipelineBarrier(Cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &Barrier, 0,
+                                 nullptr, 0, nullptr);
+            for (auto& R : Regions) R.imageSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            vkCmdCopyBufferToImage(Cb, Entry.Staging.Handle, Entry.Img.Handle, VK_IMAGE_LAYOUT_GENERAL,
+                                   uint32_t(Regions.size()), Regions.data());
+            Vk::NoteImageGpuWrite(Entry.Img);
         }
-        vkCmdCopyImageToBuffer(Cb, Src.Handle, VK_IMAGE_LAYOUT_GENERAL, Entry.Staging.Handle, uint32_t(Regions.size()),
-                               Regions.data());
-        VkMemoryBarrier Barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT,
-                                VK_ACCESS_TRANSFER_READ_BIT};
-        vkCmdPipelineBarrier(Cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &Barrier, 0,
-                             nullptr, 0, nullptr);
-        for (auto& R : Regions) R.imageSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        vkCmdCopyBufferToImage(Cb, Entry.Staging.Handle, Entry.Img.Handle, VK_IMAGE_LAYOUT_GENERAL,
-                               uint32_t(Regions.size()), Regions.data());
-        Vk::NoteImageGpuWrite(Entry.Img);
         Entry.SourceGeneration = Src.ContentGeneration;
     }
     return &Entry.Tex;
@@ -199,10 +203,8 @@ VkImageView TextureObjectView(TexObject& Tex, uint32_t Dim, bool IntegerSampler,
                            : VK_IMAGE_VIEW_TYPE_2D;
     V.Format = (IntegerSampler && !Tex.Integer) ? TexViewDetail::IntegerViewFormat(Tex.ViewFormat, SintSampler)
                                                 : Tex.ViewFormat;
-    if (IntegerSampler && Tex.Integer) {
-        if (SintSampler && V.Format == VK_FORMAT_R32G32B32A32_UINT) V.Format = VK_FORMAT_R32G32B32A32_SINT;
-        if (!SintSampler && V.Format == VK_FORMAT_R32G32B32A32_SINT) V.Format = VK_FORMAT_R32G32B32A32_UINT;
-    }
+    if (IntegerSampler && Tex.Integer)
+        V.Format = SintSampler ? VK_FORMAT_R32G32B32A32_SINT : VK_FORMAT_R32G32B32A32_UINT;
     if (V.Format == VK_FORMAT_UNDEFINED) V.Format = Tex.ImagePtr->Desc.Format;
     if (V.Format == VK_FORMAT_UNDEFINED) return VK_NULL_HANDLE;
     V.Aspect = Tex.Depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;

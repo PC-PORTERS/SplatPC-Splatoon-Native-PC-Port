@@ -100,6 +100,7 @@ bool CopyCpuSurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, cons
     }
     if (Live) {
         PerfScope Readback(PerfSlot::TexReadback);
+        Internal::FlushPendingColorClear(*Live);
         Internal::EndRendering();
         const auto& Image = Live->Img;
         if (!::SplatPortEngine::Renderer::Vulkan::ReadImageSubresource(Live->Img, VK_IMAGE_ASPECT_COLOR_BIT, 0, 0,

@@ -6,6 +6,7 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkInternal.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkShader.hpp"
 #include "Backends/Vulkan/VkSwapchain.hpp"
@@ -28,7 +29,6 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 namespace PresentStateDetail {
 struct EncodedScan {
     ::SplatPortEngine::Renderer::Vulkan::Image Srgb{};
-    ::SplatPortEngine::Renderer::Vulkan::Image Raw{};
     uint32_t Width{0};
     uint32_t Height{0};
 };
@@ -40,7 +40,6 @@ std::atomic<bool> PhotoRequest{false};
 void Internal::ShutdownScanImages() {
     for (auto& E : PresentStateDetail::Encoded) {
         ::SplatPortEngine::Renderer::Vulkan::DestroyImage(E.Srgb);
-        ::SplatPortEngine::Renderer::Vulkan::DestroyImage(E.Raw);
         E = {};
     }
     for (auto& C : PresentStateDetail::ScanCopy) ::SplatPortEngine::Renderer::Vulkan::DestroyImage(C);
@@ -77,6 +76,7 @@ void CopyToScanBuffer(uint32_t CbAddr, uint32_t ScanTarget, uint8_t* Mem, const 
     }
     if (It == S.CbMap.end()) return;
     ColorTarget& Scan = It->second;
+    Internal::FlushPendingColorClear(Scan);
     const unsigned Pad = (ScanTarget != 0u && ScanTarget != 1u) ? 1u : 0u;
     if (!Pad)
         S.ScanTvSourceId = Scan.Id;
@@ -88,36 +88,28 @@ void CopyToScanBuffer(uint32_t CbAddr, uint32_t ScanTarget, uint8_t* Mem, const 
     ::SplatPortEngine::Renderer::Vulkan::Image* Img = &Scan.Img;
     if (S.ScanFormats[Pad] & 0x400u) {
         auto& Enc = PresentStateDetail::Encoded[Pad];
-        if (!Enc.Raw.Handle || Enc.Width != Scan.Img.Desc.Width || Enc.Height != Scan.Img.Desc.Height) {
+        if (!Enc.Srgb.Handle || Enc.Width != Scan.Img.Desc.Width || Enc.Height != Scan.Img.Desc.Height) {
             ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Enc.Srgb);
-            ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Enc.Raw);
             ::SplatPortEngine::Renderer::Vulkan::ImageDesc Desc{};
             Desc.Width = Scan.Img.Desc.Width;
             Desc.Height = Scan.Img.Desc.Height;
-            Desc.Usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            Desc.Usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            Desc.Flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
             Desc.Format = VK_FORMAT_R8G8B8A8_SRGB;
             ::SplatPortEngine::Renderer::Vulkan::CreateImage(Enc.Srgb, Desc);
-            Desc.Format = VK_FORMAT_R8G8B8A8_UNORM;
-            ::SplatPortEngine::Renderer::Vulkan::CreateImage(Enc.Raw, Desc);
             Enc.Width = Scan.Img.Desc.Width;
             Enc.Height = Scan.Img.Desc.Height;
         }
         Internal::EndRendering();
-        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
+            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
         VkImageBlit Blit{};
         Blit.srcSubresource = Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         Blit.srcOffsets[1] = Blit.dstOffsets[1] = {int32_t(Enc.Width), int32_t(Enc.Height), 1};
         vkCmdBlitImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Scan.Img.Handle,
-                       VK_IMAGE_LAYOUT_GENERAL, Enc.Srgb.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Blit, VK_FILTER_NEAREST);
+                       VK_IMAGE_LAYOUT_GENERAL, Enc.Srgb.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Blit, VK_FILTER_LINEAR);
         ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Enc.Srgb);
-        ::SplatPortEngine::Renderer::Vulkan::FullBarrier();
-        VkImageCopy Copy{};
-        Copy.srcSubresource = Copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        Copy.extent = {Enc.Width, Enc.Height, 1};
-        vkCmdCopyImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Enc.Srgb.Handle,
-                       VK_IMAGE_LAYOUT_GENERAL, Enc.Raw.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Copy);
-        ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Enc.Raw);
-        Img = &Enc.Raw;
+        Img = &Enc.Srgb;
     } else if (Scan.Img.Handle) {
         Internal::EndRendering();
         PresentDetail::CopyScanImage(Scan.Img, PresentStateDetail::ScanCopy[Pad]);
@@ -141,7 +133,8 @@ void PresentFrame(void* SdlWindow, bool GamepadMode) {
     ::SplatPortEngine::Renderer::Vulkan::Image* Img = S.ScanImage[Idx];
     const uint32_t W = S.ScanW[Idx], H = S.ScanH[Idx];
     ::SplatPortEngine::Renderer::Vulkan::Image* Source = Img;
-    if (Img && Img->Handle && Img->Desc.Format == VK_FORMAT_R8G8B8A8_SRGB) {
+    if (Img && Img->Handle && Img->Desc.Format == VK_FORMAT_R8G8B8A8_SRGB &&
+        !::SplatPortEngine::Renderer::Vulkan::Detail::CanPresentDraw(*Img)) {
         PresentDetail::CopyScanImage(*Img, PresentDetail::PresentRaw);
         Source = &PresentDetail::PresentRaw;
     }

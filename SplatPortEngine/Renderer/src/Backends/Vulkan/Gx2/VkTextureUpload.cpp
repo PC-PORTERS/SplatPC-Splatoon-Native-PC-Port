@@ -56,8 +56,10 @@ static bool CopyColorViewSlice(ColorTarget& Src, ::SplatPortEngine::Renderer::Vu
 static TextureEntry& LookupOrCreateTexEntry(uint8_t* Mem, const uint8_t* Data, uint32_t Slot) {
     auto& S = Internal::State();
     auto& Cached = S.TextureEntries[Slot];
-    if (Cached.Entry && Cached.Mem == Mem && std::memcmp(Cached.Layout.data(), Data, Cached.Layout.size()) == 0)
+    if (Cached.Entry && Cached.Mem == Mem && std::memcmp(Cached.Layout.data(), Data, Cached.Layout.size()) == 0) {
+        Cached.Entry->Tex.OwnerEntry = Cached.Entry;
         return *Cached.Entry;
+    }
     TextureEntryIndexKey IdxKey{Mem};
     std::memcpy(IdxKey.Layout.data(), Data, IdxKey.Layout.size());
     auto [It, Inserted] = S.TextureEntryIndex.try_emplace(IdxKey, nullptr);
@@ -67,6 +69,7 @@ static TextureEntry& LookupOrCreateTexEntry(uint8_t* Mem, const uint8_t* Data, u
     }
     Cached = {Mem, IdxKey.Layout, It->second};
     if (!Cached.Entry->Tex.Id) Cached.Entry->Tex.Id = S.NextObjectId++;
+    Cached.Entry->Tex.OwnerEntry = Cached.Entry;
     return *Cached.Entry;
 }
 
@@ -81,6 +84,7 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
         Internal::FlushStreamoutsIfOverlaps(Mem, Internal::ReadDescriptorWord(Data, SurfaceOffset::Mipmaps),
                                             Internal::ReadDescriptorWord(Data, SurfaceOffset::MipmapSize));
     }
+    S.BoundAliasMemoEntries[Slot] = {};
     S.BoundTextures[Slot].Address = TexAddr;
     std::memcpy(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28);
     uint32_t Word4 = Internal::ReadDescriptorWord(Data, 0x90u);
@@ -186,6 +190,7 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
         Low[0] = ImgPtr;
         if (Entry.CopiedDestination != Entry.Img.ContentGeneration) {
             Entry.CopiedSources.clear();
+            Entry.AliasSliceColors.clear();
             Entry.CopiedDestination = Entry.Img.ContentGeneration;
         }
         bool Copied = false;
@@ -199,6 +204,12 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
                 continue;
             }
             auto& Cb = const_cast<ColorTarget&>(It->second);
+            Internal::FlushPendingColorClear(Cb);
+            if (Entry.Img.Desc.Type != VK_IMAGE_TYPE_3D && Key[5] == 0u) {
+                const uint32_t SliceIdx = Key[6] - FirstSlice;
+                if (SliceIdx >= Entry.AliasSliceColors.size()) Entry.AliasSliceColors.resize(SliceIdx + 1u, nullptr);
+                Entry.AliasSliceColors[SliceIdx] = &Cb;
+            }
             // Once an earlier view mutates the destination, later overlapping views must re-restore their bytes.
             const auto PrevIt = Entry.CopiedSources.find(Cb.Id);
             if (!Copied && PrevIt != Entry.CopiedSources.end() && PrevIt->second == Cb.Img.ContentGeneration) continue;

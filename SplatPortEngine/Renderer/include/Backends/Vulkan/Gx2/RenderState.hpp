@@ -26,6 +26,8 @@ struct BoundAliasMemo {
     uint32_t Image{0};
     uint64_t ColorRev{UINT64_MAX};
     uint64_t DepthRev{UINT64_MAX};
+    uint64_t ImgGen{0};
+    bool IsPlain{false};
 };
 
 struct RenderState {
@@ -84,6 +86,7 @@ struct RenderState {
     RasterState Raster{};
     FramebufferState Framebuffer{};
     uint32_t CurrentFboId{0};
+    bool HasPendingTargetClears{false};
     bool ColorWrite{true};
     uint32_t TargetMasks{0xFFFFFFFFu};
     bool ConditionalDraw{true};

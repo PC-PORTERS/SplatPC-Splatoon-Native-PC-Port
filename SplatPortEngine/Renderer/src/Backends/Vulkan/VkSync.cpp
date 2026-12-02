@@ -1,3 +1,4 @@
+#include "Backends/Vulkan/VkGpuProfile.hpp"
 #include "Backends/Vulkan/VkInternal.hpp"
 #include "Utils.hpp"
 
@@ -35,6 +36,7 @@ void ShutdownSyncObjects(VkDevice Device) {
         S.Deferred.front().Fn();
         S.Deferred.pop_front();
     }
+    ShutdownGpuProfile(Device);
     if (S.CommandPool != VK_NULL_HANDLE) vkDestroyCommandPool(Device, S.CommandPool, nullptr);
     S.CommandPool = VK_NULL_HANDLE;
     S.FreeCommands.clear();
@@ -47,6 +49,8 @@ void ShutdownSyncObjects(VkDevice Device) {
     S.Completed = 0u;
     S.Recorded = false;
     S.Dirty = false;
+    S.DirtyStage = 0;
+    S.DirtyAccess = 0;
     S.BeforeEnd = nullptr;
     S.AfterSubmit = nullptr;
     S.LeaveRendering = nullptr;
@@ -72,6 +76,7 @@ void PollCompletedSubmissions() {
             ++It;
         }
     }
+    HarvestGpuProfile(S.Completed);
 }
 
 VkCommandBuffer BeginCommandBufferInternal() {
@@ -157,7 +162,10 @@ void RetainUntilCurrentSubmission(uint64_t SinceSerial) {
 
 VkCommandBuffer GetCommandBuffer() {
     auto& S = Detail::GetSyncState();
-    if (S.Current == VK_NULL_HANDLE) S.Current = Detail::BeginCommandBufferInternal();
+    if (S.Current == VK_NULL_HANDLE) {
+        S.Current = Detail::BeginCommandBufferInternal();
+        Detail::NoteGpuSubmitBegin(S.Current);
+    }
     S.Recorded = true;
     return S.Current;
 }
