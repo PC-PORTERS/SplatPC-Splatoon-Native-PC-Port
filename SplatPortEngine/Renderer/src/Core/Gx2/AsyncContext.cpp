@@ -1,5 +1,6 @@
 #include "Gx2/AsyncContextDetail.hpp"
 #include "Gx2/FrameInterp.hpp"
+#include "Gx2/Perf.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "HostBridge.hpp"
 
@@ -24,6 +25,13 @@ std::thread::id RenderThreadId{};
 std::atomic<int> QueryWaiters{0};
 std::atomic<uint64_t> FlushCount{0};
 std::atomic<uint64_t> FinishCount{0};
+
+static void RecordRenderBusyNs(uint64_t BusyNs) {
+    if (!IsPerfEnabled()) return;
+    constexpr size_t Idx = static_cast<size_t>(PerfSlot::RenderBusy);
+    PerfNs[Idx].fetch_add(BusyNs, std::memory_order_relaxed);
+    PerfCalls[Idx].fetch_add(1u, std::memory_order_relaxed);
+}
 
 static uint64_t NowNs() {
     using Clock = std::chrono::steady_clock;
@@ -90,7 +98,9 @@ static void RenderLoop() {
                 Entry.Sync->Done = true;
                 Entry.Sync->Cv.notify_all();
             }
-            FrameInterp::AddBusyNs(NowNs() - Start);
+            const uint64_t BusyNs = NowNs() - Start;
+            FrameInterp::AddBusyNs(BusyNs);
+            RecordRenderBusyNs(BusyNs);
             if (QueryWaiters.load(std::memory_order_acquire) > 0 && ServiceQueryWaiterHook) ServiceQueryWaiterHook();
         }
         if (PollQueriesHook) PollQueriesHook();
@@ -126,8 +136,10 @@ void ExecuteOnRenderThread(bool Gpu, RenderTaskFn Task, void* Context, void* Cor
     (void)Gpu;
     if (!IsRenderThreadRunning() || std::this_thread::get_id() == AsyncDetail::RenderThreadId) {
         RenderLockScope Scope;
+        const uint64_t Start = IsPerfEnabled() ? AsyncDetail::NowNs() : 0u;
         if (AsyncDetail::CoreSlotHook && CoreSlot) AsyncDetail::CoreSlotHook(CoreSlot);
         Task(Context);
+        if (Start != 0u) AsyncDetail::RecordRenderBusyNs(AsyncDetail::NowNs() - Start);
         return;
     }
 
@@ -156,9 +168,11 @@ void PostAsyncWork(std::unique_ptr<AsyncWork> Work, void* CoreSlot) {
     if (!Work) return;
     if (!IsRenderThreadRunning()) {
         RenderLockScope Scope;
+        const uint64_t Start = IsPerfEnabled() ? AsyncDetail::NowNs() : 0u;
         if (AsyncDetail::CoreSlotHook && CoreSlot) AsyncDetail::CoreSlotHook(CoreSlot);
         Work->Run();
         FrameInterp::KeepWork(std::move(Work));
+        if (Start != 0u) AsyncDetail::RecordRenderBusyNs(AsyncDetail::NowNs() - Start);
         return;
     }
     {

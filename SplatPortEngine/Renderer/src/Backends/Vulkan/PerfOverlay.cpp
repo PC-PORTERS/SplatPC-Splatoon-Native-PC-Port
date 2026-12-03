@@ -237,7 +237,8 @@ void BuildSimpleFpsOverlay(OverlayState& S) {
         const double CpuMs = SlotLastMs(Gx2::PerfSlot::RenderBusy);
         const auto Gpu = Vulkan::GetLastGpuFrameSnapshot();
         if (Gpu.Supported)
-            ImGui::Text("CPU %.1f ms | GPU %.1f ms", CpuMs, double(Gpu.TotalGpuNs) / 1e6);
+            ImGui::Text("CPU %.1f ms (%.0f%%) | GPU %.1f ms", CpuMs, SampleProcessCpuPct(),
+                        double(Gpu.TotalGpuNs) / 1e6);
         else
             ImGui::Text("CPU %.1f ms (proc %.0f%%)", CpuMs, SampleProcessCpuPct());
         if (S.MaxFps > 0.0f) ImGui::Text("max %.0f FPS", S.MaxFps);

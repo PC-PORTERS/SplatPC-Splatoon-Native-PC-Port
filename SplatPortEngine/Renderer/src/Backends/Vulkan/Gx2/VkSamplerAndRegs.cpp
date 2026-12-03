@@ -78,6 +78,7 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
     auto& S = Internal::State();
     uint64_t SamplerMask = 0;
     bool AnyChanged = false;
+    bool AnyUfChanged = false;
     bool AnyRaster = false;
     for (size_t I = 0; I < Count; ++I) {
         const uint32_t Idx = Writes[I].Index;
@@ -86,6 +87,7 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
         const bool Changed = S.Regs[Idx] != Val;
         S.Regs[Idx] = Val;
         AnyChanged |= Changed;
+        if (Changed && (Idx == 0xA10Eu || Idx == 0xA10Fu || Idx == 0xA111u || Idx == 0xA280u)) AnyUfChanged = true;
         if (Idx == 0xA216u) S.VsFromRegs = true;
         if (Idx == 0xA210u) S.PsFromRegs = true;
         if (Idx == 0xA238u) AnyChanged |= ApplySemanticClear(S.Regs.data(), Val);
@@ -105,6 +107,7 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
         }
     }
     if (AnyChanged) ++S.RegGeneration;
+    if (AnyUfChanged) ++S.UfRegGeneration;
     while (SamplerMask != 0u) {
         const unsigned SamplerIdx = static_cast<unsigned>(std::countr_zero(SamplerMask));
         SamplerMask &= SamplerMask - 1u;

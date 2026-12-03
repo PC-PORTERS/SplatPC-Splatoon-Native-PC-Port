@@ -44,6 +44,8 @@ struct VboSlice {
 };
 
 VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Written, uint32_t Stride);
+void InvalidateVertexCache(uint32_t Addr, uint32_t Size);
+void InvalidateIndexCache(uint32_t Addr, uint32_t Size);
 void ResetVertexBufferCache();
 void CopySwappedIndices(uint8_t* Dst, const uint8_t* Src, uint32_t Count, bool IsU32);
 bool ExpandPrimitiveIndices(const uint8_t* Src, uint32_t Count, bool IsU32, bool NeedSwap, unsigned Mode,
@@ -98,6 +100,11 @@ TexObject* DummyTexture(uint32_t Dim, bool Integer, bool Sint, bool Shadow);
 VkImageView TextureObjectView(TexObject& Tex, uint32_t Dim, bool IntegerSampler, bool SintSampler);
 VkSampler TextureObjectSampler(const TexParams& Params, bool Shadow, bool Integer);
 TexObject* EnsureShadowDepthCopy(TexObject& Source);
+void CopyBlockEncodedImage(::SplatPortEngine::Renderer::Vulkan::Image& Src, uint32_t SrcLevel, uint32_t SrcLayer,
+                           uint32_t SrcW, uint32_t SrcH, ::SplatPortEngine::Renderer::Vulkan::Image& Dst,
+                           uint32_t DstLevel, uint32_t DstLayer, uint32_t DstW, uint32_t DstH, uint32_t Block);
+bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* Data, TexTarget Target, uint32_t W,
+                                 uint32_t H, uint32_t Layers, uint32_t MipLevels, uint32_t Fmt, uint32_t Word4);
 void ShutdownTexViewsAndSamplers();
 void ShutdownAliasStaging();
 void ShutdownDescriptorPools();
@@ -111,6 +118,7 @@ void ClearBoundTargets(bool Color, bool Depth, bool Stencil);
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadGuestUniformBlock(uint8_t* Mem, uint32_t Addr, uint32_t Size,
                                                                         VkDeviceSize Bytes, VkDeviceSize Align,
                                                                         const uint8_t* OverrideSrc);
+void InvalidateUniformCache(uint32_t Addr, uint32_t Size);
 void ResetUniformSpanCache();
 
 std::vector<ColorTarget*> FindColorViews(uint32_t ImageAddr);

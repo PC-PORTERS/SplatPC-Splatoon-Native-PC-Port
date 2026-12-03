@@ -65,18 +65,18 @@ static void GX2ExpandDepthBuffer(CPUState* Cpu) {
 }
 
 static void GX2Invalidate(CPUState* Cpu) {
-    if (!(Arg(Cpu, 0) & 0x2u)) return;
+    const uint32_t Mode = Arg(Cpu, 0);
+    if (!(Mode & 0xC7u)) return;
     struct InvalidateWork final : Renderer::Gx2::AsyncWork {
-        uint32_t Addr, Size;
-        InvalidateWork(uint32_t A, uint32_t S) : Addr(A), Size(S) {}
-        void Run() override { Renderer::Gx2::InvalidateTextures(Addr, Size); }
+        uint32_t Mode, Addr, Size;
+        InvalidateWork(uint32_t M, uint32_t A, uint32_t S) : Mode(M), Addr(A), Size(S) {}
+        void Run() override { Renderer::Gx2::Invalidate(Mode, Addr, Size); }
     };
     const uint32_t Addr = Arg(Cpu, 1), Size = Arg(Cpu, 2);
     if (Renderer::Gx2::IsAsyncQueueActive())
-        Renderer::Gx2::PostAsyncWork(std::make_unique<InvalidateWork>(Addr, Size), ThreadCoreSlot);
+        Renderer::Gx2::PostAsyncWork(std::make_unique<InvalidateWork>(Mode, Addr, Size), ThreadCoreSlot);
     else
-        Renderer::Gx2::RunOnRenderThread(
-            false, [&]() { Renderer::Gx2::InvalidateTextures(Addr, Size); }, ThreadCoreSlot);
+        Renderer::Gx2::RunOnRenderThread(false, [&]() { Renderer::Gx2::Invalidate(Mode, Addr, Size); }, ThreadCoreSlot);
 }
 
 void RegisterSurfaces(CPUState* Cpu) {

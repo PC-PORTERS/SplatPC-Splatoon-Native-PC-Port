@@ -65,7 +65,6 @@ static void GX2SwapScanBuffers(CPUState* Cpu) {
         Renderer::Gx2::FrameInterp::SetWanted(true);
         Renderer::Gx2::FrameInterp::SetPlazaMode(Plaza);
     }
-    Renderer::Gx2::FlushPerfFrame();
 
     static std::chrono::steady_clock::time_point PrevSwapTp{};
     const uint64_t SwapNum = GameManager::SwapCountAtomic().fetch_add(1u) + 1u;
@@ -93,6 +92,7 @@ static void GX2SwapScanBuffers(CPUState* Cpu) {
     }
 
     GameManager::PresentToWindow(CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Gamepad);
+    Renderer::Gx2::FlushPerfFrame();
 
     GameManager::PaceFlip();
     GameManager::FlipCountAtomic().store(GameManager::SwapCountAtomic().load());

@@ -188,6 +188,19 @@ uint64_t Chunk{0};
     return Span;
 }
 
+void InvalidateUniformCache(uint32_t Addr, uint32_t Size) {
+    if (!Addr || !Size) return;
+    const uint64_t Start = Addr;
+    const uint64_t End = (Size == 0xFFFFFFFFu) ? UINT64_MAX : (uint64_t(Addr) + Size);
+    for (auto& [Key, Entry] : UboCacheDetail::Spans) {
+        const uint64_t EntryEnd = uint64_t(Key.Addr) + Key.Size;
+        if (uint64_t(Key.Addr) < End && EntryEnd > Start) {
+            Entry.VerifiedBatch = 0;
+            Entry.Epoch = 0;
+        }
+    }
+}
+
 void ResetUniformSpanCache() {
     UboCacheDetail::Spans.clear();
     UboCacheDetail::Mru.fill({});

@@ -152,6 +152,16 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
     return {OutBuffer, OutOffset, Size};
 }
 
+void InvalidateVertexCache(uint32_t Addr, uint32_t Size) {
+    if (!Addr || !Size) return;
+    const uint64_t Start = Addr;
+    const uint64_t End = (Size == 0xFFFFFFFFu) ? UINT64_MAX : (uint64_t(Addr) + Size);
+    for (auto& [Key, Entry] : VertexCacheDetail::Buffers) {
+        const uint64_t EntryEnd = uint64_t(Key.Addr) + Key.Size;
+        if (uint64_t(Key.Addr) < End && EntryEnd > Start) Entry.Epoch = 0;
+    }
+}
+
 void ResetVertexBufferCache() {
     for (auto& [Key, B] : VertexCacheDetail::Buffers) VertexCacheDetail::Vk::DestroyBuffer(B.Buf);
     VertexCacheDetail::Buffers.clear();

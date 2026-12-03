@@ -33,7 +33,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
     const bool CanFast = Prog.TexScaleMask[Stage] == 0u && Fast.MemRemap == 0 && !FrameInterp::IsReplaying() &&
                          !FrameInterp::IsCapturing();
     if (CanFast && Fast.Size == BlockSize && Fast.UniformGen == S.UniformGeneration[Stage] &&
-        Fast.RegGen == S.RegGeneration && Fast.PointSize == S.Raster.PointSize && Fast.FbScale == FbScale &&
+        Fast.RegGen == S.UfRegGeneration && Fast.PointSize == S.Raster.PointSize && Fast.FbScale == FbScale &&
         ::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(Fast.Span)) {
         return Fast.Span;
     }
@@ -97,7 +97,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
     if (!Span.Data) return {};
     if (CanFast) {
         Fast.UniformGen = S.UniformGeneration[Stage];
-        Fast.RegGen = S.RegGeneration;
+        Fast.RegGen = S.UfRegGeneration;
         Fast.PointSize = S.Raster.PointSize;
         Fast.FbScale = FbScale;
         Fast.Span = Span;

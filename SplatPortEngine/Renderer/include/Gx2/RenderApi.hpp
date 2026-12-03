@@ -49,6 +49,7 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count);
 uint32_t GetRegister(uint32_t Index);
 
 void InvalidateTextures(uint32_t Addr, uint32_t Size);
+void Invalidate(uint32_t Mode, uint32_t Addr, uint32_t Size);
 void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t* Descriptor = nullptr);
 void BindTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t* Descriptor = nullptr);
 

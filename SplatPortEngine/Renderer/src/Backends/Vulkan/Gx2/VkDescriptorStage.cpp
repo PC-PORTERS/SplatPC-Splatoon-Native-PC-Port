@@ -37,12 +37,11 @@ bool StageBuildUniformsAndTextures(uint8_t* Mem, Program& Prog, unsigned Stage, 
     const VkDeviceSize Align = std::max<VkDeviceSize>(
         ::SplatPortEngine::Renderer::Vulkan::GetCaps().Limits.minUniformBufferOffsetAlignment, 16);
 
-    for (unsigned Slot = 0; Slot < 18u; ++Slot) {
+    for (uint32_t M = Prog.LiveTextures[Stage]; M != 0u; M &= M - 1u) {
+        const unsigned Slot = static_cast<unsigned>(std::countr_zero(M));
         if (S.SamplerCompare[(Stage == 0 ? 18u : 0u) + Slot] != Info.TextureCompare[Slot])
             SetSamplerComparison((Stage == 0 ? 32u : 0u) + Slot, Info.TextureCompare[Slot]);
-    }
-    for (uint32_t M = Prog.LiveTextures[Stage]; M != 0u; M &= M - 1u) {
-        RefreshBoundRenderTexture((Stage == 0 ? 32u : 0u) + static_cast<unsigned>(std::countr_zero(M)), Mem);
+        RefreshBoundRenderTexture((Stage == 0 ? 32u : 0u) + Slot, Mem);
     }
 
     if (Vk.UniformVarsBinding >= 0) {

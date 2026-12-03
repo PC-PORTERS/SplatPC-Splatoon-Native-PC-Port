@@ -20,21 +20,17 @@ static void UpdateNativeViewport() {
         std::memcpy(&V, &S.Regs[Reg], 4);
         return V;
     };
-    const float X = ReadF(0xA110u) - ReadF(0xA10Fu);
-    float Y = ReadF(0xA112u) + ReadF(0xA111u);
-    const float W = 2.0f * ReadF(0xA10Fu);
-    float H = -2.0f * ReadF(0xA111u);
+    const float X = ReadF(0xA110u) - ReadF(0xA10Fu), W = 2.0f * ReadF(0xA10Fu);
+    float Y = ReadF(0xA112u) + ReadF(0xA111u), H = -2.0f * ReadF(0xA111u);
     const bool HalfZ = (S.Regs[0xA204u] & (1u << 19)) != 0u;
-    const float NearZ = ReadF(0xA114u) - (HalfZ ? 0.0f : ReadF(0xA113u));
-    const float FarZ = ReadF(0xA114u) + ReadF(0xA113u);
+    const float NearZ = ReadF(0xA114u) - (HalfZ ? 0.0f : ReadF(0xA113u)), FarZ = ReadF(0xA114u) + ReadF(0xA113u);
     const bool Inverted = H < 0.0f;
     if (Inverted) {
         Y += H;
         H = -H;
     }
     S.Raster.ClipUpperLeft = !Inverted;
-    const int32_t Vw = static_cast<int32_t>(W);
-    const int32_t Vh = static_cast<int32_t>(H);
+    const int32_t Vw = static_cast<int32_t>(W), Vh = static_cast<int32_t>(H);
     if (Vw >= 0 && Vh >= 0) S.Raster.Viewport = {static_cast<int32_t>(X), static_cast<int32_t>(Y), Vw, Vh};
     S.Raster.DepthRange = {std::clamp(double(NearZ), 0.0, 1.0), std::clamp(double(FarZ), 0.0, 1.0)};
 }
@@ -168,9 +164,11 @@ void SetViewport(float X, float Y, float W, float H, float NearZ, float FarZ) {
         return B;
     };
     auto& S = Internal::State();
-    S.Regs[0xA10Fu] = Bits(W * 0.5f);
+    const uint32_t NewXs = Bits(W * 0.5f), NewYs = Bits(-H * 0.5f);
+    if (S.Regs[0xA10Fu] != NewXs || S.Regs[0xA111u] != NewYs) ++S.UfRegGeneration;
+    S.Regs[0xA10Fu] = NewXs;
     S.Regs[0xA110u] = Bits(X + W * 0.5f);
-    S.Regs[0xA111u] = Bits(-H * 0.5f);
+    S.Regs[0xA111u] = NewYs;
     S.Regs[0xA112u] = Bits(Y + H * 0.5f);
     const bool HalfZ = (S.Regs[0xA204u] & (1u << 19)) != 0u;
     S.Regs[0xA113u] = Bits(HalfZ ? (FarZ - NearZ) : (FarZ - NearZ) * 0.5f);

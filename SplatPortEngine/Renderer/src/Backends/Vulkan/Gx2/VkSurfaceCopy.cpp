@@ -135,7 +135,7 @@ bool CopyCpuSurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, cons
         if (!RetileMip0(Dest->Elements, Linear.data(), Tiled.data(), Tiled.size())) return false;
         Internal::WriteGuestMemory(Mem, Dest->Address, Tiled.data(), static_cast<uint32_t>(Tiled.size()));
     }
-    InvalidateTextures(Dest->Address, Dest->Available);
+    Invalidate(0xC7u, Dest->Address, Dest->Available);
 
     const uint32_t DstImg = Internal::ReadDescriptorWord(Dst, SurfaceOffset::Image);
     const uint32_t DstFmt = Internal::ReadDescriptorWord(Dst, SurfaceOffset::Format);

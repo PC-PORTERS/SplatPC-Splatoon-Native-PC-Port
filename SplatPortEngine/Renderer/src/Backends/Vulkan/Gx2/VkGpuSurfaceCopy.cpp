@@ -160,8 +160,17 @@ void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const u
                 std::max(1u, uint32_t(uint64_t(H) * std::max(1u, SrcImg->Desc.Height >> SourceLevel) / ShMax));
             const uint32_t DwPx = std::max(1u, uint32_t(uint64_t(W) * DstImg.Desc.Width / DwMax));
             const uint32_t DhPx = std::max(1u, uint32_t(uint64_t(H) * DstImg.Desc.Height / DhMax));
+            const auto SrcFmt = Internal::GetVkFormat(Sk[1]);
+            const auto DstFmt = Internal::GetVkFormat(Dk[1]);
             const bool SameFmt = (SrcImg->Desc.Format == DstImg.Desc.Format);
-            if (SameFmt && Cw == DwPx && Ch == DhPx) {
+            if (!SrcDepth && !SrcFmt.Compressed && DstFmt.Compressed && SrcFmt.Bpp == DstFmt.Block) {
+                const uint32_t CwBlk = std::max(1u, uint32_t(SrcImg->Desc.Width >> SourceLevel));
+                const uint32_t ChBlk = std::max(1u, uint32_t(SrcImg->Desc.Height >> SourceLevel));
+                if (CwBlk == (DwMax + 3u) / 4u && ChBlk == (DhMax + 3u) / 4u) {
+                    Internal::CopyBlockEncodedImage(*SrcImg, SourceLevel, 0u, CwBlk, ChBlk, DstImg, 0u, 0u, DwMax,
+                                                    DhMax, DstFmt.Block);
+                }
+            } else if (SameFmt && Cw == DwPx && Ch == DhPx) {
                 VkImageCopy Reg{};
                 Reg.srcSubresource = {Aspect, SourceLevel, 0, 1};
                 Reg.dstSubresource = {Aspect, 0, 0, 1};

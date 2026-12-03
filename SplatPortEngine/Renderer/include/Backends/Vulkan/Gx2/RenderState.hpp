@@ -59,6 +59,7 @@ struct RenderState {
 
     std::array<uint32_t, LatteRegisterCount> Regs{};
     uint64_t RegGeneration{0};
+    uint64_t UfRegGeneration{0};
     bool VsFromRegs{false};
     bool PsFromRegs{false};
 

@@ -116,6 +116,12 @@ void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem) {
         (Memo.IsPlain || (!S.HasPendingTargetClears && Memo.ImgGen == ImgGen))) {
         return;
     }
+    const auto* Entry = S.TextureEntries[Unit].Entry;
+    if (Entry && Entry->ImageAddr == Image && Entry->DepthRevision == DepthRev && Entry->NoDepthAlias &&
+        Entry->ColorRevision == ColorRev && Entry->NoColorAlias) {
+        Memo = {Image, ColorRev, DepthRev, ImgGen, true};
+        return;
+    }
 
     ColorImageKey First{};
     First[0] = Image;
@@ -172,6 +178,16 @@ void InvalidateTextures(uint32_t Addr, uint32_t Size) {
             Range.Entry->Verify = true;
         }
     }
+}
+
+void Invalidate(uint32_t Mode, uint32_t Addr, uint32_t Size) {
+    if (!Addr || !Size) return;
+    if (Mode & (0x02u | 0x40u)) InvalidateTextures(Addr, Size);
+    if (Mode & (0x01u | 0x40u | 0x80u)) {
+        Internal::InvalidateVertexCache(Addr, Size);
+        Internal::InvalidateIndexCache(Addr, Size);
+    }
+    if (Mode & (0x04u | 0x40u | 0x80u)) Internal::InvalidateUniformCache(Addr, Size);
 }
 
 void BindTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t* Descriptor) {

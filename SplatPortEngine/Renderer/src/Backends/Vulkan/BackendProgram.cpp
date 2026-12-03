@@ -16,7 +16,9 @@ void Backend::UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const
 void Backend::BindTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t* Descriptor) {
     Backends::Gx2::BindTexture(TexAddr, Slot, Mem, Descriptor);
 }
-void Backend::Invalidate(uint32_t, uint32_t, uint32_t, uint8_t*) {}
+void Backend::Invalidate(uint32_t Type, uint32_t BufferAddr, uint32_t Size, uint8_t*) {
+    Backends::Gx2::Invalidate(Type, BufferAddr, Size);
+}
 void Backend::SetPixelTexture(uint32_t, uint32_t, uint8_t*, const uint8_t*) {}
 void Backend::SetVertexTexture(uint32_t, uint32_t, uint8_t*, const uint8_t*) {}
 void Backend::SetGeometryTexture(uint32_t, uint32_t, uint8_t*, const uint8_t*) {}

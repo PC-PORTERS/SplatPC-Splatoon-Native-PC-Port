@@ -129,7 +129,9 @@ void SetUniformWords(bool IsPixel, uint32_t Index, const uint32_t* Words, uint32
     Index &= 0x7FFFu;
     if (!Words || !Count || Index >= 1024u || Count > 1024u - Index) return;
     auto& S = Internal::State();
-    std::memcpy(S.UniformWords[IsPixel].data() + Index, Words, Count * sizeof(uint32_t));
+    uint32_t* Dst = S.UniformWords[IsPixel].data() + Index;
+    if (std::memcmp(Dst, Words, Count * sizeof(uint32_t)) == 0) return;
+    std::memcpy(Dst, Words, Count * sizeof(uint32_t));
     ++S.UniformGeneration[IsPixel ? 1u : 0u];
 }
 
@@ -142,8 +144,10 @@ void SetUniformBlock(bool IsPixel, uint32_t BlockIndex, uint32_t SrcAddr, uint32
     if (BlockIndex >= 16u || !SrcAddr || !Size || (Size & 3u) || !Internal::MemoryAccessible(Mem, SrcAddr, Size))
         return;
     auto& S = Internal::State();
-    S.UniformBlocks[IsPixel][BlockIndex].Address = SrcAddr;
-    S.UniformBlocks[IsPixel][BlockIndex].Size = Size;
+    auto& Blk = S.UniformBlocks[IsPixel][BlockIndex];
+    if (Blk.Address == SrcAddr && Blk.Size == Size) return;
+    Blk.Address = SrcAddr;
+    Blk.Size = Size;
     ++S.UniformGeneration[IsPixel ? 1u : 0u];
 }
 

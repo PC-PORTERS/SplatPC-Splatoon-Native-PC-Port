@@ -180,4 +180,17 @@ void ResetIndexedCache() {
     IndexDetail::Chunk = 0;
 }
 
+namespace Internal {
+void InvalidateIndexCache(uint32_t Addr, uint32_t Size) {
+    if (!Addr || !Size) return;
+    const uint64_t Start = Addr;
+    const uint64_t End = (Size == 0xFFFFFFFFu) ? UINT64_MAX : (uint64_t(Addr) + Size);
+    for (auto& [Key, Entry] : IndexDetail::Spans) {
+        const uint64_t EntryStart = Key.Range >> 32;
+        const uint64_t EntryEnd = EntryStart + uint32_t(Key.Range);
+        if (EntryStart < End && EntryEnd > Start) Entry.Epoch = 0;
+    }
+}
+} // namespace Internal
+
 } // namespace SplatPortEngine::Renderer::Backends::Gx2

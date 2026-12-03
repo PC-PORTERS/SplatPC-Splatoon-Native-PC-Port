@@ -75,7 +75,7 @@ void FlushStreamouts(uint8_t* Mem) {
                 }
                 WriteGuestMemory(Mem, E.Addresses[I] + Start, E.Data[I].Memory.Mapped + Start, Byte - Start);
             }
-            if (End > E.Offsets[I]) InvalidateTextures(E.Addresses[I] + E.Offsets[I], End - E.Offsets[I]);
+            if (End > E.Offsets[I]) Invalidate(0xC7u, E.Addresses[I] + E.Offsets[I], End - E.Offsets[I]);
             if (S.Regs[0xA2B7u + I * 4u] == E.Expected[I]) S.Regs[0xA2B7u + I * 4u] = Written;
         }
     }

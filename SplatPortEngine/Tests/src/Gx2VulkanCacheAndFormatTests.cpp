@@ -143,4 +143,94 @@ TEST_CASE("Vulkan linear TileMode 0 textures preserve mip addresses and A2B10G10
     REQUIRE(Renderer::Vulkan::GetValidationErrorCount() == 0u);
 }
 
+TEST_CASE("Vulkan Invalidate resets overlapping buffer caches and binds BC3 cubemap block-encoded slices",
+          "[renderer][vulkan][cache]") {
+    using namespace Renderer::Backends::Gx2;
+    using namespace Renderer::Backends::Gx2::Internal;
+    namespace Surf = Renderer::Gx2::SurfaceOffset;
+    namespace CbOff = Renderer::Gx2::ColorBufferOffset;
+    namespace TexOff = Renderer::Gx2::TextureOffset;
+
+    if (!Renderer::Vulkan::IsDeviceReady() && !Renderer::Vulkan::InitDevice(nullptr, true)) {
+        SKIP("No Vulkan ICD available");
+    }
+    InitRenderer();
+
+    std::vector<uint8_t> Mem(0x100000u, 0u);
+    constexpr uint32_t UboAddr = 0x10000u;
+    constexpr uint32_t VboAddr = 0x20000u;
+    std::fill_n(Mem.data() + UboAddr, 64u, uint8_t{0x1Au});
+    std::fill_n(Mem.data() + VboAddr, 64u, uint8_t{0x2Bu});
+
+    Renderer::Gx2::WriteWatchBeginBatch();
+    const uint64_t UboBefore = Counters().UniformBufferUploads;
+    const auto U1 = UploadGuestUniformBlock(Mem.data(), UboAddr, 64u, 64u, 16u, nullptr);
+    REQUIRE(U1.BufferHandle != VK_NULL_HANDLE);
+    std::fill_n(Mem.data() + UboAddr, 64u, uint8_t{0x3Cu});
+    Invalidate(0x04u, UboAddr, 64u);
+    const auto U2 = UploadGuestUniformBlock(Mem.data(), UboAddr, 64u, 64u, 16u, nullptr);
+    REQUIRE(U2.BufferHandle != VK_NULL_HANDLE);
+    REQUIRE(Counters().UniformBufferUploads == UboBefore + 2u);
+    Renderer::Gx2::WriteWatchEndBatch();
+
+    const uint64_t VboBefore = Counters().VertexUploads;
+    const auto V1 = CachedVertexBufferSlice(Mem.data(), VboAddr, 64u, Renderer::Gx2::WriteUntracked, 16u);
+    REQUIRE(V1.Buffer != VK_NULL_HANDLE);
+    std::fill_n(Mem.data() + VboAddr, 64u, uint8_t{0x4Du});
+    Invalidate(0x01u, VboAddr, 64u);
+    const auto V2 = CachedVertexBufferSlice(Mem.data(), VboAddr, 64u, Renderer::Gx2::WriteUntracked, 16u);
+    REQUIRE(V2.Buffer != VK_NULL_HANDLE);
+    REQUIRE(Counters().VertexUploads == VboBefore + 2u);
+
+    auto ClearBlockCb = [&](uint32_t DescAddr, uint32_t W, uint32_t H, uint32_t Addr, float R, float G, float B) {
+        WriteBe32(Mem, DescAddr + Surf::Dim, 1u);
+        WriteBe32(Mem, DescAddr + Surf::Width, W);
+        WriteBe32(Mem, DescAddr + Surf::Height, H);
+        WriteBe32(Mem, DescAddr + Surf::Depth, 12u);
+        WriteBe32(Mem, DescAddr + Surf::MipLevels, 1u);
+        WriteBe32(Mem, DescAddr + Surf::Format, 0x0122u);
+        WriteBe32(Mem, DescAddr + Surf::Pitch, W);
+        WriteBe32(Mem, DescAddr + Surf::Image, Addr);
+        WriteBe32(Mem, DescAddr + CbOff::ViewMip, 0u);
+        WriteBe32(Mem, DescAddr + CbOff::ViewFirstSlice, 2u);
+        WriteBe32(Mem, DescAddr + CbOff::ViewNumSlices, 1u);
+        SetColorBuffer(DescAddr, Mem.data(), nullptr, 0u);
+        ClearColorBuffer(DescAddr, Mem.data(), R, G, B, 1.0f);
+    };
+    constexpr uint32_t TexDesc = 0x4000u, ImgAddr = 0x30000u, MipAddr = 0x40000u;
+    ClearBlockCb(0x3000u, 64u, 64u, ImgAddr, 1.0f, 0.5f, 0.25f);
+    ClearBlockCb(0x3200u, 32u, 32u, MipAddr, 0.25f, 0.75f, 1.0f);
+
+    WriteBe32(Mem, TexDesc + Surf::Dim, 3u); // TextureCubeArray
+    WriteBe32(Mem, TexDesc + Surf::Width, 256u);
+    WriteBe32(Mem, TexDesc + Surf::Height, 256u);
+    WriteBe32(Mem, TexDesc + Surf::Depth, 12u);
+    WriteBe32(Mem, TexDesc + Surf::MipLevels, 6u);
+    WriteBe32(Mem, TexDesc + Surf::Format, 0x0033u); // BC3_UNORM
+    WriteBe32(Mem, TexDesc + Surf::Pitch, 64u);
+    WriteBe32(Mem, TexDesc + Surf::Image, ImgAddr);
+    WriteBe32(Mem, TexDesc + Surf::Mipmaps, MipAddr);
+    WriteBe32(Mem, TexDesc + TexOff::ViewMip, 0u);
+    WriteBe32(Mem, TexDesc + TexOff::ViewNumMips, 6u);
+    WriteBe32(Mem, TexDesc + TexOff::ViewFirstSlice, 0u);
+    WriteBe32(Mem, TexDesc + TexOff::ViewNumSlices, 12u);
+    WriteBe32(Mem, TexDesc + TexOff::CompMap, 0x00010203u);
+    UploadTexture(TexDesc, 0u, Mem.data());
+
+    TexObject* Cube = State().Units[0][static_cast<size_t>(TexTarget::TextureCubeArray)];
+    REQUIRE(Cube != nullptr);
+    REQUIRE(Cube->CompleteStorage);
+    REQUIRE(Cube->Layers == 12u);
+    REQUIRE(Cube->Levels == 6u);
+    for (auto [Mip, Extent] : std::array<std::pair<uint32_t, uint32_t>, 2>{{{0u, 256u}, {1u, 128u}}}) {
+        std::vector<uint8_t> Readback;
+        REQUIRE(Renderer::Vulkan::ReadImageSubresource(*Cube->ImagePtr, VK_IMAGE_ASPECT_COLOR_BIT, Mip, 2u, Extent,
+                                                       Extent, Readback));
+        REQUIRE(std::any_of(Readback.begin(), Readback.end(), [](uint8_t Byte) { return Byte != 0u; }));
+    }
+
+    FinishRenderer();
+    REQUIRE(Renderer::Vulkan::GetValidationErrorCount() == 0u);
+}
+
 } // namespace SplatPortEngine::Tests
