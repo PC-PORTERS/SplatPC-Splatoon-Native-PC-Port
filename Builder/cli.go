@@ -107,17 +107,12 @@ func runPrepareWithOptions(repoRoot string, standalone bool, gamePath string, au
 	return exit
 }
 
-// longBuildDir is the build folder length past which a Windows build can go
-// over 259 characters: CMake puts the full path of the generated game sources
-// in their object paths, so the folder counts twice, plus about 90 more.
+// longBuildDir is the build folder length past which Windows object paths can exceed 260 characters.
 const longBuildDir = 84
 
 var pathTooLongPattern = regexp.MustCompile(`(?i)filename or extension is too long|PathTooLongException|file ?name too long|path is too long|path, file name, or both are too long`)
 
-// pathTooLongLine is the last line of a failed Windows setup under
-// RecompLauncher when the build folder is long or a tool said a path was too
-// long. The launcher reads it and asks for a shorter library folder or long
-// paths.
+// pathTooLongLine returns a hint for RecompLauncher when a Windows build failed on a too-long path.
 func pathTooLongLine(buildDir, output string) string {
 	if len(buildDir) < longBuildDir && !pathTooLongPattern.MatchString(output) {
 		return ""

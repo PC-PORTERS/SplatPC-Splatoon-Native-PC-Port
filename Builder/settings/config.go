@@ -144,10 +144,9 @@ func DefaultConfiguration(repoRoot string) Configuration {
 	return cfg
 }
 
-// OutputDirFor returns the folder the built game, its settings and saves go
-// to: the data folder RecompLauncher passes in RECOMPLAUNCHER_DATA, next to the
-// program in a standalone release (beside the AppImage when one is running),
-// or repoRoot/Game inside the repository.
+// OutputDirFor returns the folder the built game goes to: RECOMPLAUNCHER_DATA/Game
+// under RecompLauncher, next to the program in a standalone release (beside the
+// AppImage when one is running), or repoRoot/Game inside the repository.
 func OutputDirFor(repoRoot string, standalone bool) string {
 	if data := os.Getenv("RECOMPLAUNCHER_DATA"); data != "" {
 		return filepath.Join(data, "Game")

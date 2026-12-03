@@ -50,10 +50,7 @@ func fileExists(p string) bool {
 
 // GetBuildEnvDir returns the user-level persistent cache directory for building.
 func GetBuildEnvDir() (string, error) {
-	// Under RecompLauncher the build goes in its data folder, as "b" rather
-	// than cache/build-env on purpose: CMake puts the full path of some
-	// sources in their object names, so this path counts twice, and a Windows
-	// build has to stay under 260 characters.
+	// Short name: CMake object paths repeat this path and Windows caps paths at 260 characters.
 	if data := os.Getenv("RECOMPLAUNCHER_DATA"); data != "" {
 		return filepath.Join(data, "b"), nil
 	}
