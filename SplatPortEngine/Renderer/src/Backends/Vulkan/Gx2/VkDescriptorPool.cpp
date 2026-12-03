@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Gx2/Perf.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
@@ -95,6 +96,7 @@ static void RememberBindings(VkPipelineLayout Layout, const VkWriteDescriptorSet
 }
 
 bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, VkWriteDescriptorSet* Writes, uint32_t WriteCount) {
+    PerfScope Scope(PerfSlot::Stage);
     if (!WriteCount) {
         DescriptorPoolDetail::BoundLayout = VK_NULL_HANDLE;
         DescriptorPoolDetail::BoundCount = 0u;

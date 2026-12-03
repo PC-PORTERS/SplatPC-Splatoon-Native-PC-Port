@@ -1,5 +1,7 @@
 include_guard(GLOBAL)
 
+option(SPLATPORT_NATIVE_MARCH "Optimize Release builds for host CPU (-march=native)" ON)
+
 function(SplatPortSetCompilerOptions Target)
     set_target_properties(${Target} PROPERTIES
         CXX_STANDARD 20
@@ -42,6 +44,17 @@ function(SplatPortSetCompilerOptions Target)
             $<$<CONFIG:RelWithDebInfo>:-g>
             $<$<CONFIG:RelWithDebInfo>:-DNDEBUG>
         )
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+            if(SPLATPORT_NATIVE_MARCH)
+                set(_SplatPortArchFlag "-march=native")
+            else()
+                set(_SplatPortArchFlag "-march=x86-64-v3")
+            endif()
+            target_compile_options(${Target} PRIVATE
+                $<$<CONFIG:Release>:${_SplatPortArchFlag}>
+                $<$<CONFIG:RelWithDebInfo>:${_SplatPortArchFlag}>
+            )
+        endif()
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             target_compile_options(${Target} PRIVATE -Wno-unused-private-field)
         elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

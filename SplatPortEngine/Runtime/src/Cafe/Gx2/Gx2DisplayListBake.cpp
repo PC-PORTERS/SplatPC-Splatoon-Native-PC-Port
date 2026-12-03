@@ -1,4 +1,5 @@
 #include "Cafe/Gx2/Gx2DisplayListDetail.hpp"
+#include "Utils.hpp"
 #include "Utils/Binary.hpp"
 
 #include <cstring>
@@ -6,24 +7,17 @@
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 
 uint64_t HashCommands(const std::vector<RecordedCommand>& Commands) {
-    uint64_t H = Utils::Fnv1a64Basis ^ Commands.size();
-    auto Mix = [&](uint64_t V) {
-        H ^= V;
-        H *= Utils::Fnv1a64Prime;
-    };
-    auto Bytes = [&](const void* Ptr, size_t Sz) {
-        const auto* P = static_cast<const uint8_t*>(Ptr);
-        for (size_t I = 0; I < Sz; ++I) Mix(P[I]);
-    };
+    uint64_t H = Utils::Fnv1a64Basis ^ (uint64_t(Commands.size()) * Utils::GoldenRatio64);
+    auto Mix = [&](uint64_t V) { H = (H ^ V) * Utils::Fnv1a64Prime; };
     for (const RecordedCommand& C : Commands) {
         Mix(reinterpret_cast<uintptr_t>(C.Fn));
         Mix(reinterpret_cast<uintptr_t>(C.DescFn));
-        Bytes(C.R.data(), sizeof(C.R));
-        Bytes(C.F.data(), sizeof(C.F));
-        Bytes(C.Words.data(), C.Words.size() * sizeof(uint32_t));
-        Bytes(C.Descriptor.data(), C.Descriptor.size());
+        Mix(Utils::HashBytes(C.R.data(), sizeof(C.R)));
+        Mix(Utils::HashBytes(C.F.data(), sizeof(C.F)));
+        if (!C.Words.empty()) Mix(Utils::HashBytes(C.Words.data(), C.Words.size() * sizeof(uint32_t)));
+        if (!C.Descriptor.empty()) Mix(Utils::HashBytes(C.Descriptor.data(), C.Descriptor.size()));
     }
-    return H;
+    return Utils::Avalanche64(H);
 }
 
 bool EqualCommands(const std::vector<RecordedCommand>& A, const std::vector<RecordedCommand>& B) {
@@ -40,9 +34,7 @@ bool EqualCommands(const std::vector<RecordedCommand>& A, const std::vector<Reco
 }
 
 uint64_t HashSnapshot(std::span<const uint8_t> Bytes) {
-    uint64_t H = Utils::GoldenRatio64 ^ Bytes.size();
-    for (uint8_t B : Bytes) H = (H ^ B) * Utils::Fnv1a64Prime;
-    return H;
+    return Bytes.empty() ? Utils::GoldenRatio64 : Utils::HashBytes(Bytes.data(), Bytes.size());
 }
 
 SharedBaked BakeCommandList(const std::vector<RecordedCommand>& Commands, const BakedHotCommands& Hot,

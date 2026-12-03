@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Gx2/Perf.hpp"
 #include "Backends/Vulkan/Gx2/VkProgramLinkerDetail.hpp"
 #include "Utils.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
@@ -110,6 +111,7 @@ VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::a
                        const std::array<VkPipelineColorBlendAttachmentState, 8>& Blend, VkFormat Depth, bool Stencil,
                        uint32_t PsUintMask, uint32_t PsSintMask, uint32_t InputCount, const void* InputAttrs,
                        bool Xfb) {
+    PerfScope Scope(PerfSlot::Pipeline);
     const auto& S = State();
     const PipelineSwitches Sw{Prog.Info[0].StreamoutMask && (S.Regs[0xA2ACu] & 1u) && (S.Regs[0xA204u] & (1u << 22)),
                               (S.Regs[0xA204u] & (1u << 19)) != 0u, (S.Regs[0xA204u] & ((1u << 26) | (1u << 27))) == 0u,

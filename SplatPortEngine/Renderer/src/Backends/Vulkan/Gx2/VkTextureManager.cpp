@@ -111,13 +111,25 @@ void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem) {
     const uint64_t ColorRev = S.EffectiveColorRevision();
     const uint64_t DepthRev = S.EffectiveDepthRevision();
     const uint64_t ImgGen = ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration();
-    auto& Memo = S.BoundAliasMemoEntries[Unit];
-    if (Memo.Image == Image && Memo.ColorRev == ColorRev && Memo.DepthRev == DepthRev &&
-        (Memo.IsPlain || (!S.HasPendingTargetClears && Memo.ImgGen == ImgGen))) {
-        return;
-    }
     const auto* Entry = S.TextureEntries[Unit].Entry;
-    if (Entry && Entry->ImageAddr == Image && Entry->DepthRevision == DepthRev && Entry->NoDepthAlias &&
+    const bool VerifyDirty = (Entry && Entry->Verify);
+    auto& Memo = S.BoundAliasMemoEntries[Unit];
+    if (!VerifyDirty && Memo.Image == Image && Memo.ColorRev == ColorRev && Memo.DepthRev == DepthRev) {
+        if (Memo.IsPlain) return;
+        if (Entry && Entry->AliasWatchesValid) {
+            bool Changed = false;
+            for (const auto& W : Entry->AliasWatches) {
+                if (W.Img->ContentGeneration != W.Gen || (W.PendingA && *W.PendingA) || (W.PendingB && *W.PendingB)) {
+                    Changed = true;
+                    break;
+                }
+            }
+            if (!Changed) return;
+        } else if (!S.HasPendingTargetClears && Memo.ImgGen == ImgGen) {
+            return;
+        }
+    }
+    if (!VerifyDirty && Entry && Entry->ImageAddr == Image && Entry->DepthRevision == DepthRev && Entry->NoDepthAlias &&
         Entry->ColorRevision == ColorRev && Entry->NoColorAlias) {
         Memo = {Image, ColorRev, DepthRev, ImgGen, true};
         return;
@@ -188,6 +200,7 @@ void Invalidate(uint32_t Mode, uint32_t Addr, uint32_t Size) {
         Internal::InvalidateIndexCache(Addr, Size);
     }
     if (Mode & (0x04u | 0x40u | 0x80u)) Internal::InvalidateUniformCache(Addr, Size);
+    if (Mode & (0x08u | 0x40u)) Internal::InvalidateShaderCache(Addr, Size);
 }
 
 void BindTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t* Descriptor) {

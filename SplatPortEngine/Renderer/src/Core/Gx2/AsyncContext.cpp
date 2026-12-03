@@ -85,10 +85,11 @@ static void RenderLoop() {
     while (PopBatch(Batch)) {
         std::lock_guard RenderLock(RenderMutex);
         WriteWatchBeginBatch();
+        const bool PerfOn = IsPerfEnabled();
+        const uint64_t BatchStart = PerfOn ? NowNs() : 0u;
         for (QueueEntry& Entry : Batch) {
             FrameInterp::BeforeQueueItem();
             if (CoreSlotHook && Entry.CoreSlot) CoreSlotHook(Entry.CoreSlot);
-            const uint64_t Start = NowNs();
             if (Entry.Work) {
                 Entry.Work->Run();
                 FrameInterp::KeepWork(std::move(Entry.Work));
@@ -98,10 +99,12 @@ static void RenderLoop() {
                 Entry.Sync->Done = true;
                 Entry.Sync->Cv.notify_all();
             }
-            const uint64_t BusyNs = NowNs() - Start;
+            if (QueryWaiters.load(std::memory_order_acquire) > 0 && ServiceQueryWaiterHook) ServiceQueryWaiterHook();
+        }
+        if (PerfOn) {
+            const uint64_t BusyNs = NowNs() - BatchStart;
             FrameInterp::AddBusyNs(BusyNs);
             RecordRenderBusyNs(BusyNs);
-            if (QueryWaiters.load(std::memory_order_acquire) > 0 && ServiceQueryWaiterHook) ServiceQueryWaiterHook();
         }
         if (PollQueriesHook) PollQueriesHook();
         WriteWatchEndBatch();
@@ -175,11 +178,13 @@ void PostAsyncWork(std::unique_ptr<AsyncWork> Work, void* CoreSlot) {
         if (Start != 0u) AsyncDetail::RecordRenderBusyNs(AsyncDetail::NowNs() - Start);
         return;
     }
+    bool WasEmpty = false;
     {
         std::lock_guard Lock(AsyncDetail::QueueMutex);
+        WasEmpty = AsyncDetail::Queue.empty();
         AsyncDetail::Queue.push_back({std::move(Work), nullptr, CoreSlot});
     }
-    AsyncDetail::QueueCv.notify_one();
+    if (WasEmpty) AsyncDetail::QueueCv.notify_one();
 }
 
 } // namespace SplatPortEngine::Renderer::Gx2

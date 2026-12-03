@@ -1,4 +1,5 @@
 #include "Gx2/ShaderTranslator.hpp"
+#include "Gx2/Perf.hpp"
 #include "Gx2/ShaderKey.hpp"
 #include "Gx2/ShaderKeyCompute.hpp"
 #include "Gx2/ShaderProgram.hpp"
@@ -125,6 +126,7 @@ static ShaderProgramInfo ActiveShaderProgram(const RenderState& S, uint8_t* Mem,
 }
 
 Program* ResolveActiveProgram(uint8_t* Mem) {
+    PerfScope Scope(PerfSlot::Shader);
     auto& S = State();
     WarmStart();
     WarmPoll();

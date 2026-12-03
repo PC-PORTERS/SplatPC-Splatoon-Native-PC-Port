@@ -144,6 +144,7 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
     bool Copied = false;
     for (const auto& Item : Copies) {
         FlushPendingColorClear(*Item.Cb);
+        WatchAliasColorTarget(Entry, *Item.Cb);
         const auto PrevIt = Entry.CopiedSources.find(Item.Cb->Id);
         if (!Copied && PrevIt != Entry.CopiedSources.end() && PrevIt->second == Item.Cb->Img.ContentGeneration)
             continue;
@@ -164,8 +165,10 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
         }
         Entry.CopiedDestination = Entry.Img.ContentGeneration;
         Entry.CopiedSources[Item.Cb->Id] = Item.Cb->Img.ContentGeneration;
+        WatchAliasColorTarget(Entry, *Item.Cb);
         Copied = true;
     }
+    Entry.AliasWatchesValid = true;
 
     Entry.Tex.Gx2Format = Fmt;
     Entry.Tex.ViewFormat = Compressed.Format;

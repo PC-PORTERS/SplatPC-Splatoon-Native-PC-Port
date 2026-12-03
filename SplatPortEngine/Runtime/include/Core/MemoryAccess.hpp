@@ -101,10 +101,17 @@ inline uint32_t Read32Rev(uint8_t* __restrict Mem, uint32_t Addr) {
 
 inline void StoreBytes(uint8_t* __restrict Mem, uint32_t Addr, const void* Bytes, uint32_t Size) {
 #if !defined(SPLATPORT_HYPER_OPTIMIZE)
+#if defined(_WIN32)
     if (ThreadWriteObserved || StrictReservationsActive.load(std::memory_order_relaxed)) {
         WriteMemory(Mem, Addr, Bytes, Size);
         return;
     }
+#else
+    if (StrictReservationsActive.load(std::memory_order_relaxed)) {
+        WriteMemory(Mem, Addr, Bytes, Size);
+        return;
+    }
+#endif
 #endif
     switch (Size) {
     case 1: Store8Raw(Mem, Addr, *static_cast<const uint8_t*>(Bytes)); break;

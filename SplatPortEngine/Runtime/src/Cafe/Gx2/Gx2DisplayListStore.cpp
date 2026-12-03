@@ -7,6 +7,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -58,7 +59,7 @@ struct SnapshotEntry {
     uint32_t Size{0};
 };
 
-static std::mutex DlMutex;
+static std::shared_mutex DlMutex;
 static RecordingChunkTable Recordings;
 static std::unordered_map<uint32_t, uint32_t> ListByBuffer;
 static std::array<ContentSlot, 16384> ContentSlots{};
@@ -76,12 +77,23 @@ static bool ReadTagId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, uint32_t& 
 bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedCommands& OutCmds, SharedBaked& OutBaked) {
     uint32_t Id = 0;
     const bool HasTag = ReadTagId(Mem, ListAddr, Size, Id);
-    std::lock_guard Guard(DlMutex);
-    if (!HasTag) {
-        const auto It = ListByBuffer.find(ListAddr);
-        if (It == ListByBuffer.end()) return false;
-        Id = It->second;
+    {
+        std::shared_lock Guard(DlMutex);
+        if (!HasTag) {
+            const auto It = ListByBuffer.find(ListAddr);
+            if (It == ListByBuffer.end()) return false;
+            Id = It->second;
+        }
+        RecordingEntry* E = Recordings.Find(Id);
+        if (!E || (E->Flags & RecordingEntry::FlagDead)) return false;
+        if (E->Commands || E->Baked) {
+            OutCmds = E->Commands;
+            OutBaked = E->Baked;
+            return true;
+        }
+        if (E->ArchiveOffset == NotArchivedOffset()) return false;
     }
+    std::unique_lock WriteGuard(DlMutex);
     RecordingEntry* E = Recordings.Find(Id);
     if (!E || (E->Flags & RecordingEntry::FlagDead)) return false;
     if (!E->Commands && !E->Baked && E->ArchiveOffset != NotArchivedOffset()) {
@@ -105,13 +117,13 @@ bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedComm
 uint32_t FindRecordedListId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size) {
     uint32_t Id = 0;
     if (ReadTagId(Mem, ListAddr, Size, Id)) return Id;
-    std::lock_guard Guard(DlMutex);
+    std::shared_lock Guard(DlMutex);
     const auto It = ListByBuffer.find(ListAddr);
     return It == ListByBuffer.end() ? UINT32_MAX : It->second;
 }
 
 bool TryReuseContent(uint64_t Hash, SharedCommands& OutCmds, uint32_t& OutId) {
-    std::lock_guard Guard(DlMutex);
+    std::shared_lock Guard(DlMutex);
     const auto& Slot = ContentSlots[Hash & (ContentSlots.size() - 1u)];
     if (!Slot.Used || Slot.Hash != Hash) return false;
     const RecordingEntry* R = Recordings.Find(Slot.Id);

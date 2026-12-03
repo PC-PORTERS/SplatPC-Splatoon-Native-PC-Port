@@ -12,6 +12,40 @@
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
+bool CopyColorViewSlice(ColorTarget& Src, ::SplatPortEngine::Renderer::Vulkan::Image& Dst, const VkImageCopy& Region) {
+    ::SplatPortEngine::Renderer::Vulkan::Image Resized{};
+    ::SplatPortEngine::Renderer::Vulkan::Image* Img = &Src.Img;
+    if (Img->Desc.Width != Src.Width || Img->Desc.Height != Src.Height) {
+        if (!::SplatPortEngine::Renderer::Vulkan::FormatSupports(Img->Desc.Format, VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+                                                                                       VK_FORMAT_FEATURE_BLIT_DST_BIT))
+            return false;
+        const ::SplatPortEngine::Renderer::Vulkan::ImageDesc Desc{VK_IMAGE_TYPE_2D,
+                                                                  Img->Desc.Format,
+                                                                  Src.Width,
+                                                                  Src.Height,
+                                                                  1,
+                                                                  1,
+                                                                  1,
+                                                                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                                                      VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+        if (!::SplatPortEngine::Renderer::Vulkan::CreateImage(Resized, Desc)) return false;
+        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+        VkImageBlit Blit{};
+        Blit.srcSubresource = Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        Blit.srcOffsets[1] = {int32_t(Img->Desc.Width), int32_t(Img->Desc.Height), 1};
+        Blit.dstOffsets[1] = {int32_t(Src.Width), int32_t(Src.Height), 1};
+        vkCmdBlitImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Img->Handle, VK_IMAGE_LAYOUT_GENERAL,
+                       Resized.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Blit, VK_FILTER_NEAREST);
+        ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Resized);
+        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+        Img = &Resized;
+    }
+    vkCmdCopyImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Img->Handle, VK_IMAGE_LAYOUT_GENERAL,
+                   Dst.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
+    if (Resized.Handle) ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Resized);
+    return true;
+}
+
 static bool TextureViewMatches(const ColorImageKey& Key, const uint8_t* Data, bool SizeFormatOnly = false) {
     const uint32_t Fmt = ReadDescriptorWord(Data, SurfaceOffset::Format);
     return Key[0] == ReadDescriptorWord(Data, SurfaceOffset::Image) && (SizeFormatOnly || Key[1] == Fmt) &&
@@ -31,6 +65,8 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
 bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* Data, TexTarget Target, uint32_t W,
                                uint32_t H, uint32_t Layers, uint32_t MipLevels, uint32_t Fmt, uint32_t Word4) {
     auto& S = State();
+    Entry.AliasWatches.clear();
+    Entry.AliasWatchesValid = false;
     const uint32_t ImgPtr = ReadDescriptorWord(Data, SurfaceOffset::Image);
     const uint32_t FirstSlice = ReadDescriptorWord(Data, TextureOffset::ViewFirstSlice);
     const uint64_t EffDepthRev = S.EffectiveDepthRevision();
@@ -47,9 +83,9 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
             if (!TextureViewMatches(DepthIt->first, Data)) continue;
             auto& D = const_cast<DepthTarget&>(DepthIt->second);
             FlushPendingDepthClear(D);
-            if (const auto CIt = S.CbMap.find(DepthIt->first);
-                CIt != S.CbMap.end() && CIt->second.Img.ContentGeneration > D.Img.ContentGeneration) {
-                continue;
+            if (const auto CIt = S.CbMap.find(DepthIt->first); CIt != S.CbMap.end()) {
+                WatchAliasColorTarget(Entry, CIt->second);
+                if (CIt->second.Img.ContentGeneration > D.Img.ContentGeneration) continue;
             }
             TexObject* Sampled = &D.Tex;
             if (Target == TexTarget::Texture2DArray) {
@@ -64,6 +100,8 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
             }
             Sampled->Swizzle = Word4;
             BindUnit(Slot, Sampled);
+            WatchAliasDepthTarget(Entry, D);
+            Entry.AliasWatchesValid = true;
             return true;
         }
     }
@@ -94,6 +132,8 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
                 FlushPendingColorClear(Cb);
                 Cb.Tex.Swizzle = Word4;
                 BindUnit(Slot, &Cb.Tex);
+                WatchAliasColorTarget(Entry, Cb);
+                Entry.AliasWatchesValid = true;
                 return true;
             }
             const bool Src32 = (Key[1] == 0x122u || Key[1] == 0x322u || Key[1] == 0x823u);
@@ -117,6 +157,8 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
                     View.Swizzle = Word4;
                 }
                 BindUnit(Slot, &View);
+                WatchAliasColorTarget(Entry, Cb);
+                Entry.AliasWatchesValid = true;
                 return true;
             }
         }

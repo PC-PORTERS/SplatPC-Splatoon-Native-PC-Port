@@ -7,6 +7,9 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
 
 namespace SplatPortEngine::Utils::Detail {
 
@@ -122,6 +125,29 @@ uint64_t HashBytes(const void* Data, size_t Bytes) {
     uint64_t L2 = 0;
     uint64_t L3 = XxHash64InitLane3;
     size_t Pos = 0;
+#if defined(__AVX2__)
+    if (Bytes >= 64) {
+        const __m256i K0 = _mm256_set1_epi64x(0x9E3779B1u);
+        const __m256i K1 = _mm256_set1_epi64x(0x85EBCA77u);
+        __m256i V0 = _mm256_set_epi64x(L3, L2, L1, L0);
+        __m256i V1 = _mm256_set_epi64x(L0 ^ 0x94D049BB133111EBull, L1 ^ 0xBF58476D1CE4E5B9ull, L2 ^ GoldenRatio64,
+                                       L3 ^ Fnv1a64Prime);
+        for (; Pos + 64 <= Bytes; Pos += 64) {
+            const __m256i X0 = _mm256_xor_si256(V0, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(Ptr + Pos)));
+            const __m256i X1 =
+                _mm256_xor_si256(V1, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(Ptr + Pos + 32)));
+            V0 = _mm256_add_epi64(_mm256_mul_epu32(X0, K0), _mm256_mul_epu32(_mm256_srli_epi64(X0, 32), K1));
+            V1 = _mm256_add_epi64(_mm256_mul_epu32(X1, K1), _mm256_mul_epu32(_mm256_srli_epi64(X1, 32), K0));
+        }
+        const __m256i Combined = _mm256_xor_si256(V0, _mm256_slli_epi64(V1, 1) ^ _mm256_srli_epi64(V1, 7));
+        alignas(32) uint64_t Lanes[4]{};
+        _mm256_storeu_si256(reinterpret_cast<__m256i*>(Lanes), Combined);
+        L0 = Lanes[0];
+        L1 = Lanes[1];
+        L2 = Lanes[2];
+        L3 = Lanes[3];
+    }
+#endif
     for (; Pos + 32 <= Bytes; Pos += 32) {
         uint64_t A = 0;
         uint64_t B = 0;

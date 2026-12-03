@@ -1,4 +1,5 @@
 #include "Gx2/RenderApi.hpp"
+#include "Gx2/Perf.hpp"
 #include "Gx2/Detile.hpp"
 #include "Gx2/Surface.hpp"
 #include "Gx2/SurfaceLayout.hpp"
@@ -17,6 +18,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_t* Data, TexTarget Target, uint32_t Dim,
                                  uint32_t W, uint32_t H, uint32_t SurfaceLayers, uint32_t Layers, uint32_t MipLevels,
                                  uint32_t Fmt, uint32_t FirstSlice, uint32_t ImgPtr, uint32_t ImgSz) {
+    PerfScope Scope(PerfSlot::TexUpload);
     const auto Vf = GetVkFormat(Fmt);
     const uint8_t* Pixels = MemoryAccessible(Mem, ImgPtr, ImgSz ? ImgSz : 1u) ? (Mem + ImgPtr) : nullptr;
     const bool StorageOk = (!Vf.Compressed || Pixels) && (Target != TexTarget::TextureCubeArray || Layers % 6u == 0u);

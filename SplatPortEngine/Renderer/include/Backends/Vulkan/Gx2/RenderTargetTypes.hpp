@@ -44,6 +44,13 @@ struct DepthTarget {
     uint32_t PendingClearStencil{0};
 };
 
+struct AliasWatch {
+    const ::SplatPortEngine::Renderer::Vulkan::Image* Img{nullptr};
+    const bool* PendingA{nullptr};
+    const bool* PendingB{nullptr};
+    uint64_t Gen{0};
+};
+
 struct TextureEntry {
     ::SplatPortEngine::Renderer::Vulkan::Image Img{};
     TexObject Tex{};
@@ -62,6 +69,8 @@ struct TextureEntry {
 
     std::map<uint32_t, uint64_t> CopiedSources;
     std::vector<ColorTarget*> AliasSliceColors;
+    std::vector<AliasWatch> AliasWatches;
+    bool AliasWatchesValid{false};
     uint64_t CopiedDestination{0};
     std::vector<const std::map<ColorImageKey, ColorTarget>::value_type*> ColorCandidates;
     std::vector<const std::map<ColorImageKey, DepthTarget>::value_type*> DepthCandidates;

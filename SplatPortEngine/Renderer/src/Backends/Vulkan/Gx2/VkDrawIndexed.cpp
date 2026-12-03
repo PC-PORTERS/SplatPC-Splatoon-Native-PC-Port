@@ -2,6 +2,7 @@
 #include "Gx2/Attrib.hpp"
 #include "Gx2/Perf.hpp"
 #include "Gx2/WriteWatch.hpp"
+#include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
@@ -37,6 +38,7 @@ struct CachedIndices {
     uint64_t Written{0};
     uint64_t Hash{0};
     uint64_t Epoch{0};
+    uint64_t InvalidateStamp{0};
     uint64_t ReservedSerial{0};
 };
 
@@ -51,6 +53,7 @@ std::array<IdxMruSlot, 16> Mru{};
 IndexSpanKey LastKey{};
 CachedIndices* LastEntry{nullptr};
 uint64_t Chunk{0};
+Internal::BlockInvalidationTable Invalidations;
 } // namespace IndexDetail
 
 void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t IdxGuestAddr, uint32_t FirstVertex,
@@ -85,6 +88,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
 
     Internal::IndexStream Stream{};
     Stream.Indexed = true;
+    PerfScope IndexScope(PerfSlot::Index);
     if (Direct) {
         namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
         Stream.Count = Count;
@@ -108,19 +112,21 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
             IndexDetail::Mru[MruIdx] = {Key, Cached};
         }
         const bool Untracked = (Written == WriteUntracked);
+        const uint64_t Stamp = IndexDetail::Invalidations.QueryStamp(IdxGuestAddr, IdxBytes);
         bool HasHash = false;
         uint64_t Hash = 0;
         bool Hit = false;
         if (Cached && (Cached->ReservedSerial == Serial || Vk::KeepUploadSpanAlive(Cached->Span))) {
             if (!Untracked) {
-                Hit = (Written <= Cached->Written);
-            } else if (Cached->Epoch == Epoch) {
+                Hit = (Written <= Cached->Written && Cached->InvalidateStamp == Stamp);
+            } else if (Cached->Epoch == Epoch && Cached->InvalidateStamp == Stamp) {
                 Hit = true;
             } else {
                 Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes);
                 HasHash = true;
                 if (Hash == Cached->Hash) {
                     Cached->Epoch = Epoch;
+                    Cached->InvalidateStamp = Stamp;
                     Hit = true;
                 }
             }
@@ -148,12 +154,13 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
                 }
                 if (!Cached) Cached = &IndexDetail::Spans[Key];
                 if (Untracked && !HasHash) Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes);
-                *Cached = {Stream.Span, Written, Hash, Epoch, Serial};
+                *Cached = {Stream.Span, Written, Hash, Epoch, Stamp, Serial};
                 IndexDetail::LastKey = Key;
                 IndexDetail::LastEntry = Cached;
                 IndexDetail::Mru[MruIdx] = {Key, Cached};
             }
         }
+        IndexScope.Stop();
         IssueDrawProgram(Internal::ResolveActiveProgram(Mem), Mem, PrimType, Count, FirstVertex, Stream);
         return;
     }
@@ -169,6 +176,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
     if (!Stream.Span.Data) return;
     RecordPerfBytes(PerfBytes::Index, Expanded.size() * 4u);
     std::memcpy(Stream.Span.Data, Expanded.data(), Expanded.size() * 4u);
+    IndexScope.Stop();
     IssueDrawProgram(Internal::ResolveActiveProgram(Mem), Mem, PrimType, Stream.Count, FirstVertex, Stream);
 }
 
@@ -178,18 +186,12 @@ void ResetIndexedCache() {
     IndexDetail::LastKey = {};
     IndexDetail::LastEntry = nullptr;
     IndexDetail::Chunk = 0;
+    IndexDetail::Invalidations.Reset();
 }
 
 namespace Internal {
 void InvalidateIndexCache(uint32_t Addr, uint32_t Size) {
-    if (!Addr || !Size) return;
-    const uint64_t Start = Addr;
-    const uint64_t End = (Size == 0xFFFFFFFFu) ? UINT64_MAX : (uint64_t(Addr) + Size);
-    for (auto& [Key, Entry] : IndexDetail::Spans) {
-        const uint64_t EntryStart = Key.Range >> 32;
-        const uint64_t EntryEnd = EntryStart + uint32_t(Key.Range);
-        if (EntryStart < End && EntryEnd > Start) Entry.Epoch = 0;
-    }
+    IndexDetail::Invalidations.Invalidate(Addr, Size);
 }
 } // namespace Internal
 

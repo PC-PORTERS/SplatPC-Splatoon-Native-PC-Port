@@ -1,6 +1,7 @@
 #include "Gx2/Perf.hpp"
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/WriteWatch.hpp"
+#include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
@@ -33,6 +34,7 @@ struct CachedVertexBuffer {
     uint64_t Written{0};
     uint64_t Hash{0};
     uint64_t Epoch{0};
+    uint64_t InvalidateStamp{0};
     uint64_t LastUse{0};
     uint64_t LastSerial{0};
     bool Valid{false};
@@ -52,6 +54,7 @@ std::array<VboMruSlot, 64> Mru{};
 VertexKey LastKey{};
 CachedVertexBuffer* LastEntry{nullptr};
 uint64_t VertexClock{0};
+BlockInvalidationTable Invalidations;
 } // namespace VertexCacheDetail
 
 VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Written, uint32_t Stride) {
@@ -78,23 +81,25 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
 
     const bool Untracked = (Written == WriteUntracked);
     const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
+    const uint64_t Stamp = VertexCacheDetail::Invalidations.QueryStamp(Addr, Size);
     bool Hit = false;
     bool HasHash = false;
     uint64_t Content = 0;
     if (B.Valid && ((B.UsesSpan && B.Span.Size >= StorageSize) || (!B.UsesSpan && B.Buf.Size >= StorageSize))) {
         if (Untracked) {
-            if (B.Epoch == Epoch) {
+            if (B.Epoch == Epoch && B.InvalidateStamp == Stamp) {
                 Hit = true;
             } else {
                 Content = Utils::HashBytes(Mem + Addr, Size);
                 HasHash = true;
                 if (Content == B.Hash) {
                     B.Epoch = Epoch;
+                    B.InvalidateStamp = Stamp;
                     Hit = true;
                 }
             }
         } else {
-            Hit = Written <= B.Written;
+            Hit = Written <= B.Written && B.InvalidateStamp == Stamp;
         }
     }
     if (Hit && B.UsesSpan && !Vk::KeepUploadSpanAlive(B.Span)) Hit = false;
@@ -144,6 +149,7 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
     }
     B.Valid = true;
     B.Written = Written;
+    B.InvalidateStamp = Stamp;
     if (Untracked) {
         B.Hash = Content;
         B.Epoch = Epoch;
@@ -153,13 +159,7 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
 }
 
 void InvalidateVertexCache(uint32_t Addr, uint32_t Size) {
-    if (!Addr || !Size) return;
-    const uint64_t Start = Addr;
-    const uint64_t End = (Size == 0xFFFFFFFFu) ? UINT64_MAX : (uint64_t(Addr) + Size);
-    for (auto& [Key, Entry] : VertexCacheDetail::Buffers) {
-        const uint64_t EntryEnd = uint64_t(Key.Addr) + Key.Size;
-        if (uint64_t(Key.Addr) < End && EntryEnd > Start) Entry.Epoch = 0;
-    }
+    VertexCacheDetail::Invalidations.Invalidate(Addr, Size);
 }
 
 void ResetVertexBufferCache() {
@@ -168,6 +168,7 @@ void ResetVertexBufferCache() {
     VertexCacheDetail::Mru.fill({});
     VertexCacheDetail::LastKey = {};
     VertexCacheDetail::LastEntry = nullptr;
+    VertexCacheDetail::Invalidations.Reset();
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

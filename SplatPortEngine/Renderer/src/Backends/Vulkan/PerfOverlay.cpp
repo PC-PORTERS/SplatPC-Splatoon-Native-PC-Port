@@ -142,12 +142,12 @@ void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t H
         ImGui::Separator();
         ImGui::TextUnformatted("CPU consumers (last frame)");
         static const Gx2::PerfSlot Slots[] = {
-            Gx2::PerfSlot::RenderBusy,    Gx2::PerfSlot::Draw,       Gx2::PerfSlot::Vertex,
-            Gx2::PerfSlot::Index,         Gx2::PerfSlot::Texture,    Gx2::PerfSlot::TexUpload,
-            Gx2::PerfSlot::TexHash,       Gx2::PerfSlot::ShaderKey,  Gx2::PerfSlot::Uniform,
-            Gx2::PerfSlot::DisplayList,   Gx2::PerfSlot::SubmitWait, Gx2::PerfSlot::Present,
-            Gx2::PerfSlot::Pipeline,      Gx2::PerfSlot::Stage,      Gx2::PerfSlot::AudioMix,
-            Gx2::PerfSlot::AudioCallbacks};
+            Gx2::PerfSlot::RenderBusy, Gx2::PerfSlot::Draw,       Gx2::PerfSlot::Shader,
+            Gx2::PerfSlot::ShaderKey,  Gx2::PerfSlot::Vertex,     Gx2::PerfSlot::Index,
+            Gx2::PerfSlot::Uniform,    Gx2::PerfSlot::Texture,    Gx2::PerfSlot::TexUpload,
+            Gx2::PerfSlot::TexHash,    Gx2::PerfSlot::Invalidate, Gx2::PerfSlot::DisplayList,
+            Gx2::PerfSlot::SubmitWait, Gx2::PerfSlot::Present,    Gx2::PerfSlot::Pipeline,
+            Gx2::PerfSlot::Stage,      Gx2::PerfSlot::AudioMix,   Gx2::PerfSlot::AudioCallbacks};
         for (const auto Slot : Slots) {
             const double Ms = SlotLastMs(Slot);
             if ((Slot == Gx2::PerfSlot::AudioMix || Slot == Gx2::PerfSlot::AudioCallbacks) && Ms < 0.01) continue;

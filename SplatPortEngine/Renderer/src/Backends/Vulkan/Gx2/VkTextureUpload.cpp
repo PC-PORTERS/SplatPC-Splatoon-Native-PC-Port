@@ -13,6 +13,7 @@
 #include <cstring>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
+bool CopyColorViewSlice(ColorTarget& Src, ::SplatPortEngine::Renderer::Vulkan::Image& Dst, const VkImageCopy& Region);
 bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* Data, TexTarget Target, uint32_t W,
                                uint32_t H, uint32_t Layers, uint32_t MipLevels, uint32_t Fmt, uint32_t Word4);
 void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_t* Data, TexTarget Target, uint32_t Dim,
@@ -21,37 +22,6 @@ void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal
 
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
-
-static bool CopyColorViewSlice(ColorTarget& Src, ::SplatPortEngine::Renderer::Vulkan::Image& Dst,
-                               const VkImageCopy& Region) {
-    ::SplatPortEngine::Renderer::Vulkan::Image Resized{};
-    ::SplatPortEngine::Renderer::Vulkan::Image* Img = &Src.Img;
-    if (Img->Desc.Width != Src.Width || Img->Desc.Height != Src.Height) {
-        if (!::SplatPortEngine::Renderer::Vulkan::FormatSupports(Img->Desc.Format, VK_FORMAT_FEATURE_BLIT_SRC_BIT |
-                                                                                       VK_FORMAT_FEATURE_BLIT_DST_BIT))
-            return false;
-        ::SplatPortEngine::Renderer::Vulkan::ImageDesc Desc{};
-        Desc.Width = Src.Width;
-        Desc.Height = Src.Height;
-        Desc.Format = Img->Desc.Format;
-        Desc.Usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        if (!::SplatPortEngine::Renderer::Vulkan::CreateImage(Resized, Desc)) return false;
-        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
-        VkImageBlit Blit{};
-        Blit.srcSubresource = Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        Blit.srcOffsets[1] = {int32_t(Img->Desc.Width), int32_t(Img->Desc.Height), 1};
-        Blit.dstOffsets[1] = {int32_t(Src.Width), int32_t(Src.Height), 1};
-        vkCmdBlitImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Img->Handle, VK_IMAGE_LAYOUT_GENERAL,
-                       Resized.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Blit, VK_FILTER_NEAREST);
-        ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Resized);
-        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
-        Img = &Resized;
-    }
-    vkCmdCopyImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Img->Handle, VK_IMAGE_LAYOUT_GENERAL,
-                   Dst.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
-    if (Resized.Handle) ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Resized);
-    return true;
-}
 
 static TextureEntry& LookupOrCreateTexEntry(uint8_t* Mem, const uint8_t* Data, uint32_t Slot) {
     auto& S = Internal::State();
@@ -78,6 +48,27 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
     auto& S = Internal::State();
     if (!TexAddr || !::SplatPortEngine::Renderer::Vulkan::IsDeviceReady() || Slot >= S.BoundTextures.size()) return;
     const auto* Data = Descriptor ? Descriptor : (Mem + TexAddr);
+    auto Word4For = [](const uint8_t* D) {
+        uint32_t W4 = Internal::ReadDescriptorWord(D, 0x90u);
+        if (W4 == 0u) {
+            const uint32_t Comp = Internal::ReadDescriptorWord(D, TextureOffset::CompMap);
+            const uint32_t Encoded = Comp ? Comp : 0x00010203u;
+            W4 = 0x8000u;
+            for (unsigned C = 0; C < 4u; ++C) W4 |= ((Encoded >> (24u - C * 8u)) & 7u) << (16u + C * 3u);
+        }
+        return W4;
+    };
+    const uint32_t Word4 = Word4For(Data);
+    if (!Descriptor && !Internal::HasPendingStreamouts() && S.BoundTextures[Slot].Address == TexAddr &&
+        S.TextureEntries[Slot].Entry && S.TextureEntries[Slot].Entry->Img.Handle &&
+        S.TextureEntries[Slot].Entry->Tex.CompleteStorage &&
+        std::memcmp(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28) == 0 &&
+        std::any_of(S.Units[Slot].begin(), S.Units[Slot].end(), [](const TexObject* P) { return P != nullptr; })) {
+        ExtractTextureRegisters(S.Regs.data(), Data, Slot);
+        S.TextureEntries[Slot].Entry->Tex.Swizzle = Word4;
+        Internal::RefreshBoundRenderTexture(Slot, Mem);
+        return;
+    }
     if (Internal::HasPendingStreamouts()) {
         Internal::FlushStreamoutsIfOverlaps(Mem, Internal::ReadDescriptorWord(Data, SurfaceOffset::Image),
                                             Internal::ReadDescriptorWord(Data, SurfaceOffset::ImageSize));
@@ -87,13 +78,6 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
     S.BoundAliasMemoEntries[Slot] = {};
     S.BoundTextures[Slot].Address = TexAddr;
     std::memcpy(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28);
-    uint32_t Word4 = Internal::ReadDescriptorWord(Data, 0x90u);
-    if (Word4 == 0u) {
-        const uint32_t Comp = Internal::ReadDescriptorWord(Data, TextureOffset::CompMap);
-        const uint32_t Encoded = Comp ? Comp : 0x00010203u;
-        Word4 = 0x8000u;
-        for (unsigned C = 0; C < 4u; ++C) Word4 |= ((Encoded >> (24u - C * 8u)) & 7u) << (16u + C * 3u);
-    }
     ExtractTextureRegisters(S.Regs.data(), Data, Slot);
 
     auto& Entry = LookupOrCreateTexEntry(Mem, Data, Slot);
@@ -205,6 +189,7 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
             }
             auto& Cb = const_cast<ColorTarget&>(It->second);
             Internal::FlushPendingColorClear(Cb);
+            Internal::WatchAliasColorTarget(Entry, Cb);
             if (Entry.Img.Desc.Type != VK_IMAGE_TYPE_3D && Key[5] == 0u) {
                 const uint32_t SliceIdx = Key[6] - FirstSlice;
                 if (SliceIdx >= Entry.AliasSliceColors.size()) Entry.AliasSliceColors.resize(SliceIdx + 1u, nullptr);
@@ -216,19 +201,23 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
             Internal::EndRendering();
             ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
             const bool Is3d = (Entry.Img.Desc.Type == VK_IMAGE_TYPE_3D);
-            VkImageCopy Region{};
-            Region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            Region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, Key[5], Is3d ? 0u : (Key[6] - FirstSlice), 1};
-            Region.dstOffset = {0, 0, Is3d ? int32_t(Key[6] - FirstSlice) : 0};
-            Region.extent = {std::min(Cb.Width, std::max(1u, W >> Key[5])),
-                             std::min(Cb.Height, std::max(1u, H >> Key[5])), 1};
-            if (CopyColorViewSlice(Cb, Entry.Img, Region)) {
+            const VkImageCopy Region{
+                {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                {0, 0, 0},
+                {VK_IMAGE_ASPECT_COLOR_BIT, Key[5], Is3d ? 0u : (Key[6] - FirstSlice), 1},
+                {0, 0, Is3d ? int32_t(Key[6] - FirstSlice) : 0},
+                {std::min(Cb.Width, std::max(1u, W >> Key[5])), std::min(Cb.Height, std::max(1u, H >> Key[5])), 1}};
+            if (Internal::CopyColorViewSlice(Cb, Entry.Img, Region)) {
                 ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Entry.Img);
                 Entry.CopiedDestination = Entry.Img.ContentGeneration;
                 Entry.CopiedSources[Cb.Id] = Cb.Img.ContentGeneration;
+                Internal::WatchAliasColorTarget(Entry, Cb);
                 Copied = true;
             }
         }
+        Entry.AliasWatchesValid = true;
+    } else if (Entry.Img.Handle) {
+        Entry.AliasWatchesValid = true;
     }
     if (!Entry.Img.Handle || !Entry.Tex.ImagePtr || !Entry.Tex.CompleteStorage) {
         S.Units[Slot].fill(nullptr);

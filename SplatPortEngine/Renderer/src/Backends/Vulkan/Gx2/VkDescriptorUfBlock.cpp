@@ -1,4 +1,5 @@
 #include "Gx2/RenderApi.hpp"
+#include "Gx2/Perf.hpp"
 #include "Gx2/FrameInterp.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 
@@ -11,6 +12,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan BuildAndUploadProgramUfBlock(uint8_t* Mem, Program& Prog,
                                                                              unsigned Stage, VkDeviceSize Align) {
+    PerfScope Scope(PerfSlot::Uniform);
     auto& S = State();
     const auto& Info = Prog.Info[Stage];
     const auto& Vk = Info.Vk;

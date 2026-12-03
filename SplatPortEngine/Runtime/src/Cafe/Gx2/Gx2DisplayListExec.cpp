@@ -149,12 +149,11 @@ void EndOpenDisplayList(CPUState* Cpu) {
     const bool Reuse = Hashable && TryReuseContent(Hash, Candidate, ReuseId) && EqualCommands(*Candidate, B.Commands);
     std::shared_ptr<std::vector<RecordedCommand>> Owned;
     SharedBaked Baked;
-    std::vector<RecordedCommand> ScannedCommands;
     if (!Reuse) {
-        ScannedCommands = B.Commands;
         Owned = std::make_shared<std::vector<RecordedCommand>>(std::move(B.Commands));
         Baked = BakeCommandList(*Owned, HotCommands, DrawIndexedFn, DrawIndexed2Fn, DrawExFn);
     }
+    const SharedCommands ScanSource = Owned;
     const uint32_t Buffer = B.Buffer, Capacity = B.Capacity;
     B.Active = false;
     B.Buffer = B.Capacity = 0u;
@@ -164,7 +163,7 @@ void EndOpenDisplayList(CPUState* Cpu) {
     const bool Tagged = Capacity >= 12u && MemoryAccessible(Cpu->mem, Buffer, 12u);
     const uint32_t Id =
         PublishRecording(Cpu->mem, Buffer, Tagged, Reuse, ReuseId, Hash, std::move(Owned), std::move(Baked));
-    if (!Reuse) ScanAndStoreListQueries(Id, ScannedCommands);
+    if (ScanSource) ScanAndStoreListQueries(Id, *ScanSource);
     if (Tagged) {
         Write32(Cpu->mem, Buffer, DlTagNop);
         Write32(Cpu->mem, Buffer + 4u, DlTagMagic);

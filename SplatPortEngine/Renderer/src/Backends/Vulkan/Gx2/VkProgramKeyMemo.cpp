@@ -1,6 +1,8 @@
+#include "Gx2/Perf.hpp"
 #include "Gx2/ShaderKey.hpp"
 #include "Gx2/ShaderKeyCompute.hpp"
 #include "Gx2/WriteWatch.hpp"
+#include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 
 #include <algorithm>
@@ -39,13 +41,16 @@ struct ExactKeyMemoEntry {
     uint64_t VsWritten{WriteUntracked};
     uint64_t PsWritten{WriteUntracked};
     uint64_t WatchBatch{0};
+    uint64_t VerifiedEpoch{0};
+    uint64_t ShaderStamp{0};
     uint64_t ExactKey{0};
     bool Valid{false};
 };
 
 std::array<ProgMruEntry, 64> ProgMru{};
-std::array<ExactKeyMemoEntry, 256> Memos{};
+std::array<ExactKeyMemoEntry, 2048> Memos{};
 ExactKeyMemoEntry* LastMemo{nullptr};
+BlockInvalidationTable ShaderInvalidations;
 
 size_t MemoSlotIndex(uint32_t VsAddr, uint32_t PsAddr, uint32_t Attribs, uint32_t Rect, uint32_t Points) {
     uint32_t H = VsAddr * 2654435761u ^ PsAddr * 2246822519u ^ (Attribs << 7) ^ (Rect << 11) ^ (Points << 13);
@@ -80,21 +85,32 @@ bool RegistersMatch(const ExactKeyMemoEntry& M, const RenderState& S) {
     return true;
 }
 
-bool MemoMatches(const ExactKeyMemoEntry& M, const RenderState& S, const uint8_t* Mem, uint32_t VsAddr, uint32_t VsSize,
+bool MemoMatches(ExactKeyMemoEntry& M, const RenderState& S, const uint8_t* Mem, uint32_t VsAddr, uint32_t VsSize,
                  uint32_t PsAddr, uint32_t PsSize, uint64_t FetchRev, uint32_t Rect, uint32_t Points,
-                 uint64_t VsWritten, uint64_t PsWritten, uint64_t Batch) {
+                 uint64_t VsWritten, uint64_t PsWritten, uint64_t Batch, uint64_t Epoch, uint64_t Stamp) {
     if (!M.Valid || M.Mem != Mem || M.VsAddr != VsAddr || M.VsSize != VsSize || M.PsAddr != PsAddr ||
         M.PsSize != PsSize || M.Rect != Rect || M.Points != Points || M.CurVsAttribs != S.CurVsAttribs ||
         M.FetchRev != FetchRev) {
         return false;
     }
     if (!RegistersMatch(M, S)) return false;
-    if (Batch != 0u && Batch == M.WatchBatch && VsWritten == M.VsWritten && PsWritten == M.PsWritten) {
+    const bool Untracked = (VsWritten == WriteUntracked || PsWritten == WriteUntracked);
+    if (M.ShaderStamp == Stamp &&
+        ((Untracked && M.VerifiedEpoch == Epoch) || (!Untracked && Batch != 0u && Batch == M.WatchBatch &&
+                                                     VsWritten == M.VsWritten && PsWritten == M.PsWritten))) {
         return true;
     }
-    return M.VsBytes.size() == VsSize && M.PsBytes.size() == PsSize &&
-           std::memcmp(M.VsBytes.data(), Mem + VsAddr, VsSize) == 0 &&
-           std::memcmp(M.PsBytes.data(), Mem + PsAddr, PsSize) == 0;
+    if (M.VsBytes.size() != VsSize || M.PsBytes.size() != PsSize ||
+        std::memcmp(M.VsBytes.data(), Mem + VsAddr, VsSize) != 0 ||
+        std::memcmp(M.PsBytes.data(), Mem + PsAddr, PsSize) != 0) {
+        return false;
+    }
+    M.ShaderStamp = Stamp;
+    M.VerifiedEpoch = Epoch;
+    M.WatchBatch = Batch;
+    M.VsWritten = VsWritten;
+    M.PsWritten = PsWritten;
+    return true;
 }
 
 } // namespace ProgramMemoDetail
@@ -106,17 +122,20 @@ Program* TryResolveProgramMemo(const RenderState& S, uint8_t* Mem, uint32_t VsAd
     const uint64_t VsWritten = Checks[0].Generation;
     const uint64_t PsWritten = Checks[1].Generation;
     const uint64_t Batch = WriteWatchBatchId();
+    const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
+    const uint64_t Stamp = ProgramMemoDetail::ShaderInvalidations.QueryStamp(VsAddr, VsSize) ^
+                           (ProgramMemoDetail::ShaderInvalidations.QueryStamp(PsAddr, PsSize) * 0x9E3779B97F4A7C15ull);
 
     ProgramMemoDetail::ExactKeyMemoEntry* Slot = nullptr;
     if (ProgramMemoDetail::LastMemo &&
         ProgramMemoDetail::MemoMatches(*ProgramMemoDetail::LastMemo, S, Mem, VsAddr, VsSize, PsAddr, PsSize, FetchRev,
-                                       Rect, Points, VsWritten, PsWritten, Batch)) {
+                                       Rect, Points, VsWritten, PsWritten, Batch, Epoch, Stamp)) {
         Slot = ProgramMemoDetail::LastMemo;
     } else {
         auto& Cand =
             ProgramMemoDetail::Memos[ProgramMemoDetail::MemoSlotIndex(VsAddr, PsAddr, S.CurVsAttribs, Rect, Points)];
         if (ProgramMemoDetail::MemoMatches(Cand, S, Mem, VsAddr, VsSize, PsAddr, PsSize, FetchRev, Rect, Points,
-                                           VsWritten, PsWritten, Batch)) {
+                                           VsWritten, PsWritten, Batch, Epoch, Stamp)) {
             Slot = &Cand;
             ProgramMemoDetail::LastMemo = Slot;
         }
@@ -184,15 +203,23 @@ void RecordProgramMemo(const RenderState& S, const uint8_t* Mem, uint32_t VsAddr
     M.VsWritten = Checks[0].Generation;
     M.PsWritten = Checks[1].Generation;
     M.WatchBatch = WriteWatchBatchId();
+    M.VerifiedEpoch = FrameEpoch.load(std::memory_order_relaxed);
+    M.ShaderStamp = ProgramMemoDetail::ShaderInvalidations.QueryStamp(VsAddr, VsSize) ^
+                    (ProgramMemoDetail::ShaderInvalidations.QueryStamp(PsAddr, PsSize) * 0x9E3779B97F4A7C15ull);
     M.ExactKey = Keys.ExactKey;
     M.Valid = true;
     ProgramMemoDetail::LastMemo = &M;
+}
+
+void InvalidateShaderCache(uint32_t Addr, uint32_t Size) {
+    ProgramMemoDetail::ShaderInvalidations.Invalidate(Addr, Size);
 }
 
 void ResetProgramKeyMemo() {
     ProgramMemoDetail::ProgMru.fill({});
     for (auto& M : ProgramMemoDetail::Memos) M = {};
     ProgramMemoDetail::LastMemo = nullptr;
+    ProgramMemoDetail::ShaderInvalidations.Reset();
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

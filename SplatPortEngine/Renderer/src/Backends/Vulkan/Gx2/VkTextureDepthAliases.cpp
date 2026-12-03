@@ -24,9 +24,11 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
     };
 
     DepthTarget* Source = nullptr;
-    for (const auto& [Key, DConst] : S.DepthMap) {
-        if (Key[0] == ImgPtr && Matches(Key)) {
-            Source = const_cast<DepthTarget*>(&DConst);
+    ColorImageKey Low{};
+    Low[0] = ImgPtr;
+    for (auto It = S.DepthMap.lower_bound(Low); It != S.DepthMap.end() && It->first[0] == ImgPtr; ++It) {
+        if (Matches(It->first)) {
+            Source = const_cast<DepthTarget*>(&It->second);
             break;
         }
     }
@@ -54,10 +56,13 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
         Entry.Tex.Params.BaseLevel + std::min(ViewMips, MipLevels - Entry.Tex.Params.BaseLevel) - 1u;
     BindUnit(Slot, &Entry.Tex);
 
-    for (const auto& [Key, DConst] : S.DepthMap) {
-        if (Key[0] != ImgPtr || !Matches(Key) || DConst.Format != Source->Format) continue;
+    for (auto It = S.DepthMap.lower_bound(Low); It != S.DepthMap.end() && It->first[0] == ImgPtr; ++It) {
+        const auto& Key = It->first;
+        const auto& DConst = It->second;
+        if (!Matches(Key) || DConst.Format != Source->Format) continue;
         auto& D = const_cast<DepthTarget&>(DConst);
         FlushPendingDepthClear(D);
+        WatchAliasDepthTarget(Entry, D);
         if (Entry.CopiedDestination != Entry.Img.ContentGeneration) {
             Entry.CopiedSources.clear();
             Entry.CopiedDestination = Entry.Img.ContentGeneration;
@@ -89,7 +94,9 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
         ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Entry.Img);
         Entry.CopiedDestination = Entry.Img.ContentGeneration;
         Entry.CopiedSources[D.Id] = D.Img.ContentGeneration;
+        WatchAliasDepthTarget(Entry, D);
     }
+    Entry.AliasWatchesValid = true;
     return true;
 }
 

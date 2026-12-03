@@ -30,6 +30,7 @@ void ResetZeroUboCache() {
 }
 
 bool StageBuildUniformsAndTextures(uint8_t* Mem, Program& Prog, unsigned Stage, StageDescriptors& D) {
+    PerfScope Scope(PerfSlot::Stage);
     auto& S = State();
     const auto& Info = Prog.Info[Stage];
     const auto& Vk = Info.Vk;

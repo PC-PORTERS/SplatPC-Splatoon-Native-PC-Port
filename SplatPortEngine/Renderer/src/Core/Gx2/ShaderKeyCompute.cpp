@@ -1,4 +1,5 @@
 #include "Gx2/ShaderKeyCompute.hpp"
+#include "Gx2/Perf.hpp"
 #include "Gx2/Attrib.hpp"
 #include "Gx2/ShaderKey.hpp"
 #include "Standalone.h"
@@ -67,6 +68,7 @@ R700TranslationReads ScanShaderReads(const uint8_t* Data, uint32_t Size, bool Is
 ShaderProgramKeys ComputeShaderKeys(std::span<const uint8_t> VsBc, std::span<const uint8_t> PsBc,
                                     std::span<const uint32_t> Regs, std::span<const R700FetchAttribute> Attributes,
                                     uint32_t NumAttribs, uint32_t Rect, uint32_t Points) {
+    PerfScope Scope(PerfSlot::ShaderKey);
     ShaderProgramKeys Out;
     std::array<uint32_t, ExactKeyRegisterCount> Words{};
     for (unsigned I = 0u; I < ExactKeyRegisterCount; ++I) Words[I] = Regs[ExactKeyRegisters[I]];

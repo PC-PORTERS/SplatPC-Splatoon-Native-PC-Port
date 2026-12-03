@@ -1,6 +1,7 @@
 #include "Gx2/Perf.hpp"
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/WriteWatch.hpp"
+#include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
@@ -34,6 +35,7 @@ struct CachedUboSpan {
     uint64_t ReservedSerial{0};
     uint64_t VerifiedBatch{0};
     uint64_t Epoch{0};
+    uint64_t InvalidateStamp{0};
     bool Valid{false};
 };
 
@@ -48,6 +50,7 @@ std::array<UboMruSlot, 64> Mru{};
 UniformSpanKey LastKey{};
 CachedUboSpan* LastEntry{nullptr};
 uint64_t Chunk{0};
+BlockInvalidationTable Invalidations;
 } // namespace UboCacheDetail
 
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadProgramUfBlock(Program& Prog, unsigned Stage, std::string& Block,
@@ -96,6 +99,7 @@ uint64_t Chunk{0};
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadGuestUniformBlock(uint8_t* Mem, uint32_t Addr, uint32_t Size,
                                                                         VkDeviceSize Bytes, VkDeviceSize Align,
                                                                         const uint8_t* OverrideSrc) {
+    PerfScope Scope(PerfSlot::Uniform);
     if (OverrideSrc) {
         const ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span =
             ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(Bytes, Align);
@@ -132,10 +136,11 @@ uint64_t Chunk{0};
     bool Unchanged = false;
     bool HasHash = false;
     uint64_t Hash = 0;
+    const uint64_t Stamp = UboCacheDetail::Invalidations.QueryStamp(Addr, Size);
     if (Cached && Cached->Valid) {
         if (!Untracked) {
-            Unchanged = (Written <= Cached->Written);
-        } else if (BatchId != 0u && Cached->VerifiedBatch == BatchId) {
+            Unchanged = (Written <= Cached->Written && Cached->InvalidateStamp == Stamp);
+        } else if (BatchId != 0u && Cached->VerifiedBatch == BatchId && Cached->InvalidateStamp == Stamp) {
             Unchanged = true;
             HasHash = true;
             Hash = Cached->Hash;
@@ -145,6 +150,7 @@ uint64_t Chunk{0};
             if (Hash == Cached->Hash) {
                 Unchanged = true;
                 Cached->VerifiedBatch = BatchId;
+                Cached->InvalidateStamp = Stamp;
             }
         }
         if (Unchanged && (Cached->ReservedSerial == Serial || Vk::KeepUploadSpanAlive(Cached->Span))) {
@@ -180,6 +186,7 @@ uint64_t Chunk{0};
         Cached->ReservedSerial = Serial;
         Cached->VerifiedBatch = BatchId;
         Cached->Epoch = Epoch;
+        Cached->InvalidateStamp = Stamp;
         Cached->Valid = true;
         UboCacheDetail::LastKey = Key;
         UboCacheDetail::LastEntry = Cached;
@@ -189,16 +196,7 @@ uint64_t Chunk{0};
 }
 
 void InvalidateUniformCache(uint32_t Addr, uint32_t Size) {
-    if (!Addr || !Size) return;
-    const uint64_t Start = Addr;
-    const uint64_t End = (Size == 0xFFFFFFFFu) ? UINT64_MAX : (uint64_t(Addr) + Size);
-    for (auto& [Key, Entry] : UboCacheDetail::Spans) {
-        const uint64_t EntryEnd = uint64_t(Key.Addr) + Key.Size;
-        if (uint64_t(Key.Addr) < End && EntryEnd > Start) {
-            Entry.VerifiedBatch = 0;
-            Entry.Epoch = 0;
-        }
-    }
+    UboCacheDetail::Invalidations.Invalidate(Addr, Size);
 }
 
 void ResetUniformSpanCache() {
@@ -207,6 +205,7 @@ void ResetUniformSpanCache() {
     UboCacheDetail::LastKey = {};
     UboCacheDetail::LastEntry = nullptr;
     UboCacheDetail::Chunk = 0;
+    UboCacheDetail::Invalidations.Reset();
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

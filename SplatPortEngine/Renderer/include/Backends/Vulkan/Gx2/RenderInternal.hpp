@@ -46,7 +46,27 @@ struct VboSlice {
 VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Written, uint32_t Stride);
 void InvalidateVertexCache(uint32_t Addr, uint32_t Size);
 void InvalidateIndexCache(uint32_t Addr, uint32_t Size);
+void InvalidateShaderCache(uint32_t Addr, uint32_t Size);
 void ResetVertexBufferCache();
+
+inline void WatchAliasImage(TextureEntry& Entry, const ::SplatPortEngine::Renderer::Vulkan::Image& Img,
+                            const bool* PendingA, const bool* PendingB) {
+    for (auto& W : Entry.AliasWatches) {
+        if (W.Img == &Img) {
+            W.PendingA = PendingA;
+            W.PendingB = PendingB;
+            W.Gen = Img.ContentGeneration;
+            return;
+        }
+    }
+    Entry.AliasWatches.push_back({&Img, PendingA, PendingB, Img.ContentGeneration});
+}
+inline void WatchAliasColorTarget(TextureEntry& Entry, const ColorTarget& Cb) {
+    WatchAliasImage(Entry, Cb.Img, &Cb.PendingClear, nullptr);
+}
+inline void WatchAliasDepthTarget(TextureEntry& Entry, const DepthTarget& D) {
+    WatchAliasImage(Entry, D.Img, &D.PendingDepthClear, &D.PendingStencilClear);
+}
 void CopySwappedIndices(uint8_t* Dst, const uint8_t* Src, uint32_t Count, bool IsU32);
 bool ExpandPrimitiveIndices(const uint8_t* Src, uint32_t Count, bool IsU32, bool NeedSwap, unsigned Mode,
                             VkPrimitiveTopology Topology, bool RestartOn, uint32_t Restart, std::vector<uint32_t>& Out,

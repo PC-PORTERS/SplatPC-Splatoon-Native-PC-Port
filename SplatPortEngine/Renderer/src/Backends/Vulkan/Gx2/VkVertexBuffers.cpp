@@ -1,4 +1,5 @@
 #include "Gx2/RenderApi.hpp"
+#include "Gx2/Perf.hpp"
 #include "Gx2/FetchDecode.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
@@ -27,6 +28,7 @@ namespace VertexDetail {
 
 bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* OutAttrsBytes,
                       std::array<VkBuffer, 32>& OutBuffers, std::array<VkDeviceSize, 32>& OutOffsets) {
+    PerfScope Scope(PerfSlot::Vertex);
     OutCount = 0;
     const auto& S = State();
     auto* OutAttrs = static_cast<VertexAttrInput*>(OutAttrsBytes);
