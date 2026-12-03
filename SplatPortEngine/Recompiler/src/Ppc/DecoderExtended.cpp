@@ -90,6 +90,7 @@ Mnemonic DecodeOp31(uint32_t Word, Instruction& Out) noexcept {
     case 284: return Mnemonic::Eqv;
     case 311: Out.Class = InstrClass::Load; return Mnemonic::LhzUX;
     case 316: return Mnemonic::Xor;
+
     case 339: {
         const uint32_t SprRaw = SprField(Word);
         Out.SprNum = static_cast<uint8_t>(SprRaw & 0xFFu);
@@ -105,6 +106,7 @@ Mnemonic DecodeOp31(uint32_t Word, Instruction& Out) noexcept {
     case 439: Out.Class = InstrClass::Store; return Mnemonic::SthUX;
     case 444: return Out.Rd == Out.Rb ? Mnemonic::Mr : Mnemonic::Or;
     case 459: return Mnemonic::DivWU;
+
     case 467: {
         const uint32_t SprRaw = SprField(Word);
         Out.SprNum = static_cast<uint8_t>(SprRaw & 0xFFu);

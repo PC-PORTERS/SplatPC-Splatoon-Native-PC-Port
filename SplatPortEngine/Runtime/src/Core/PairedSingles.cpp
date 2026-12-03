@@ -30,7 +30,7 @@ static float AsFloat(uint32_t V) {
     return F;
 }
 
-enum QuantType : uint32_t { QFloat = 0, QU8 = 4, QU16 = 5, QS8 = 6, QS16 = 7 };
+enum class QuantType : uint32_t { QFloat = 0, QU8 = 4, QU16 = 5, QS8 = 6, QS16 = 7 };
 
 template <class T> static double LoadQuantized(uint8_t* Mem, uint32_t Ea, double Factor) {
     if constexpr (std::is_same_v<T, float>)
@@ -73,25 +73,27 @@ template <class T> static void StorePair(CPUState* Cpu, uint32_t Frs, uint32_t E
 }
 
 static void PsqLoad(CPUState* Cpu, uint32_t Frd, uint32_t Ea, uint32_t W, uint32_t I) {
-    const uint32_t G = Cpu->gqr[I], Type = (G >> 16) & 7, Scale = (G >> 24) & 0x3F;
+    const uint32_t G = Cpu->gqr[I], Scale = (G >> 24) & 0x3F;
+    const QuantType Type = static_cast<QuantType>((G >> 16) & 7);
     switch (Type) {
-    case QFloat: LoadPair<float>(Cpu, Frd, Ea, W, Scale); break;
-    case QU8: LoadPair<uint8_t>(Cpu, Frd, Ea, W, Scale); break;
-    case QU16: LoadPair<uint16_t>(Cpu, Frd, Ea, W, Scale); break;
-    case QS8: LoadPair<int8_t>(Cpu, Frd, Ea, W, Scale); break;
-    case QS16: LoadPair<int16_t>(Cpu, Frd, Ea, W, Scale); break;
+    case QuantType::QFloat: LoadPair<float>(Cpu, Frd, Ea, W, Scale); break;
+    case QuantType::QU8: LoadPair<uint8_t>(Cpu, Frd, Ea, W, Scale); break;
+    case QuantType::QU16: LoadPair<uint16_t>(Cpu, Frd, Ea, W, Scale); break;
+    case QuantType::QS8: LoadPair<int8_t>(Cpu, Frd, Ea, W, Scale); break;
+    case QuantType::QS16: LoadPair<int16_t>(Cpu, Frd, Ea, W, Scale); break;
     default: throw std::runtime_error("psq load undefined quantization type");
     }
 }
 
 static void PsqStore(CPUState* Cpu, uint32_t Frs, uint32_t Ea, uint32_t W, uint32_t I) {
-    const uint32_t G = Cpu->gqr[I], Type = G & 7, Scale = (G >> 8) & 0x3F;
+    const uint32_t G = Cpu->gqr[I], Scale = (G >> 8) & 0x3F;
+    const QuantType Type = static_cast<QuantType>(G & 7);
     switch (Type) {
-    case QFloat: StorePair<float>(Cpu, Frs, Ea, W, Scale); break;
-    case QU8: StorePair<uint8_t>(Cpu, Frs, Ea, W, Scale); break;
-    case QU16: StorePair<uint16_t>(Cpu, Frs, Ea, W, Scale); break;
-    case QS8: StorePair<int8_t>(Cpu, Frs, Ea, W, Scale); break;
-    case QS16: StorePair<int16_t>(Cpu, Frs, Ea, W, Scale); break;
+    case QuantType::QFloat: StorePair<float>(Cpu, Frs, Ea, W, Scale); break;
+    case QuantType::QU8: StorePair<uint8_t>(Cpu, Frs, Ea, W, Scale); break;
+    case QuantType::QU16: StorePair<uint16_t>(Cpu, Frs, Ea, W, Scale); break;
+    case QuantType::QS8: StorePair<int8_t>(Cpu, Frs, Ea, W, Scale); break;
+    case QuantType::QS16: StorePair<int16_t>(Cpu, Frs, Ea, W, Scale); break;
     default: throw std::runtime_error("psq store undefined quantization type");
     }
 }

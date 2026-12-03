@@ -12,7 +12,7 @@ namespace SplatPortEngine::Runtime::Online {
 namespace ByamlDetail {
 
 using Json = nlohmann::ordered_json;
-enum NodeTag : uint8_t {
+enum class NodeTag : uint8_t {
     String = 0xA0,
     Array = 0xC0,
     Dict = 0xC1,
@@ -30,8 +30,8 @@ static void Put32(std::string& Out, size_t At, uint32_t Value) {
     Out[At + 3] = char(Value);
 }
 
-static void AppendHeader(std::string& Out, uint8_t Kind, size_t Count) {
-    Out += char(Kind);
+static void AppendHeader(std::string& Out, NodeTag Kind, size_t Count) {
+    Out += static_cast<char>(Kind);
     Out += char(Count >> 16);
     Out += char(Count >> 8);
     Out += char(Count);
@@ -53,7 +53,7 @@ static void Collect(const Json& Node, std::set<std::string>& Keys, std::set<std:
 static std::string BuildTable(const std::vector<std::string>& Items) {
     if (Items.empty()) return {};
     std::string Blob;
-    AppendHeader(Blob, Table, Items.size());
+    AppendHeader(Blob, NodeTag::Table, Items.size());
     uint32_t Position = static_cast<uint32_t>(4 + 4 * (Items.size() + 1));
     auto Append32 = [&](uint32_t V) {
         Blob.append(4, '\0');
@@ -86,24 +86,24 @@ public:
             std::vector<std::pair<uint32_t, const Json*>> Items;
             for (const auto& [K, V] : Node.items()) Items.emplace_back(KeyIdx_.at(K), &V);
             std::sort(Items.begin(), Items.end(), [](const auto& A, const auto& B) { return A.first < B.first; });
-            AppendHeader(Out, Dict, Items.size());
+            AppendHeader(Out, NodeTag::Dict, Items.size());
             Out.append(8 * Items.size(), '\0');
             for (size_t I = 0; I < Items.size(); ++I) {
                 auto [Kind, Raw] = Scalar(*Items[I].second);
-                if (Kind == Array || Kind == Dict) Raw = Write(*Items[I].second);
-                Put32(Out, Start + 4 + 8 * I, (Items[I].first << 8) | Kind);
+                if (Kind == NodeTag::Array || Kind == NodeTag::Dict) Raw = Write(*Items[I].second);
+                Put32(Out, Start + 4 + 8 * I, (Items[I].first << 8) | static_cast<uint32_t>(Kind));
                 Put32(Out, Start + 8 + 8 * I, Raw);
             }
         } else {
             const size_t Count = Node.size(), Padded = (Count + 3) & ~size_t(3);
-            AppendHeader(Out, Array, Count);
-            for (const auto& V : Node) Out += char(Scalar(V).first);
+            AppendHeader(Out, NodeTag::Array, Count);
+            for (const auto& V : Node) Out += static_cast<char>(Scalar(V).first);
             Out.append(Padded - Count + 4 * Count, '\0');
             const size_t Base = Start + 4 + Padded;
             size_t I = 0;
             for (const auto& V : Node) {
                 auto [Kind, Raw] = Scalar(V);
-                if (Kind == Array || Kind == Dict) Raw = Write(V);
+                if (Kind == NodeTag::Array || Kind == NodeTag::Dict) Raw = Write(V);
                 Put32(Out, Base + 4 * I++, Raw);
             }
         }
@@ -111,28 +111,28 @@ public:
     }
 
 private:
-    std::pair<uint8_t, uint32_t> Scalar(const Json& V) const {
-        if (V.is_boolean()) return {Bool, V.get<bool>() ? 1u : 0u};
+    std::pair<NodeTag, uint32_t> Scalar(const Json& V) const {
+        if (V.is_boolean()) return {NodeTag::Bool, V.get<bool>() ? 1u : 0u};
         if (V.is_number_unsigned()) {
             const auto Val = V.get<uint64_t>();
             if (Val > 0x7FFFFFFFull) throw std::invalid_argument("int out of range");
-            return {Int, uint32_t(Val)};
+            return {NodeTag::Int, uint32_t(Val)};
         }
         if (V.is_number_integer()) {
             const auto Val = V.get<int64_t>();
             if (Val < INT32_MIN || Val > INT32_MAX) throw std::invalid_argument("int out of range");
-            return {Int, uint32_t(int32_t(Val))};
+            return {NodeTag::Int, uint32_t(int32_t(Val))};
         }
         if (V.is_number_float()) {
             const float F = float(V.get<double>());
             uint32_t Raw = 0;
             std::memcpy(&Raw, &F, 4);
-            return {Float, Raw};
+            return {NodeTag::Float, Raw};
         }
-        if (V.is_string()) return {String, StrIdx_.at(V.get<std::string>())};
-        if (V.is_null()) return {Null, 0};
-        if (V.is_array()) return {Array, 0};
-        if (V.is_object()) return {Dict, 0};
+        if (V.is_string()) return {NodeTag::String, StrIdx_.at(V.get<std::string>())};
+        if (V.is_null()) return {NodeTag::Null, 0};
+        if (V.is_array()) return {NodeTag::Array, 0};
+        if (V.is_object()) return {NodeTag::Dict, 0};
         throw std::invalid_argument("value BYAML cannot store");
     }
 

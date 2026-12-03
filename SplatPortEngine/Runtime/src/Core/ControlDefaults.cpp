@@ -93,6 +93,7 @@ void ApplyLiveControls(uint8_t* Mem) {
             if (ReadBe32(Mem + Img + 4u) == 6u) Saved = Mem + Img;
         }
     }
+
     const uint32_t CtrlMgr = Read32(Mem, 0x101C1D34u);
     if (!CtrlMgr || !MemoryAccessible(Mem, CtrlMgr + 0x17Cu, 8u)) return;
     uint32_t Sens = TutorialSensitivityBits;

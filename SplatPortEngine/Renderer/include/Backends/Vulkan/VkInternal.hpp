@@ -5,6 +5,10 @@
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
+#include "Backends/Vulkan/VkInternal/DeviceState.hpp"
+#include "Backends/Vulkan/VkInternal/SyncState.hpp"
+#include "Backends/Vulkan/VkInternal/SwapchainState.hpp"
+
 #include <array>
 #include <deque>
 #include <mutex>
@@ -16,69 +20,6 @@ struct Image;
 }
 
 namespace SplatPortEngine::Renderer::Vulkan::Detail {
-
-struct DeviceState {
-    SDL_Window* Window{nullptr};
-    VkInstance Instance{VK_NULL_HANDLE};
-    VkDebugUtilsMessengerEXT Messenger{VK_NULL_HANDLE};
-    VkPhysicalDevice Physical{VK_NULL_HANDLE};
-    VkDevice Device{VK_NULL_HANDLE};
-    VkQueue Queue{VK_NULL_HANDLE};
-    uint32_t QueueFamily{0};
-    VkSurfaceKHR Surface{VK_NULL_HANDLE};
-    VkPhysicalDeviceMemoryProperties MemoryProps{};
-    DeviceCaps Caps{};
-    std::unordered_map<VkFormat, VkFormatProperties> FormatProps;
-    bool Ready{false};
-    bool DebugUtils{false};
-
-    std::mutex QueueMutex;
-    std::mutex ValidationMutex;
-    uint64_t ValidationErrors{0};
-    uint64_t ValidationWarnings{0};
-    std::string LastValidationError;
-};
-
-struct SyncState {
-    VkSemaphore Timeline{VK_NULL_HANDLE};
-    uint64_t NextSerial{1};
-    uint64_t Completed{0};
-    VkCommandPool CommandPool{VK_NULL_HANDLE};
-    std::deque<PooledCommand> FreeCommands;
-    std::vector<PooledCommand> PendingCommands;
-    VkCommandBuffer Current{VK_NULL_HANDLE};
-    VkCommandBuffer Prologue{VK_NULL_HANDLE};
-    bool Recorded{false};
-    bool Dirty{false};
-    VkPipelineStageFlags2 DirtyStage{0};
-    VkAccessFlags2 DirtyAccess{0};
-    uint64_t Submissions{0};
-    uint64_t Barriers{0};
-    std::deque<DeferredEntry> Deferred;
-    void (*BeforeEnd)(){nullptr};
-    void (*AfterSubmit)(uint64_t){nullptr};
-    void (*LeaveRendering)(){nullptr};
-};
-
-struct SwapchainState {
-    VkSwapchainKHR Handle{VK_NULL_HANDLE};
-    VkFormat Format{VK_FORMAT_UNDEFINED};
-    VkExtent2D Extent{};
-    std::vector<VkImage> Images;
-    std::vector<VkImageView> Views;
-    std::vector<VkSemaphore> Rendered;
-    std::array<VkSemaphore, 3> Acquired{};
-    std::array<uint64_t, 3> SlotSerial{};
-    unsigned Slot{0};
-    VkPresentModeKHR Mode{VK_PRESENT_MODE_FIFO_KHR};
-    bool Gsync{false};
-
-    uint64_t PresentCount{0};
-    bool CapturePresents{false};
-    std::vector<uint8_t> LastPresent;
-    uint32_t LastPresentWidth{0};
-    uint32_t LastPresentHeight{0};
-};
 
 DeviceState& GetDeviceState();
 SyncState& GetSyncState();

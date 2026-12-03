@@ -100,6 +100,7 @@ size_t ParseGfx2BlockContainer(std::span<const uint8_t> Data, size_t Off, bool I
                     }
                 }
             }
+
         } else if (Btype == 5u) {
             if (!CurVs.SkipGs) {
                 CurVs.Bytecode = Payload;
@@ -107,6 +108,7 @@ size_t ParseGfx2BlockContainer(std::span<const uint8_t> Data, size_t Off, bool I
             }
             Vss.push_back(std::move(CurVs));
             CurVs = Gfx2Vs{};
+
         } else if (Btype == 6u && Payload.size() >= 0xE8u) {
             CurPs = Gfx2Ps{};
             std::memcpy(CurPs.Desc.data(), Payload.data(), 0xE8u);
