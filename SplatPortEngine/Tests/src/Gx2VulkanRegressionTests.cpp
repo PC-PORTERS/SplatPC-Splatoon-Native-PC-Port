@@ -3,6 +3,7 @@
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkShader.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Gx2/Perf.hpp"
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/ShaderTranslator.hpp"
 #include "Gx2/Surface.hpp"
@@ -179,6 +180,53 @@ TEST_CASE("WriteWatch batch IDs bracket Linux batches and clear after end", "[re
     WriteWatchBeginBatch();
     REQUIRE(WriteWatchBatchId() > Batch1);
     WriteWatchEndBatch();
+}
+
+TEST_CASE("Guest write tracking skips static VBO rehash until notified", "[renderer][writewatch][vbo]") {
+    using namespace Renderer::Gx2;
+    namespace Gx2Bk = Renderer::Backends::Gx2;
+    struct TrackingGuard {
+        bool Prev = GuestWriteTrackingEnabled();
+        ~TrackingGuard() { EnableGuestWriteTracking(Prev); }
+    } Guard;
+
+    if (!Renderer::Vulkan::IsDeviceReady() && !Renderer::Vulkan::InitDevice(nullptr, true)) {
+        SKIP("No Vulkan ICD available");
+    }
+    Gx2Bk::InitRenderer();
+    Gx2Bk::Internal::ResetVertexBufferCache();
+    EnableGuestWriteTracking(true);
+    std::vector<uint8_t> Mem(0x40000, 0x11);
+    constexpr uint32_t Addr = 0x12000u, Size = 256u;
+
+    const uint64_t BaseUploads = Gx2Bk::Internal::Counters().VertexUploads;
+    const auto First = Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, WriteUntracked, 16u);
+    REQUIRE(First.Buffer != VK_NULL_HANDLE);
+    REQUIRE(!First.StaticTrusted);
+    REQUIRE(Gx2Bk::Internal::Counters().VertexUploads == BaseUploads + 1u);
+
+    FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
+    const auto Second = Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, WriteUntracked, 16u);
+    REQUIRE(!Second.StaticTrusted);
+    FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
+    const auto Third = Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, WriteUntracked, 16u);
+    REQUIRE(Third.StaticTrusted);
+    REQUIRE(Gx2Bk::Internal::Counters().VertexUploads == BaseUploads + 1u);
+
+    Mem[Addr] = 0x5Au;
+    FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
+    const auto Skipped = Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, WriteUntracked, 16u);
+    REQUIRE(Skipped.StaticTrusted);
+    REQUIRE(Gx2Bk::Internal::Counters().VertexUploads == BaseUploads + 1u);
+
+    NotifyGuestRegionWrite(Addr, Size);
+    FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
+    const auto Reuploaded = Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, WriteUntracked, 16u);
+    REQUIRE(Reuploaded.Buffer != VK_NULL_HANDLE);
+    REQUIRE(!Reuploaded.StaticTrusted);
+    REQUIRE(Gx2Bk::Internal::Counters().VertexUploads == BaseUploads + 2u);
+
+    Gx2Bk::Internal::ResetVertexBufferCache();
 }
 
 } // namespace SplatPortEngine::Tests

@@ -1,4 +1,5 @@
 #include "Gx2/RenderApi.hpp"
+#include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkStreamOutRing.hpp"
 
@@ -51,7 +52,11 @@ void FlushStreamouts(uint8_t* Mem) {
             const uint32_t End = std::min(Written, E.Sizes[I]);
             WritebackStreamoutEntry(Mem, E.Addresses[I], E.Offsets[I], End, E.Info->StreamoutStrides[I],
                                     E.Info->StreamoutWrittenWords[I], Mapped);
-            if (End > E.Offsets[I]) Invalidate(0xC7u, E.Addresses[I] + E.Offsets[I], End - E.Offsets[I]);
+            if (End > E.Offsets[I]) {
+                ::SplatPortEngine::Renderer::Gx2::NotifyGuestRegionWrite(E.Addresses[I] + E.Offsets[I],
+                                                                         End - E.Offsets[I]);
+                Invalidate(0xC7u, E.Addresses[I] + E.Offsets[I], End - E.Offsets[I]);
+            }
             if (S.Regs[0xA2B7u + I * 4u] == E.Expected[I]) S.Regs[0xA2B7u + I * 4u] = Written;
         }
         StreamOutDetail::RetireEntry(E);

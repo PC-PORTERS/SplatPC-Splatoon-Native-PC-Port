@@ -1,6 +1,7 @@
 #include "Addresses/CoreInitAddrs.hpp"
 #include "Cafe/CoreInit/CoreInitDetail.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Gx2/WriteWatch.hpp"
 
 #include <cstring>
 #include <memory>
@@ -54,26 +55,12 @@ static GuestRecursiveLock& GhsMutexFor(uint32_t Address) {
     return *Slot;
 }
 
-static void DCFlushRange(CPUState* Cpu) {
-    (void)Cpu;
-}
-static void DCFlushRangeNoSync(CPUState* Cpu) {
-    (void)Cpu;
-}
-static void DCInvalidateRange(CPUState* Cpu) {
-    (void)Cpu;
-}
-static void DCStoreRange(CPUState* Cpu) {
-    (void)Cpu;
-}
-static void OSMemoryBarrier(CPUState* Cpu) {
-    (void)Cpu;
-}
-static void OSCoherencyBarrier(CPUState* Cpu) {
-    (void)Cpu;
-}
-static void OSIsAddressRangeDCValid(CPUState* Cpu) {
-    Ret(Cpu) = 1u;
+static void NotifyCacheOp(CPUState* Cpu) {
+    const uint32_t Addr = Arg(Cpu, 0), Len = Arg(Cpu, 1);
+    if (!Len) return;
+    const uint32_t Aligned = Addr & ~31u;
+    const uint64_t End = std::min<uint64_t>((uint64_t(Addr) + Len + 31ull) & ~31ull, 0x100000000ull);
+    if (End > Aligned) Renderer::Gx2::NotifyGuestRegionWrite(Aligned, static_cast<uint32_t>(End - Aligned));
 }
 
 static void DCZeroRange(CPUState* Cpu) {
@@ -81,6 +68,7 @@ static void DCZeroRange(CPUState* Cpu) {
     if (Addr && Len) {
         RequireGuestRange(Cpu, Addr, Len);
         std::memset(Cpu->mem + Addr, 0, Len);
+        Renderer::Gx2::NotifyGuestRegionWrite(Addr, Len);
     }
 }
 
@@ -90,6 +78,7 @@ static void OSBlockMove(CPUState* Cpu) {
         RequireGuestRange(Cpu, Dst, Len);
         RequireGuestRange(Cpu, Src, Len);
         std::memmove(Cpu->mem + Dst, Cpu->mem + Src, Len);
+        Renderer::Gx2::NotifyGuestRegionWrite(Dst, Len);
     }
 }
 
@@ -105,6 +94,7 @@ static void MemcpyFn(CPUState* Cpu) {
     const uint32_t Dst = Arg(Cpu, 0), Src = Arg(Cpu, 1), Len = Arg(Cpu, 2);
     if (Dst && Src && Len && MemoryAccessible(Cpu->mem, Dst, Len) && MemoryAccessible(Cpu->mem, Src, Len)) {
         std::memcpy(Cpu->mem + Dst, Cpu->mem + Src, Len);
+        if (Len >= 64u) Renderer::Gx2::NotifyGuestRegionWrite(Dst, Len);
     }
     Ret(Cpu) = Dst;
 }
@@ -113,6 +103,7 @@ static void MemmoveFn(CPUState* Cpu) {
     const uint32_t Dst = Arg(Cpu, 0), Src = Arg(Cpu, 1), Len = Arg(Cpu, 2);
     if (Dst && Src && Len && MemoryAccessible(Cpu->mem, Dst, Len) && MemoryAccessible(Cpu->mem, Src, Len)) {
         std::memmove(Cpu->mem + Dst, Cpu->mem + Src, Len);
+        if (Len >= 64u) Renderer::Gx2::NotifyGuestRegionWrite(Dst, Len);
     }
     Ret(Cpu) = Dst;
 }
@@ -165,29 +156,30 @@ static void GhsSetErrno(CPUState* Cpu) {
 }
 
 void RegisterMiscAtomic(CPUState* Cpu) {
+    Renderer::Gx2::EnableGuestWriteTracking(true);
 #ifdef ADDR_DCFlushRange
-    OsRegister(Cpu, ADDR_DCFlushRange, DCFlushRange);
+    OsRegister(Cpu, ADDR_DCFlushRange, NotifyCacheOp);
 #endif
 #ifdef ADDR_DCFlushRangeNoSync
-    OsRegister(Cpu, ADDR_DCFlushRangeNoSync, DCFlushRangeNoSync);
+    OsRegister(Cpu, ADDR_DCFlushRangeNoSync, NotifyCacheOp);
 #endif
 #ifdef ADDR_DCInvalidateRange
-    OsRegister(Cpu, ADDR_DCInvalidateRange, DCInvalidateRange);
+    OsRegister(Cpu, ADDR_DCInvalidateRange, NotifyCacheOp);
 #endif
 #ifdef ADDR_DCStoreRange
-    OsRegister(Cpu, ADDR_DCStoreRange, DCStoreRange);
+    OsRegister(Cpu, ADDR_DCStoreRange, NotifyCacheOp);
 #endif
 #ifdef ADDR_DCZeroRange
     OsRegister(Cpu, ADDR_DCZeroRange, DCZeroRange);
 #endif
 #ifdef ADDR_OSMemoryBarrier
-    OsRegister(Cpu, ADDR_OSMemoryBarrier, OSMemoryBarrier);
+    OsRegister(Cpu, ADDR_OSMemoryBarrier, +[](CPUState*) {});
 #endif
 #ifdef ADDR_OSCoherencyBarrier
-    OsRegister(Cpu, ADDR_OSCoherencyBarrier, OSCoherencyBarrier);
+    OsRegister(Cpu, ADDR_OSCoherencyBarrier, +[](CPUState*) {});
 #endif
 #ifdef ADDR_OSIsAddressRangeDCValid
-    OsRegister(Cpu, ADDR_OSIsAddressRangeDCValid, OSIsAddressRangeDCValid);
+    OsRegister(Cpu, ADDR_OSIsAddressRangeDCValid, +[](CPUState* C) { Ret(C) = 1u; });
 #endif
 #ifdef ADDR_OSBlockMove
     OsRegister(Cpu, ADDR_OSBlockMove, OSBlockMove);

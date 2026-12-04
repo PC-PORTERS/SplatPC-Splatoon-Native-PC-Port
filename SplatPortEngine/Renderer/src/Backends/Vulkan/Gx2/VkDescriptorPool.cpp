@@ -36,10 +36,13 @@ bool BoundPush{false};
 uint32_t BoundCount{0};
 std::array<uint64_t, 2> BoundStageBuildId{0, 0};
 std::array<BoundDescriptor, StageDescriptors::MaxWrites> BoundItems{};
+std::array<VkWriteDescriptorSet, StageDescriptors::MaxWrites> DirtyWrites{};
+std::array<uint8_t, StageDescriptors::MaxWrites> DirtySlots{};
 } // namespace DescriptorPoolDetail
 
 using DescriptorPoolDetail::IsSingleDescriptor;
 using DescriptorPoolDetail::SameSingleDescriptor;
+using DescriptorPoolDetail::SameSingleDescriptorChecked;
 using DescriptorPoolDetail::SaveSingleDescriptor;
 
 void ClearDescriptorSetCache() {
@@ -88,30 +91,23 @@ bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, const StageDescript
         }
         if (DescriptorPoolDetail::BoundPush && SameLayout && WriteCount == DescriptorPoolDetail::BoundCount &&
             WriteCount <= DescriptorPoolDetail::BoundItems.size()) {
-            std::array<VkWriteDescriptorSet, StageDescriptors::MaxWrites> DirtyWrites;
-            std::array<uint8_t, StageDescriptors::MaxWrites> DirtySlots;
             uint32_t DirtyCount = 0u;
-            bool Simple = true;
             for (uint32_t I = 0u; I < WriteCount; ++I) {
-                if (!IsSingleDescriptor(Writes[I])) {
-                    Simple = false;
-                    break;
-                }
-                if (!SameSingleDescriptor(Writes[I], DescriptorPoolDetail::BoundItems[I])) {
-                    DirtyWrites[DirtyCount] = Writes[I];
-                    DirtySlots[DirtyCount++] = uint8_t(I);
+                if (!SameSingleDescriptorChecked(Writes[I], DescriptorPoolDetail::BoundItems[I])) {
+                    DescriptorPoolDetail::DirtyWrites[DirtyCount] = Writes[I];
+                    DescriptorPoolDetail::DirtySlots[DirtyCount++] = uint8_t(I);
                 }
             }
-            if (Simple) {
-                if (DirtyCount > 0u) {
-                    vkCmdPushDescriptorSetKHR(Cb, VK_PIPELINE_BIND_POINT_GRAPHICS, Prog.Layout, 0, DirtyCount,
-                                              DirtyWrites.data());
-                    for (uint32_t I = 0u; I < DirtyCount; ++I)
-                        SaveSingleDescriptor(DirtyWrites[I], DescriptorPoolDetail::BoundItems[DirtySlots[I]]);
+            if (DirtyCount > 0u) {
+                vkCmdPushDescriptorSetKHR(Cb, VK_PIPELINE_BIND_POINT_GRAPHICS, Prog.Layout, 0, DirtyCount,
+                                          DescriptorPoolDetail::DirtyWrites.data());
+                for (uint32_t I = 0u; I < DirtyCount; ++I) {
+                    SaveSingleDescriptor(DescriptorPoolDetail::DirtyWrites[I],
+                                         DescriptorPoolDetail::BoundItems[DescriptorPoolDetail::DirtySlots[I]]);
                 }
-                DescriptorPoolDetail::BoundStageBuildId = D.StageBuildId;
-                return true;
             }
+            DescriptorPoolDetail::BoundStageBuildId = D.StageBuildId;
+            return true;
         }
         vkCmdPushDescriptorSetKHR(Cb, VK_PIPELINE_BIND_POINT_GRAPHICS, Prog.Layout, 0, WriteCount, Writes);
         RememberBindings(Prog.Layout, Writes, WriteCount, true, VK_NULL_HANDLE, Serial, D.StageBuildId);
@@ -142,12 +138,12 @@ bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, const StageDescript
                     }
                     DynOffsets[size_t(DynIdx)] = uint32_t(B.offset);
                     if (B.offset != Old.Buffer.offset) AnyDiff = true;
-                } else if (!SameSingleDescriptor(W, Old)) {
+                } else if (!SameSingleDescriptorChecked(W, Old)) {
                     AnyDiff = true;
                     OnlyDyn = false;
                     break;
                 }
-            } else if (!SameSingleDescriptor(W, Old)) {
+            } else if (!SameSingleDescriptorChecked(W, Old)) {
                 AnyDiff = true;
                 OnlyDyn = false;
                 break;
@@ -178,7 +174,7 @@ bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, const StageDescript
         sizeof(VkDescriptorSetLayout) + StageDescriptors::MaxWrites * (2 * sizeof(uint32_t) + 3 * sizeof(uint64_t));
     std::array<char, KeyCap> KeyBuf;
     size_t KeySize = 0u;
-    std::array<bool, StageDescriptors::MaxWrites> IsDynamic;
+    std::array<bool, StageDescriptors::MaxWrites> IsDynamic{};
     auto Append = [&](const auto& Val) {
         std::memcpy(KeyBuf.data() + KeySize, &Val, sizeof(Val));
         KeySize += sizeof(Val);

@@ -29,31 +29,33 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
     auto& S = Internal::State();
     if (!TexAddr || !::SplatPortEngine::Renderer::Vulkan::IsDeviceReady() || Slot >= S.BoundTextures.size()) return;
     const auto* Data = Descriptor ? Descriptor : (Mem + TexAddr);
-    if (auto* Entry = (!Descriptor && S.BoundTextures[Slot].Address == TexAddr &&
+    if (auto* Entry = (S.BoundTextures[Slot].Address == TexAddr &&
                        std::memcmp(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28) == 0)
-                          ? S.TextureEntries[Slot].Entry
+                          ? S.TextureEntries[Slot]
                           : nullptr;
-        Entry && Entry->Img.Handle && Entry->Tex.CompleteStorage && !Entry->Verify && Entry->HashValid &&
-        Entry->NoDepthAlias && Entry->NoColorAlias && !S.HasPendingTargetClears &&
+        Entry && Entry->Img.Handle && Entry->Tex.CompleteStorage && !Internal::IsTextureVerifyDirty(S, *Entry, Data) &&
+        Entry->HashValid && Entry->NoDepthAlias && Entry->NoColorAlias &&
         Entry->DepthRevision == S.EffectiveDepthRevision() && Entry->ColorRevision == S.EffectiveColorRevision() &&
         !Internal::OverlapsPendingStreamout(Entry->ImageAddr, Entry->ImageSize)) {
-        Internal::SyncSlotTexRegs(S, Slot, Data, &S.TextureEntries[Slot]);
-        Entry->Tex.Swizzle =
-            S.TextureEntries[Slot].HasMeta ? S.TextureEntries[Slot].Word4 : Internal::ComputeTexWord4(Data);
+        bool MetaValid = false;
+        Internal::SyncSlotTexRegs(S, Slot, Data, *Entry, MetaValid);
+        const uint32_t Word4 = MetaValid ? Entry->CachedWord4 : Internal::ComputeTexWord4(Data);
+        Internal::PopulateTexEntryMeta(S, Slot, Data, Word4, *Entry, MetaValid);
+        Entry->Tex.Swizzle = Word4;
         Internal::BindUnit(Slot, &Entry->Tex);
         return;
     }
-    TextureEntryCache* Mru = nullptr;
     S.BoundAliasMemoEntries[Slot] = {};
     S.BoundTextures[Slot].Address = TexAddr;
     std::memcpy(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28);
-    auto& Entry = Internal::LookupOrCreateTexEntry(Mem, Data, Slot, TexAddr, Descriptor != nullptr, Mru);
-    const uint32_t Word4 = (Mru && Mru->HasMeta) ? Mru->Word4 : Internal::ComputeTexWord4(Data);
-    Internal::SyncSlotTexRegs(S, Slot, Data, Mru);
-    Internal::PopulateTexMruMeta(S, Slot, Word4, Mru);
-    if (Entry.Img.Handle && Entry.Tex.CompleteStorage && !Entry.Verify && Entry.HashValid && Entry.NoDepthAlias &&
-        Entry.NoColorAlias && !S.HasPendingTargetClears && Entry.DepthRevision == S.EffectiveDepthRevision() &&
-        Entry.ColorRevision == S.EffectiveColorRevision() &&
+    auto& Entry = Internal::LookupOrCreateTexEntry(Mem, Data, Slot, TexAddr, Descriptor != nullptr);
+    bool MetaValid = false;
+    Internal::SyncSlotTexRegs(S, Slot, Data, Entry, MetaValid);
+    const uint32_t Word4 = MetaValid ? Entry.CachedWord4 : Internal::ComputeTexWord4(Data);
+    Internal::PopulateTexEntryMeta(S, Slot, Data, Word4, Entry, MetaValid);
+    if (Entry.Img.Handle && Entry.Tex.CompleteStorage && !Internal::IsTextureVerifyDirty(S, Entry, Data) &&
+        Entry.HashValid && Entry.NoDepthAlias && Entry.NoColorAlias &&
+        Entry.DepthRevision == S.EffectiveDepthRevision() && Entry.ColorRevision == S.EffectiveColorRevision() &&
         !Internal::OverlapsPendingStreamout(Entry.ImageAddr, Entry.ImageSize)) {
         Entry.Tex.Swizzle = Word4;
         Internal::BindUnit(Slot, &Entry.Tex);
@@ -109,10 +111,10 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
 
     const uint64_t EffDepthRev = S.EffectiveDepthRevision();
     const uint64_t EffColorRev = S.EffectiveColorRevision();
-    if (Entry.HashValid && !Entry.Verify && Entry.Img.Handle && Entry.DepthRevision == EffDepthRev &&
-        Entry.NoDepthAlias && Entry.ColorRevision == EffColorRev && Entry.NoColorAlias && Entry.ImageAddr == ImgPtr &&
-        Entry.ImageSize == ImgSz && Entry.Width == W && Entry.Height == H && Entry.Layers == Layers &&
-        Entry.Format == Fmt && Entry.MipLevels == MipLevels) {
+    if (Entry.HashValid && !Internal::IsTextureVerifyDirty(S, Entry, Data) && Entry.Img.Handle &&
+        Entry.DepthRevision == EffDepthRev && Entry.NoDepthAlias && Entry.ColorRevision == EffColorRev &&
+        Entry.NoColorAlias && Entry.ImageAddr == ImgPtr && Entry.ImageSize == ImgSz && Entry.Width == W &&
+        Entry.Height == H && Entry.Layers == Layers && Entry.Format == Fmt && Entry.MipLevels == MipLevels) {
         Entry.Tex.Swizzle = Word4;
         Internal::BindUnit(Slot, &Entry.Tex);
         return;
@@ -120,9 +122,12 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
 
     if (Internal::TryBindTargetTextureAlias(Entry, Slot, Data, Target, W, H, Layers, MipLevels, Fmt, Word4)) return;
 
+    const uint32_t MipPtr = Internal::ReadDescriptorWord(Data, SurfaceOffset::Mipmaps);
+    const uint32_t MipSz = Internal::ReadDescriptorWord(Data, SurfaceOffset::MipmapSize);
     bool Upload = !Entry.Img.Handle || Entry.ImageAddr != ImgPtr || Entry.ImageSize != ImgSz || Entry.Width != W ||
                   Entry.Height != H || Entry.Layers != Layers || Entry.Format != Fmt || Entry.MipLevels != MipLevels;
-    if (ImgPtr && (Upload || !Entry.HashValid || Entry.Verify)) {
+    const bool VerifyDirty = Internal::IsTextureVerifyDirty(S, Entry, Data);
+    if (ImgPtr && (Upload || !Entry.HashValid || VerifyDirty)) {
         const uint64_t Written = Internal::TextureWriteGeneration(Mem, Data);
         if (!Upload && Entry.HashValid && Written != WriteUntracked && Written <= Entry.Written) {
             Entry.Verify = false;
@@ -135,17 +140,27 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
             Entry.Verify = !Valid;
             Entry.Written = (Written == WriteUntracked) ? 0 : Written;
         }
+        if (!Entry.Verify) {
+            Entry.MipAddr = MipPtr;
+            Entry.MipSize = MipSz;
+            Entry.InvalidateStamp = Internal::TextureRegionInvalidateStamp(ImgPtr, ImgSz, MipPtr, MipSz);
+            Entry.InvalidateGen = S.TexInvalidationGen;
+        }
     }
 
     if (ImgPtr && Upload) {
         ++Internal::Counters().TextureUploads;
         Entry.ImageAddr = ImgPtr;
         Entry.ImageSize = ImgSz;
+        Entry.MipAddr = MipPtr;
+        Entry.MipSize = MipSz;
         Entry.Width = W;
         Entry.Height = H;
         Entry.Layers = Layers;
         Entry.Format = Fmt;
         Entry.MipLevels = MipLevels;
+        Entry.InvalidateStamp = Internal::TextureRegionInvalidateStamp(ImgPtr, ImgSz, MipPtr, MipSz);
+        Entry.InvalidateGen = S.TexInvalidationGen;
         Internal::UploadTextureStorageAndMips(Entry, Mem, Data, Target, Dim, W, H, SurfaceLayers, Layers, MipLevels,
                                               Fmt, FirstSlice, ImgPtr, ImgSz);
     } else if (!ImgPtr && !Entry.Img.Handle) {

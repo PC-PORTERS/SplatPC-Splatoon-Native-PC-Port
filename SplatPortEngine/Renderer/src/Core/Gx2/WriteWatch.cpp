@@ -1,6 +1,9 @@
 #include "Core/Gx2/WriteWatchDetail.hpp"
 #include "Utils.hpp"
 
+#include <algorithm>
+#include <array>
+
 namespace SplatPortEngine::Renderer::Gx2 {
 
 namespace Detail {
@@ -10,6 +13,18 @@ thread_local uint64_t ThreadWatchBatchId{0};
 WriteReplayCheckFn ReplayCheckHook{nullptr};
 WriteObserverInstallerFn ObserverInstallerHook{nullptr};
 
+std::atomic<bool> GuestWriteActive{false};
+std::atomic<uint64_t> GlobalGuestWriteEpoch{0};
+std::atomic<uint32_t> NextGuestWriterTag{1};
+std::array<std::atomic<uint64_t>, 65536> PageGuestWriteSeq{};
+
+static uint64_t MixPageStamp(uint32_t Page, uint64_t Val) noexcept {
+    uint64_t H = Val ^ (uint64_t(Page) * 0x9E3779B97F4A7C15ull);
+    H ^= H >> 33;
+    H *= 0xFF51AFD7ED558CCDull;
+    return H ^ (H >> 33);
+}
+
 bool WriteWatchReuseEnabled() {
     static const bool Enabled = [] {
         std::string Value = Utils::GetEnv("SPLAT_WRITE_WATCH_REUSE");
@@ -18,7 +33,42 @@ bool WriteWatchReuseEnabled() {
     return Enabled;
 }
 
+void RecordGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept {
+    if (!Size) return;
+    if (Size >= 0x40000000u) {
+        GlobalGuestWriteEpoch.fetch_add(1u, std::memory_order_release);
+        return;
+    }
+    thread_local uint64_t LocalTag = (uint64_t(NextGuestWriterTag.fetch_add(1u, std::memory_order_relaxed)) & 0xFFFFu)
+                                     << 48;
+    thread_local uint64_t LocalSeq = 0u;
+    const uint64_t Stamp = LocalTag | (++LocalSeq & 0x0000FFFFFFFFFFFFull);
+    const uint32_t First = Address >> 16;
+    const uint32_t Last =
+        static_cast<uint32_t>(std::min<uint64_t>(uint64_t(Address) + Size - 1ull, 0xFFFFFFFFull) >> 16);
+    for (uint32_t Page = First; Page <= Last; ++Page) PageGuestWriteSeq[Page].store(Stamp, std::memory_order_release);
+}
+
 } // namespace Detail
+
+void EnableGuestWriteTracking(bool Enabled) noexcept {
+    Detail::GuestWriteActive.store(Enabled, std::memory_order_release);
+}
+
+bool GuestWriteTrackingEnabled() noexcept {
+    return Detail::GuestWriteActive.load(std::memory_order_relaxed);
+}
+
+uint64_t GuestWriteGeneration(uint32_t Addr, uint32_t Size) noexcept {
+    uint64_t H = Detail::GlobalGuestWriteEpoch.load(std::memory_order_acquire) * 0xBF58476D1CE4E5B9ull;
+    if (!Size || Size >= 0x40000000u) return H;
+    const uint32_t First = Addr >> 16;
+    const uint32_t Last = static_cast<uint32_t>(std::min<uint64_t>(uint64_t(Addr) + Size - 1ull, 0xFFFFFFFFull) >> 16);
+    for (uint32_t Page = First; Page <= Last; ++Page) {
+        H ^= Detail::MixPageStamp(Page, Detail::PageGuestWriteSeq[Page].load(std::memory_order_acquire));
+    }
+    return H;
+}
 
 uint64_t WriteWatchBatchId() {
     return Detail::ThreadWatchBatchId;
@@ -35,7 +85,9 @@ void SetWriteWatchHooks(WriteReplayCheckFn ReplayCheck, WriteObserverInstallerFn
 
 #if !defined(_WIN32)
 
-void NotifyGuestRegionWrite(uint32_t, uint32_t) noexcept {}
+void NotifyGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept {
+    Detail::RecordGuestRegionWrite(Address, Size);
+}
 
 void WriteWatchBeginBatch() {
     if (!Detail::WriteWatchReuseEnabled()) return;

@@ -21,6 +21,8 @@ struct TextureEntry {
     bool Created{false};
     uint32_t ImageAddr{0};
     uint32_t ImageSize{0};
+    uint32_t MipAddr{0};
+    uint32_t MipSize{0};
     uint32_t Width{0};
     uint32_t Height{0};
     uint32_t Layers{1};
@@ -28,8 +30,14 @@ struct TextureEntry {
     uint32_t MipLevels{1};
     uint64_t ContentHash{0};
     uint64_t Written{0};
+    uint64_t InvalidateStamp{0};
+    uint64_t InvalidateGen{0};
     bool HashValid{false};
     bool Verify{false};
+    std::array<uint8_t, 0x14> CachedRegsSlice{};
+    std::array<uint32_t, 7> CachedTexRegs{};
+    uint32_t CachedWord4{0};
+    bool HasMeta{false};
 
     std::map<uint32_t, uint64_t> CopiedSources;
     std::vector<ColorTarget*> AliasSliceColors;

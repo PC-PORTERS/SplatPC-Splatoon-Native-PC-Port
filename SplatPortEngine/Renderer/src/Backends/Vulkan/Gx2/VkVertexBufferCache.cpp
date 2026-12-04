@@ -36,9 +36,11 @@ struct CachedVertexBuffer {
     uint64_t Hash{0};
     uint64_t Epoch{0};
     uint64_t InvalidateStamp{0};
+    uint64_t WriteGen{0};
     uint64_t LastUse{0};
     uint64_t LastSerial{0};
     uint8_t Reuploads{0};
+    uint8_t StableEpochs{0};
     bool Valid{false};
     bool UsesSpan{false};
 };
@@ -84,19 +86,27 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
     const bool Untracked = (Written == WriteUntracked);
     const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
     const uint64_t Stamp = VertexCacheDetail::Invalidations.QueryStamp(Addr, Size);
+    const bool TrackWrites = Untracked && ::SplatPortEngine::Renderer::Gx2::GuestWriteTrackingEnabled();
+    const uint64_t WriteGen = TrackWrites ? ::SplatPortEngine::Renderer::Gx2::GuestWriteGeneration(Addr, Size) : 0u;
+    const bool StaticReady = TrackWrites && !B.UsesSpan && B.Slab && B.Reuploads == 0u && B.StableEpochs >= 2u;
     bool Hit = false;
     bool HasHash = false;
     uint64_t Content = 0;
     if (B.Valid && ((B.UsesSpan && B.Span.Size >= StorageSize) || (!B.UsesSpan && B.Slab.AlignedSize >= StorageSize))) {
         if (Untracked) {
-            if (B.Epoch == Epoch && B.InvalidateStamp == Stamp) {
+            if (B.Epoch == Epoch && B.InvalidateStamp == Stamp && (!StaticReady || B.WriteGen == WriteGen)) {
+                Hit = true;
+            } else if (StaticReady && B.InvalidateStamp == Stamp && B.WriteGen == WriteGen) {
+                B.Epoch = Epoch;
                 Hit = true;
             } else {
                 Content = Utils::HashBytes(Mem + Addr, Size);
                 HasHash = true;
                 if (Content == B.Hash) {
+                    if (B.Epoch != Epoch && B.StableEpochs < 255u) ++B.StableEpochs;
                     B.Epoch = Epoch;
                     B.InvalidateStamp = Stamp;
+                    B.WriteGen = WriteGen;
                     Hit = true;
                 }
             }
@@ -107,14 +117,17 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
     if (Hit && B.UsesSpan && !Vk::KeepUploadSpanAlive(B.Span)) Hit = false;
     if (Hit) {
         B.LastSerial = Vk::GetRecordingSerial();
+        const bool Trusted = TrackWrites && !B.UsesSpan && B.Slab && B.Reuploads == 0u && B.StableEpochs >= 2u &&
+                             B.InvalidateStamp == Stamp && B.WriteGen == WriteGen;
         return {B.UsesSpan ? B.Span.BufferHandle : B.Slab.Buffer, B.UsesSpan ? B.Span.Offset : B.Slab.Offset, Size,
-                B.UsesSpan ? B.Span.ChunkId : 0u};
+                B.UsesSpan ? B.Span.ChunkId : 0u, Trusted};
     }
 
     RecordPerfBytes(PerfBytes::Vertex, Size);
     ++Counters().VertexUploads;
     if (Untracked && !HasHash) Content = Utils::HashBytes(Mem + Addr, Size);
     if (B.Valid && B.Reuploads < 255u) ++B.Reuploads;
+    B.StableEpochs = 0u;
     if (B.Slab) Vk::FreeBufferSlab(B.Slab, B.LastSerial);
 
     const bool UseStreamingRing = B.UsesSpan || (B.Reuploads >= 3u && StorageSize <= (4ull << 20));
@@ -145,12 +158,13 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
     B.Valid = true;
     B.Written = Written;
     B.InvalidateStamp = Stamp;
+    B.WriteGen = WriteGen;
     if (Untracked) {
         B.Hash = Content;
         B.Epoch = Epoch;
     }
     B.LastSerial = Vk::GetRecordingSerial();
-    return {OutBuffer, OutOffset, Size, UseStreamingRing ? B.Span.ChunkId : 0u};
+    return {OutBuffer, OutOffset, Size, UseStreamingRing ? B.Span.ChunkId : 0u, false};
 }
 
 void InvalidateVertexCache(uint32_t Addr, uint32_t Size) {

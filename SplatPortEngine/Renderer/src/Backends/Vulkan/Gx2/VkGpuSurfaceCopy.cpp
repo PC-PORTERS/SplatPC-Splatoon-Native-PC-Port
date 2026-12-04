@@ -97,9 +97,12 @@ void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const u
         WBe(TextureOffset::Regs + 0x08u, 0x06880000u);
         const auto SavedBound = S.BoundTextures[31];
         const auto SavedUnits = S.Units[31];
+        auto* SavedEntry = S.TextureEntries[31];
+        S.TextureEntries[31] = nullptr;
         UploadTexture(1u, 31u, Mem, TexDesc.data());
         S.BoundTextures[31] = SavedBound;
         S.Units[31] = SavedUnits;
+        S.TextureEntries[31] = SavedEntry;
         const auto It = S.TexMap.find(Internal::BuildTextureImageKey(Mem, TexDesc.data()));
         if (It == S.TexMap.end() || !It->second.Img.Handle) {
             S.ColorTargets = SavedColors;

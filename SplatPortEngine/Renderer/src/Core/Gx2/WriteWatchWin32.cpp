@@ -143,6 +143,7 @@ void WinRememberRange(const uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t
 } // namespace Detail
 
 void NotifyGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept {
+    Detail::RecordGuestRegionWrite(Address, Size);
     if (Size == 0u) return;
     std::lock_guard Guard(Detail::WinWatchLock);
     ++Detail::WinRangeRevision;

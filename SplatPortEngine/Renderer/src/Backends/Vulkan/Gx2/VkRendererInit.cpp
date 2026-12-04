@@ -213,6 +213,7 @@ void ShutdownRenderer() {
     for (auto& [Key, Color] : S.CbMap) ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Color.Img);
     for (auto& [Key, Depth] : S.DepthMap) ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Depth.Img);
     for (auto& [Key, Tex] : S.TexMap) ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Tex.Img);
+    Internal::ResetTextureInvalidations();
     S = RenderState{};
 
     ::SplatPortEngine::Renderer::Vulkan::ShutdownShaderCache();

@@ -17,8 +17,8 @@ inline bool IsSingleDescriptor(const VkWriteDescriptorSet& W) noexcept {
             W.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
 }
 
-inline bool SameSingleDescriptor(const VkWriteDescriptorSet& W, const BoundDescriptor& Old) noexcept {
-    if (!IsSingleDescriptor(W) || W.dstBinding != Old.Binding || W.descriptorType != Old.Type) return false;
+inline bool SameSingleDescriptorChecked(const VkWriteDescriptorSet& W, const BoundDescriptor& Old) noexcept {
+    if (W.dstBinding != Old.Binding || W.descriptorType != Old.Type) return false;
     if (W.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
         const auto& B = *W.pBufferInfo;
         return B.buffer == Old.Buffer.buffer && B.offset == Old.Buffer.offset && B.range == Old.Buffer.range;
@@ -26,6 +26,10 @@ inline bool SameSingleDescriptor(const VkWriteDescriptorSet& W, const BoundDescr
     const auto& I = *W.pImageInfo;
     return I.sampler == Old.Image.sampler && I.imageView == Old.Image.imageView &&
            I.imageLayout == Old.Image.imageLayout;
+}
+
+inline bool SameSingleDescriptor(const VkWriteDescriptorSet& W, const BoundDescriptor& Old) noexcept {
+    return IsSingleDescriptor(W) && SameSingleDescriptorChecked(W, Old);
 }
 
 inline void SaveSingleDescriptor(const VkWriteDescriptorSet& W, BoundDescriptor& Out) noexcept {

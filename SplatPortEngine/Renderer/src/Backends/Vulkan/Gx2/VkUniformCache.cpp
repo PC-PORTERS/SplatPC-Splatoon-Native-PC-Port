@@ -38,7 +38,10 @@ struct CachedUboSpan {
     uint64_t VerifiedBatch{0};
     uint64_t Epoch{0};
     uint64_t InvalidateStamp{0};
+    uint64_t WriteGen{0};
     uint16_t StableHits{0};
+    uint8_t Reuploads{0};
+    uint8_t StableEpochs{0};
     bool Valid{false};
 };
 
@@ -97,10 +100,18 @@ BlockInvalidationTable Invalidations;
     bool HasHash = false;
     uint64_t Hash = 0;
     const uint64_t Stamp = UboCacheDetail::Invalidations.QueryStamp(Addr, Size);
+    const bool TrackWrites = Untracked && ::SplatPortEngine::Renderer::Gx2::GuestWriteTrackingEnabled();
+    const uint64_t WriteGen = TrackWrites ? ::SplatPortEngine::Renderer::Gx2::GuestWriteGeneration(Addr, Size) : 0u;
+    const bool StaticReady =
+        TrackWrites && Cached && Cached->Valid && Cached->Slab && Cached->Reuploads == 0u && Cached->StableEpochs >= 2u;
     if (Cached && Cached->Valid) {
         if (!Untracked) {
             Unchanged = (Written <= Cached->Written && Cached->InvalidateStamp == Stamp);
-        } else if (BatchId != 0u && Cached->VerifiedBatch == BatchId && Cached->InvalidateStamp == Stamp) {
+        } else if (StaticReady && Cached->InvalidateStamp == Stamp && Cached->WriteGen == WriteGen) {
+            Unchanged = true;
+            Cached->Epoch = Epoch;
+        } else if (BatchId != 0u && Cached->VerifiedBatch == BatchId && Cached->InvalidateStamp == Stamp &&
+                   (!StaticReady || Cached->WriteGen == WriteGen)) {
             Unchanged = true;
             HasHash = true;
             Hash = Cached->Hash;
@@ -109,8 +120,10 @@ BlockInvalidationTable Invalidations;
             HasHash = true;
             if (Hash == Cached->Hash) {
                 Unchanged = true;
+                if (Cached->Epoch != Epoch && Cached->StableEpochs < 255u) ++Cached->StableEpochs;
                 Cached->VerifiedBatch = BatchId;
                 Cached->InvalidateStamp = Stamp;
+                Cached->WriteGen = WriteGen;
             }
         }
         if (Unchanged) {
@@ -163,13 +176,16 @@ BlockInvalidationTable Invalidations;
         if (!Cached) Cached = &UboCacheDetail::Spans[Key];
         if (Untracked && !HasHash) Hash = Utils::HashBytes(Mem + Addr, Size);
         Cached->Span = Span;
+        if (Cached->Valid && Cached->Reuploads < 255u) ++Cached->Reuploads;
         Cached->StableHits = 0u;
+        Cached->StableEpochs = 0u;
         Cached->Written = Written;
         Cached->Hash = Hash;
         Cached->ReservedSerial = Serial;
         Cached->VerifiedBatch = BatchId;
         Cached->Epoch = Epoch;
         Cached->InvalidateStamp = Stamp;
+        Cached->WriteGen = WriteGen;
         Cached->Valid = true;
         UboCacheDetail::LastKey = Key;
         UboCacheDetail::LastEntry = Cached;

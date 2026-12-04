@@ -56,6 +56,7 @@ void RestoreContextState(uint32_t ContextState, uint8_t* Mem) {
     S.PsFromRegs = Snap.PixelFromRegs;
     ++S.RegGeneration;
     ++S.UfRegGeneration;
+    ++S.VsImportRegGen;
     ++S.TranslatorRegGen;
     ++S.TranslatorTexGen;
     ++S.AttribGen;
@@ -81,11 +82,13 @@ void RestoreContextState(uint32_t ContextState, uint8_t* Mem) {
         const auto& B = Snap.BoundTextures[Slot];
         if (!B.Address) {
             S.Units[Slot].fill(nullptr);
+            S.TextureEntries[Slot] = nullptr;
             continue;
         }
         if (PrevTextures[Slot].Address != B.Address ||
             std::memcmp(PrevTextures[Slot].Descriptor.data(), B.Descriptor.data(), B.Descriptor.size()) != 0) {
             S.Units[Slot].fill(nullptr);
+            S.TextureEntries[Slot] = nullptr;
             UploadTexture(B.Address, Slot, Mem, B.Descriptor.data());
         }
     }

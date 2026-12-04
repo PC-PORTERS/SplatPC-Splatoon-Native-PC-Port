@@ -17,6 +17,7 @@ extern WriteReplayCheckFn ReplayCheckHook;
 extern WriteObserverInstallerFn ObserverInstallerHook;
 
 bool WriteWatchReuseEnabled();
+void RecordGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept;
 
 #if defined(_WIN32)
 struct RangeGeneration {

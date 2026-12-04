@@ -2,6 +2,9 @@
 #include "Cafe/CoreInit/CoreInitDetail.hpp"
 #include "Core/ControlDefaults.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Gx2/WriteWatch.hpp"
+
+#include <algorithm>
 
 #include <cerrno>
 #include <cstdio>
@@ -115,7 +118,12 @@ static void FSReadFile(CPUState* Cpu) {
         return;
     }
     RequireGuestRange(Cpu, Buf, uint64_t(Size) * Count);
-    Ret(Cpu) = static_cast<uint32_t>(std::fread(Cpu->mem + Buf, Size, Count, FileHandles[H]));
+    const size_t Read = std::fread(Cpu->mem + Buf, Size, Count, FileHandles[H]);
+    if (Read && Size) {
+        const uint64_t Bytes = std::min<uint64_t>(uint64_t(Read) * Size, UINT32_MAX);
+        Renderer::Gx2::NotifyGuestRegionWrite(Buf, static_cast<uint32_t>(Bytes));
+    }
+    Ret(Cpu) = static_cast<uint32_t>(Read);
 }
 
 static void FSReadFileWithPos(CPUState* Cpu) {
@@ -126,7 +134,12 @@ static void FSReadFileWithPos(CPUState* Cpu) {
     }
     RequireGuestRange(Cpu, Buf, uint64_t(Size) * Count);
     std::fseek(FileHandles[H], static_cast<long>(Pos), SEEK_SET);
-    Ret(Cpu) = static_cast<uint32_t>(std::fread(Cpu->mem + Buf, Size, Count, FileHandles[H]));
+    const size_t Read = std::fread(Cpu->mem + Buf, Size, Count, FileHandles[H]);
+    if (Read && Size) {
+        const uint64_t Bytes = std::min<uint64_t>(uint64_t(Read) * Size, UINT32_MAX);
+        Renderer::Gx2::NotifyGuestRegionWrite(Buf, static_cast<uint32_t>(Bytes));
+    }
+    Ret(Cpu) = static_cast<uint32_t>(Read);
 }
 
 static void FSWriteFile(CPUState* Cpu) {

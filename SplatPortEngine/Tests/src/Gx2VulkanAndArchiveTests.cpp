@@ -1,6 +1,11 @@
 #include "Cafe/Gx2/Gx2DisplayListDetail.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkStageDescriptorCache.hpp"
+#include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkImages.hpp"
+#include "Backends/Vulkan/VkMemory.hpp"
+#include "Backends/Vulkan/VkSync.hpp"
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/Surface.hpp"
 
@@ -126,6 +131,67 @@ TEST_CASE("Display list archive restores copied tagged list after LRU eviction",
     REQUIRE(FoundCmds != nullptr);
     REQUIRE(FoundCmds->size() == 1u);
     REQUIRE((*FoundCmds)[0].R[0] == 0x42424242u);
+}
+
+TEST_CASE("Non-push StageDescriptors safely bind dynamic UBO and image sets under validation",
+          "[renderer][vulkan][descriptors]") {
+    using namespace Renderer::Backends::Gx2;
+    using namespace Renderer::Backends::Gx2::Internal;
+    namespace Vk = Renderer::Vulkan;
+
+    if (!Vk::IsDeviceReady() && !Vk::InitDevice(nullptr, true)) SKIP("No Vulkan ICD available");
+    InitRenderer();
+    ShutdownDescriptorPools();
+
+    const VkDevice Dev = Vk::GetDevice();
+    const VkDescriptorSetLayoutBinding Bindings[2] = {
+        {0u, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1u, VK_SHADER_STAGE_VERTEX_BIT, nullptr},
+        {1u, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1u, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+    };
+    const VkDescriptorSetLayoutCreateInfo DsCi{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, nullptr, 0u, 2u,
+                                               Bindings};
+    VkDescriptorSetLayout DsLayout = VK_NULL_HANDLE;
+    REQUIRE(vkCreateDescriptorSetLayout(Dev, &DsCi, nullptr, &DsLayout) == VK_SUCCESS);
+    const VkPipelineLayoutCreateInfo PipeCi{
+        VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, nullptr, 0u, 1u, &DsLayout, 0u, nullptr};
+    VkPipelineLayout PipeLayout = VK_NULL_HANDLE;
+    REQUIRE(vkCreatePipelineLayout(Dev, &PipeCi, nullptr, &PipeLayout) == VK_SUCCESS);
+
+    Program Prog{};
+    Prog.SetLayout = DsLayout;
+    Prog.Layout = PipeLayout;
+    Prog.Push = false;
+    Prog.DynamicOffsetIndex.fill(-1);
+    Prog.DynamicUniformBindings.push_back(0u);
+    Prog.DynamicOffsetIndex[0] = 0;
+
+    TexObject* Tex = DummyTexture(2u, false, false, false);
+    REQUIRE(Tex != nullptr);
+    const VkImageView View = TextureObjectView(*Tex, 2u, false, false);
+    const VkSampler Sampler = TextureObjectSampler(Tex->Params, false, false);
+    const Vk::UploadSpan Ubo = Vk::AllocateUpload(256u, 256u);
+    REQUIRE(Ubo.BufferHandle != VK_NULL_HANDLE);
+
+    {
+        Vk::CommandBatchScope Batch;
+        const VkCommandBuffer Cb = Vk::GetCommandBuffer();
+        StageDescriptors D{};
+        AppendStageBufferWrite(D, Ubo.BufferHandle, 0u, 128u, 0u);
+        AppendStageImageWrite(D, Sampler, View, 1u);
+        D.StageBuildId = {11u, 22u};
+        REQUIRE(BindStageDescriptors(Cb, Prog, D));
+
+        D = {};
+        AppendStageBufferWrite(D, Ubo.BufferHandle, 256u, 128u, 0u);
+        AppendStageImageWrite(D, Sampler, View, 1u);
+        D.StageBuildId = {33u, 22u};
+        REQUIRE(BindStageDescriptors(Cb, Prog, D));
+    }
+    REQUIRE(Vk::FinishCommands());
+    REQUIRE(Vk::GetValidationErrorCount() == 0u);
+    ShutdownDescriptorPools();
+    vkDestroyPipelineLayout(Dev, PipeLayout, nullptr);
+    vkDestroyDescriptorSetLayout(Dev, DsLayout, nullptr);
 }
 
 } // namespace SplatPortEngine::Tests

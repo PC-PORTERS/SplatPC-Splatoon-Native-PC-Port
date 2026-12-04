@@ -94,6 +94,7 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
         S.Regs[Idx] = Val;
         AnyChanged |= Changed;
         if (Changed && (Idx == 0xA10Eu || Idx == 0xA10Fu || Idx == 0xA111u || Idx == 0xA280u)) AnyUfChanged = true;
+        if (Changed && Idx >= 0xA0E0u && Idx < 0xA100u) ++S.VsImportRegGen;
         if (Changed && ::SplatPortEngine::Renderer::Gx2::TranslatorReadsRegister(Idx)) AnyTranslatorChanged = true;
         if (Idx == 0xA216u) S.VsFromRegs = true;
         if (Idx == 0xA210u) S.PsFromRegs = true;

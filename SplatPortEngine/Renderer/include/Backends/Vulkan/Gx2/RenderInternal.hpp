@@ -48,6 +48,7 @@ struct VboSlice {
     VkDeviceSize Offset{0};
     uint32_t Size{0};
     uint64_t ChunkId{0};
+    bool StaticTrusted{false};
 };
 
 VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Written, uint32_t Stride);
@@ -162,6 +163,9 @@ std::vector<DepthTarget*> FindDepthViews(uint32_t ImageAddr);
 void BindUnit(uint32_t Unit, TexObject* Obj);
 bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash);
 uint64_t TextureWriteGeneration(uint8_t* Mem, const uint8_t* Data);
+uint64_t TextureRegionInvalidateStamp(uint32_t ImgAddr, uint32_t ImgSize, uint32_t MipAddr, uint32_t MipSize);
+bool IsTextureVerifyDirty(const RenderState& S, TextureEntry& Entry, const uint8_t* Data);
+void ResetTextureInvalidations();
 bool EnsureTextureStorage(TextureEntry& Entry, TexTarget Target, VkFormat Format, uint32_t W, uint32_t H,
                           uint32_t Layers, uint32_t Levels, bool DepthFormat);
 void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem);

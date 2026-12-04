@@ -83,7 +83,8 @@ bool CreateProgramLayouts(Program& P) {
         }
     }
 
-    P.Push = Caps.PushDescriptor && Bindings.size() <= Caps.MaxPushDescriptors;
+    static const bool NoPushDesc = Utils::GetEnvFlag("SPLAT_NO_PUSH_DESC");
+    P.Push = Caps.PushDescriptor && !NoPushDesc && Bindings.size() <= Caps.MaxPushDescriptors;
     P.DynamicUniformBindings.clear();
     P.DynamicOffsetIndex.fill(-1);
     if (!P.Push) {

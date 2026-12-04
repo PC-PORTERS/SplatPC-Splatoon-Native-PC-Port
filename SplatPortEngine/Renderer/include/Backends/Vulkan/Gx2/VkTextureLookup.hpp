@@ -19,13 +19,16 @@ inline uint32_t ComputeTexWord4(const uint8_t* Data) {
     return W4;
 }
 
-inline void SyncSlotTexRegs(RenderState& S, uint32_t Slot, const uint8_t* Data, const TextureEntryCache* Meta) {
+inline void SyncSlotTexRegs(RenderState& S, uint32_t Slot, const uint8_t* Data, TextureEntry& Entry,
+                            bool& OutMetaValid) {
+    OutMetaValid =
+        Entry.HasMeta && std::memcmp(Entry.CachedRegsSlice.data(), Data + 0x88, Entry.CachedRegsSlice.size()) == 0;
     const unsigned RegStage = Slot / 32u, RegSlot = Slot % 32u;
     if (RegStage < 2u && RegSlot < 18u) {
         const unsigned Base = (RegStage == 0u ? 0xE000u : 0xE460u) + RegSlot * 7u;
         const uint32_t Prev0 = S.Regs[Base], Prev4 = S.Regs[Base + 4u];
-        if (Meta && Meta->HasMeta)
-            std::memcpy(&S.Regs[Base], Meta->TexRegs.data(), sizeof(Meta->TexRegs));
+        if (OutMetaValid)
+            std::memcpy(&S.Regs[Base], Entry.CachedTexRegs.data(), sizeof(Entry.CachedTexRegs));
         else
             ExtractTextureRegisters(S.Regs.data(), Data, Slot);
         if (((S.Regs[Base] ^ Prev0) & 7u) != 0u || ((S.Regs[Base + 4u] ^ Prev4) & 0x300u) != 0u) ++S.TranslatorTexGen;
@@ -35,21 +38,15 @@ inline void SyncSlotTexRegs(RenderState& S, uint32_t Slot, const uint8_t* Data, 
 }
 
 inline TextureEntry& LookupOrCreateTexEntry(uint8_t* Mem, const uint8_t* Data, uint32_t Slot, uint32_t TexAddr,
-                                            bool HasDesc, TextureEntryCache*& OutMru) {
+                                            bool HasDesc) {
+    (void)HasDesc;
     auto& S = State();
-    auto& Cached = S.TextureEntries[Slot];
-    if (Cached.Entry && Cached.Mem == Mem && std::memcmp(Cached.Layout.data(), Data, Cached.Layout.size()) == 0) {
-        Cached.Entry->Tex.OwnerEntry = Cached.Entry;
-        OutMru = nullptr;
-        return *Cached.Entry;
-    }
     auto& Mru = S.TextureEntryMru[(TexAddr >> 4) & (S.TextureEntryMru.size() - 1u)];
-    if (!HasDesc && Mru.Entry && Mru.Mem == Mem && Mru.TexAddr == TexAddr &&
+    if (Mru.Entry && Mru.Mem == Mem && Mru.TexAddr == TexAddr &&
         std::memcmp(Mru.Layout.data(), Data, Mru.Layout.size()) == 0) {
-        Cached = Mru;
-        Cached.Entry->Tex.OwnerEntry = Cached.Entry;
-        OutMru = &Mru;
-        return *Cached.Entry;
+        Mru.Entry->Tex.OwnerEntry = Mru.Entry;
+        S.TextureEntries[Slot] = Mru.Entry;
+        return *Mru.Entry;
     }
     TextureEntryIndexKey IdxKey{Mem};
     std::memcpy(IdxKey.Layout.data(), Data, IdxKey.Layout.size());
@@ -58,21 +55,22 @@ inline TextureEntry& LookupOrCreateTexEntry(uint8_t* Mem, const uint8_t* Data, u
         ++Counters().TextureEntrySearches;
         It->second = &S.TexMap[BuildTextureImageKey(Mem, Data)];
     }
-    Cached = {Mem, IdxKey.Layout, It->second, TexAddr, 0u, {}, false};
-    if (!Cached.Entry->Tex.Id) Cached.Entry->Tex.Id = S.NextObjectId++;
-    Cached.Entry->Tex.OwnerEntry = Cached.Entry;
-    if (!HasDesc) Mru = Cached;
-    OutMru = HasDesc ? nullptr : &Mru;
-    return *Cached.Entry;
+    TextureEntry* Entry = It->second;
+    if (!Entry->Tex.Id) Entry->Tex.Id = S.NextObjectId++;
+    Entry->Tex.OwnerEntry = Entry;
+    Mru = {Mem, IdxKey.Layout, Entry, TexAddr};
+    S.TextureEntries[Slot] = Entry;
+    return *Entry;
 }
 
-inline void PopulateTexMruMeta(RenderState& S, uint32_t Slot, uint32_t Word4, TextureEntryCache* Mru) {
-    if (!Mru || Mru->HasMeta || (Slot / 32u) >= 2u || (Slot % 32u) >= 18u) return;
+inline void PopulateTexEntryMeta(RenderState& S, uint32_t Slot, const uint8_t* Data, uint32_t Word4,
+                                 TextureEntry& Entry, bool MetaValid) {
+    if (MetaValid || (Slot / 32u) >= 2u || (Slot % 32u) >= 18u) return;
     const unsigned Base = ((Slot / 32u) == 0u ? 0xE000u : 0xE460u) + (Slot % 32u) * 7u;
-    Mru->Word4 = Word4;
-    std::memcpy(Mru->TexRegs.data(), &S.Regs[Base], sizeof(Mru->TexRegs));
-    Mru->HasMeta = true;
-    S.TextureEntries[Slot] = *Mru;
+    Entry.CachedWord4 = Word4;
+    std::memcpy(Entry.CachedRegsSlice.data(), Data + 0x88, Entry.CachedRegsSlice.size());
+    std::memcpy(Entry.CachedTexRegs.data(), &S.Regs[Base], sizeof(Entry.CachedTexRegs));
+    Entry.HasMeta = true;
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

@@ -30,7 +30,6 @@ void BuildStageTextures(uint8_t* Mem, RenderState& S, Program& Prog, unsigned St
     const auto& Vk = Info.Vk;
     const uint64_t EffColorRev = S.EffectiveColorRevision();
     const uint64_t EffDepthRev = S.EffectiveDepthRevision();
-    const bool PendingClears = S.HasPendingTargetClears;
     uint64_t ReadHash = 0x517CC1B727220A95ull ^ uint64_t(Stage);
     uint64_t WriteHash = 0x9E3779B97F4A7C15ull ^ (uint64_t(Stage) << 32) ^ Prog.LiveTextures[Stage];
 
@@ -39,9 +38,9 @@ void BuildStageTextures(uint8_t* Mem, RenderState& S, Program& Prog, unsigned St
         const uint32_t Unit = (Stage == 0 ? 32u : 0u) + T;
         const uint32_t SIdx = (Stage == 0 ? 18u : 0u) + T;
         if (S.SamplerCompare[SIdx] != Info.TextureCompare[T]) SetSamplerComparison(Unit, Info.TextureCompare[T]);
-        const auto* Ent = S.TextureEntries[Unit].Entry;
-        if (!Ent || Ent->Verify || !Ent->NoColorAlias || !Ent->NoDepthAlias || PendingClears ||
-            Ent->ColorRevision != EffColorRev || Ent->DepthRevision != EffDepthRev) {
+        const auto* Ent = S.TextureEntries[Unit];
+        if (!Ent || Ent->Verify || !Ent->NoColorAlias || !Ent->NoDepthAlias || Ent->ColorRevision != EffColorRev ||
+            Ent->DepthRevision != EffDepthRev) {
             RefreshBoundRenderTexture(Unit, Mem);
         }
 

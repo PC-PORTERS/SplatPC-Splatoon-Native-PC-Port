@@ -14,14 +14,6 @@
 
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
-struct TextureAddressRange {
-    uint32_t ImageAddr{0};
-    uint32_t ImageEnd{0};
-    uint32_t MipAddr{0};
-    uint32_t MipEnd{0};
-    TextureEntry* Entry{nullptr};
-};
-
 struct BoundAliasMemo {
     uint32_t Image{0};
     uint64_t ColorRev{UINT64_MAX};
@@ -42,11 +34,9 @@ struct RenderState {
     uint64_t EffectiveColorRevision() const noexcept { return ColorViewRevision + CbMap.size(); }
     uint64_t EffectiveDepthRevision() const noexcept { return DepthViewRevision + DepthMap.size(); }
 
-    std::array<TextureEntryCache, 96> TextureEntries{};
-    std::array<TextureEntryCache, 512> TextureEntryMru{};
+    std::array<TextureEntry*, 96> TextureEntries{};
+    std::array<TextureEntryCache, 2048> TextureEntryMru{};
     std::unordered_map<TextureEntryIndexKey, TextureEntry*, TextureEntryIndexHash> TextureEntryIndex;
-    std::vector<TextureAddressRange> TexAddrIndex;
-    size_t TexAddrIndexedCount{0};
     std::array<BoundAliasMemo, 96> BoundAliasMemoEntries{};
 
     uint32_t NextObjectId{1};
@@ -60,12 +50,14 @@ struct RenderState {
     std::array<uint32_t, LatteRegisterCount> Regs{};
     uint64_t RegGeneration{0};
     uint64_t UfRegGeneration{0};
+    uint64_t VsImportRegGen{0};
     uint64_t TranslatorRegGen{0};
     uint64_t TranslatorTexGen{0};
     uint64_t AttribGen{1};
     uint64_t VertexInvalidationGen{0};
     uint64_t UboInvalidationGen{0};
     uint64_t TexInvalidationGen{0};
+    uint64_t ShaderInvalidationGen{0};
     uint64_t StreamoutGen{0};
     std::array<uint64_t, 2> TextureGen{1, 1};
     std::array<uint64_t, 2> SamplerGen{1, 1};

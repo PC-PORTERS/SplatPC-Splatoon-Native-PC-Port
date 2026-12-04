@@ -18,7 +18,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 namespace VertexDetail {
 ::SplatPortEngine::Renderer::Vulkan::Buffer NullVertex{};
-std::array<FastInputMemo, 512> FastInputs{};
+std::array<std::array<FastInputMemo, 2>, 1024> FastInputs{};
 } // namespace VertexDetail
 
 bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* OutAttrsBytes,
@@ -40,11 +40,11 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
 
     auto& Plan = Prog.VertexFetch;
     if (!Plan.Valid || Plan.Revision != Rev || Plan.InputLimit != Limit ||
-        (Plan.RegGen != S.RegGeneration &&
+        (Plan.RegGen != S.VsImportRegGen &&
          !std::equal(Plan.Imports.begin(), Plan.Imports.end(), S.Regs.begin() + 0xA0E0u))) {
         Plan.Valid = true;
         Plan.Revision = Rev;
-        Plan.RegGen = S.RegGeneration;
+        Plan.RegGen = S.VsImportRegGen;
         Plan.InputLimit = Limit;
         Plan.UsedSlots = 0;
         Plan.Attributes.clear();
@@ -67,7 +67,7 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
                  Attr.PerInstance, Imported[Attr.Semantic]});
         }
     } else {
-        Plan.RegGen = S.RegGeneration;
+        Plan.RegGen = S.VsImportRegGen;
     }
 
     uint32_t SlotHash = Prog.Id * 2654435761u ^ uint32_t(Rev);
@@ -75,11 +75,16 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
         const unsigned Slot = static_cast<unsigned>(std::countr_zero(M));
         SlotHash = (SlotHash * 16777619u) ^ S.Attrib[Slot].GuestAddr ^ (S.Attrib[Slot].Size << 7);
     }
-    auto& Fast = VertexDetail::FastInputs[SlotHash & (VertexDetail::FastInputs.size() - 1u)];
-    if (TryReplayFastInputs(Fast, Mem, Prog, Rev, Epoch, Serial, Plan.UsedSlots, S, OutCount, OutAttrsBytes, OutBuffers,
-                            OutOffsets)) {
-        return true;
+    auto& Set = VertexDetail::FastInputs[(SlotHash ^ (SlotHash >> 10)) & (VertexDetail::FastInputs.size() - 1u)];
+    for (size_t I = 0u; I < Set.size(); ++I) {
+        if (TryReplayFastInputs(Set[I], Mem, Prog, Rev, Epoch, Serial, Plan.UsedSlots, S, OutCount, OutAttrsBytes,
+                                OutBuffers, OutOffsets)) {
+            if (I > 0u) std::swap(Set[0], Set[I]);
+            return true;
+        }
     }
+    std::swap(Set[0], Set[1]);
+    auto& Fast = Set[0];
 
     std::array<WriteRange, 32> Checks{};
     std::array<unsigned, 32> CheckedSlots{};
@@ -103,21 +108,27 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
     uint32_t ValidVbos = 0u;
     uint32_t ChunkCount = 0u;
     std::array<uint64_t, 32> ChunkIds{};
+    bool AllStaticTrusted = AllUntracked && CheckCount > 0u;
     for (unsigned I = 0; I < CheckCount; ++I) {
         const unsigned Slot = CheckedSlots[I];
         VkBuffer XfbBuf = VK_NULL_HANDLE;
         VkDeviceSize XfbOff = 0u;
         if (TryResolveGpuStreamoutBuffer(Mem, Checks[I].Address, Checks[I].Size, XfbBuf, XfbOff)) {
             Vbos[Slot] = {XfbBuf, XfbOff, Checks[I].Size, 0u};
+            AllStaticTrusted = false;
         } else {
             if (HasPendingStreamouts() && OverlapsPendingStreamout(Checks[I].Address, Checks[I].Size)) {
                 FlushStreamouts(Mem);
                 Checks[I].Generation = WriteGeneration(Mem, Checks[I].Address, Checks[I].Size);
-                if (Checks[I].Generation != WriteUntracked) AllUntracked = false;
+                if (Checks[I].Generation != WriteUntracked) {
+                    AllUntracked = false;
+                    AllStaticTrusted = false;
+                }
             }
             Vbos[Slot] = CachedVertexBufferSlice(Mem, Checks[I].Address, Checks[I].Size, Checks[I].Generation,
                                                  S.Attrib[Slot].Stride);
             if (Vbos[Slot].ChunkId != 0u) ChunkIds[ChunkCount++] = Vbos[Slot].ChunkId;
+            if (!Vbos[Slot].StaticTrusted) AllStaticTrusted = false;
         }
         if (Vbos[Slot].Buffer) ValidVbos |= (1u << Slot);
     }
@@ -189,15 +200,15 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
                 break;
             }
         }
-        StoreFastInputs(Fast, Mem, Prog, Rev, Epoch, Serial, Plan.UsedSlots, S, HasInst, AllUntracked, CheckCount,
-                        CheckedSlots.data(), Checks.data(), ChunkCount, ChunkIds.data(), OutCount, OutAttrs,
-                        OutBuffers.data(), OutOffsets.data());
+        StoreFastInputs(Fast, Mem, Prog, Rev, Epoch, Serial, Plan.UsedSlots, S, HasInst, AllUntracked,
+                        AllStaticTrusted && ChunkCount == 0u, CheckCount, CheckedSlots.data(), Checks.data(),
+                        ChunkCount, ChunkIds.data(), OutCount, OutAttrs, OutBuffers.data(), OutOffsets.data());
     }
     return true;
 }
 
 void ShutdownVertexBuffers() {
-    VertexDetail::FastInputs.fill({});
+    for (auto& Set : VertexDetail::FastInputs) Set.fill({});
     ResetVertexBufferCache();
     ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(VertexDetail::NullVertex);
     VertexDetail::NullVertex = {};

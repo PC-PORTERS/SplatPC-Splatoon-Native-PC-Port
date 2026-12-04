@@ -65,8 +65,8 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
     const VkPrimitiveTopology Topology = Internal::PrimitiveToVk(Prim);
     auto& Prev = DrawDetail::LastDraw;
     const bool SameAttachmentMeta = Prev.MatchesAttachmentMeta(S, Prog, Topology, StreamoutOnly);
-    std::array<VkFormat, 8> Colors{};
-    std::array<VkPipelineColorBlendAttachmentState, 8> Blend{};
+    std::array<VkFormat, 8> Colors;
+    std::array<VkPipelineColorBlendAttachmentState, 8> Blend;
     uint32_t UintMask = 0, SintMask = 0;
     VkFormat DepthFmt = VK_FORMAT_UNDEFINED;
     bool Stencil = false;
@@ -86,8 +86,8 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
 
     const uint32_t Loops = S.DrawFirstInstance ? S.DrawInstances : 1u;
     const bool HasModCallbacks = ModRenderBridge::HasActiveCallbacks();
-    std::array<uint32_t, 16> VsUbAddrs{}, VsUbSizes{};
-    std::array<uint32_t, 8> ColorFmts{};
+    std::array<uint32_t, 16> VsUbAddrs, VsUbSizes;
+    std::array<uint32_t, 8> ColorFmts;
     if (HasModCallbacks) {
         for (size_t U = 0; U < 16u; ++U) {
             VsUbAddrs[U] = S.UniformBlocks[0][U].Address;
@@ -110,6 +110,7 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         if (HasModCallbacks && I == 0 &&
             Internal::TryModPreDraw(Mem, Prim, Count, Colors, DepthFmt, Stencil, StreamoutOnly, VsUbAddrs, VsUbSizes,
                                     ColorFmts)) {
+            Prev.Valid = false;
             Any = true;
             break;
         }

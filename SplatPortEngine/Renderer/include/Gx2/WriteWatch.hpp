@@ -37,5 +37,8 @@ using WriteObserverInstallerFn = void (*)(uint8_t* Mem, void (*Callback)(uint32_
                                           void* User);
 void SetWriteWatchHooks(WriteReplayCheckFn ReplayCheck, WriteObserverInstallerFn ObserverInstaller);
 void NotifyGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept;
+void EnableGuestWriteTracking(bool Enabled = true) noexcept;
+bool GuestWriteTrackingEnabled() noexcept;
+uint64_t GuestWriteGeneration(uint32_t Addr, uint32_t Size) noexcept;
 
 } // namespace SplatPortEngine::Renderer::Gx2

@@ -2,6 +2,7 @@
 #include "Gx2/Perf.hpp"
 #include "Gx2/Surface.hpp"
 #include "Gx2/WriteWatch.hpp"
+#include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
@@ -9,10 +10,15 @@
 #include "Backends/Vulkan/VkSync.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <vector>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
+
+namespace TextureManagerDetail {
+BlockInvalidationTable Invalidations;
+}
 
 template <class Map, class Target> static std::vector<Target*> FindViewsByImage(Map& M, uint32_t ImageAddr) {
     std::vector<Target*> Out;
@@ -47,15 +53,44 @@ void BindUnit(uint32_t Unit, TexObject* Obj) {
     }
 }
 
-static uint64_t DenseLargeCompressedHash(const uint8_t* Ptr, uint32_t Bytes) {
+static uint64_t DenseLargeTextureHash(const uint8_t* Ptr, uint32_t Bytes, bool Compressed) {
     if (Bytes <= (512u << 10)) return Utils::HashBytes(Ptr, Bytes);
-    uint64_t H = Utils::HashBytes(Ptr, 64u) ^ Utils::HashBytes(Ptr + Bytes - 64u, 64u);
-    for (uint32_t Off = 0u; Off + 8u <= Bytes; Off += 1024u) {
+    uint64_t H = Utils::HashBytes(Ptr, 256u) ^ Utils::HashBytes(Ptr + Bytes - 256u, 256u);
+    const uint32_t Span = Bytes - 512u;
+    const uint32_t MinStep = Compressed ? 2040u : 1016u;
+    const uint32_t Step = std::max<uint32_t>(MinStep, ((Span / 256u) & ~15u) | 8u);
+    const uint32_t Limit = Bytes - 256u;
+    for (uint32_t Off = 256u; Off + 8u <= Limit; Off += Step) {
         uint64_t W = 0u;
         std::memcpy(&W, Ptr + Off, 8u);
-        H = Utils::Avalanche64(H ^ W ^ Off);
+        H = std::rotl(H + W + Off, 13);
     }
-    return H ^ Bytes;
+    return Utils::Avalanche64(H ^ Bytes);
+}
+
+uint64_t TextureRegionInvalidateStamp(uint32_t ImgAddr, uint32_t ImgSize, uint32_t MipAddr, uint32_t MipSize) {
+    uint64_t Stamp = (ImgAddr && ImgSize) ? TextureManagerDetail::Invalidations.QueryStamp(ImgAddr, ImgSize) : 0u;
+    if (MipAddr && MipSize)
+        Stamp ^= TextureManagerDetail::Invalidations.QueryStamp(MipAddr, MipSize) * 0x9E3779B97F4A7C15ull;
+    return Stamp;
+}
+
+bool IsTextureVerifyDirty(const RenderState& S, TextureEntry& Entry, const uint8_t* Data) {
+    if (Entry.Verify) return true;
+    if (Entry.InvalidateGen == S.TexInvalidationGen) return false;
+    const uint32_t MipAddr = Data ? ReadDescriptorWord(Data, SurfaceOffset::Mipmaps) : Entry.MipAddr;
+    const uint32_t MipSize = Data ? ReadDescriptorWord(Data, SurfaceOffset::MipmapSize) : Entry.MipSize;
+    const uint64_t Stamp = TextureRegionInvalidateStamp(Entry.ImageAddr, Entry.ImageSize, MipAddr, MipSize);
+    if (Stamp != Entry.InvalidateStamp) {
+        Entry.Verify = true;
+        return true;
+    }
+    Entry.InvalidateGen = S.TexInvalidationGen;
+    return false;
+}
+
+void ResetTextureInvalidations() {
+    TextureManagerDetail::Invalidations.Reset();
 }
 
 bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash) {
@@ -72,8 +107,8 @@ bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash) {
         const uint32_t Addr = ReadDescriptorWord(Data, Offset + 4u);
         if (!Bytes) continue;
         if (!Addr || !MemoryAccessible(Mem, Addr, Bytes)) return false;
-        H0 ^= (Compressed && Bytes > (512u << 10)) ? DenseLargeCompressedHash(Mem + Addr, Bytes)
-                                                   : Utils::HashBytes(Mem + Addr, Bytes);
+        H0 ^= (Bytes > (512u << 10)) ? DenseLargeTextureHash(Mem + Addr, Bytes, Compressed)
+                                     : Utils::HashBytes(Mem + Addr, Bytes);
         H1 = (H1 ^ H0) * Utils::XxHash64Prime1;
     }
     OutHash = H0 ^ (H1 >> 31);
@@ -134,8 +169,8 @@ void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem) {
     const uint64_t ColorRev = S.EffectiveColorRevision();
     const uint64_t DepthRev = S.EffectiveDepthRevision();
     const uint64_t ImgGen = ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration();
-    const auto* Entry = S.TextureEntries[Unit].Entry;
-    const bool VerifyDirty = (Entry && Entry->Verify);
+    auto* Entry = S.TextureEntries[Unit];
+    const bool VerifyDirty = (Entry && IsTextureVerifyDirty(S, *Entry, nullptr));
     auto& Memo = S.BoundAliasMemoEntries[Unit];
     if (!VerifyDirty && Memo.Image == Image && Memo.ColorRev == ColorRev && Memo.DepthRev == DepthRev) {
         if (Memo.IsPlain) return;
@@ -182,38 +217,8 @@ void InvalidateTextures(uint32_t Addr, uint32_t Size) {
     PerfScope Scope(PerfSlot::Invalidate);
     // Global blanket invalidation (0xFFFFFFFF) matches main/Cemu: real CPU writes flush their own range.
     if (!Size || !Addr || Size == 0xFFFFFFFFu) return;
-    auto& S = Internal::State();
-    const uint64_t Start = Addr;
-    const uint64_t End = uint64_t(Addr) + Size;
-
-    if (S.TexAddrIndexedCount != S.TexMap.size()) {
-        S.TexAddrIndex.clear();
-        S.TexAddrIndex.reserve(S.TexMap.size());
-        for (auto& [Key, Entry] : S.TexMap) {
-            const uint32_t ImgAddr = Key.second[SurfaceOffset::Image / 4u];
-            const uint32_t ImgSize = Key.second[SurfaceOffset::ImageSize / 4u];
-            const uint32_t MipAddr = Key.second[SurfaceOffset::Mipmaps / 4u];
-            const uint32_t MipSize = Key.second[SurfaceOffset::MipmapSize / 4u];
-            TextureAddressRange Range{};
-            Range.ImageAddr = ImgAddr;
-            Range.ImageEnd = ImgAddr + ImgSize;
-            Range.MipAddr = MipAddr;
-            Range.MipEnd = MipAddr + MipSize;
-            Range.Entry = &Entry;
-            S.TexAddrIndex.push_back(Range);
-        }
-        S.TexAddrIndexedCount = S.TexMap.size();
-    }
-
-    auto Overlaps = [Start, End](uint32_t A, uint32_t B) {
-        return A && B > A && uint64_t(A) < End && uint64_t(B) > Start;
-    };
-    for (const auto& Range : S.TexAddrIndex) {
-        if (Overlaps(Range.ImageAddr, Range.ImageEnd) || Overlaps(Range.MipAddr, Range.MipEnd)) {
-            Range.Entry->Verify = true;
-            ++S.TexInvalidationGen;
-        }
-    }
+    Internal::TextureManagerDetail::Invalidations.Invalidate(Addr, Size);
+    ++Internal::State().TexInvalidationGen;
 }
 
 void Invalidate(uint32_t Mode, uint32_t Addr, uint32_t Size) {

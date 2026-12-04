@@ -5,6 +5,7 @@
 #include "Gx2/ShaderProgram.hpp"
 #include "MemoryLayout.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkProgramFastResolve.hpp"
 #include "Utils.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/Gx2/VkProgramLinkerDetail.hpp"
@@ -130,6 +131,9 @@ static ShaderProgramInfo ActiveShaderProgram(RenderState& S, uint8_t* Mem, bool 
 Program* ResolveActiveProgram(uint8_t* Mem) {
     PerfScope Scope(PerfSlot::Shader);
     auto& S = State();
+    const uint32_t Prim = S.Regs[0x2256u] & 31u;
+    const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
+    if (Program* Quick = TryQuickProgramHit(S, Mem, Prim, Epoch)) return EnsureProgramCompiled(Quick);
     WarmStart();
     const auto Vs = ActiveShaderProgram(S, Mem, false);
     const auto Ps = ActiveShaderProgram(S, Mem, true);
@@ -144,40 +148,37 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
     const std::span<const R700FetchAttribute> Attrs =
         Fs ? std::span<const R700FetchAttribute>(Fs->Attributes) : std::span<const R700FetchAttribute>{};
     const uint64_t FetchRev = Fs ? Fs->Revision : 0u;
-    const uint32_t Prim = S.Regs[0x2256u] & 31u;
     const uint32_t Rect = (Prim == 0x11u) ? 1u : ((Prim == 0x13u || Prim == 0x14u) ? 2u : 0u);
     const uint32_t Points = (Prim == 0x01u) ? 1u : 0u;
+
+    auto Finish = [&](Program* P, const char* Tag) -> Program* {
+        Program* Out = EnsureProgramCompiled(P);
+        if (Out)
+            StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Out);
+        else
+            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail(Tag, Vs.Address, Ps.Address, P->Id,
+                                                                            P->Valid ? 1u : 0u);
+        return Out;
+    };
 
     uint64_t MemoKey = 0u;
     if (Program* FastHit =
             TryResolveProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, MemoKey)) {
-        Program* Out = EnsureProgramCompiled(FastHit);
-        if (!Out) {
-            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail("ensure_fast", Vs.Address, Ps.Address,
-                                                                            FastHit->Id, FastHit->Valid ? 1u : 0u);
-        }
-        return Out;
+        return Finish(FastHit, "ensure_fast");
     }
 
     const auto Keys = ComputeShaderKeys({Mem + Vs.Address, Vs.Size}, {Mem + Ps.Address, Ps.Size}, S.Regs, Attrs,
                                         S.CurVsAttribs, Rect, Points);
     if (Program* Hit = LookupProgramMru(Keys.ExactKey)) {
         RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Hit);
-        Program* Out = EnsureProgramCompiled(Hit);
-        if (!Out) {
-            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail("ensure_exact", Vs.Address, Ps.Address,
-                                                                            Hit->Id, Hit->Valid ? 1u : 0u);
-        }
-        return Out;
+        return Finish(Hit, "ensure_exact");
     }
     if (Program* CachedCanon = FindCachedProgram(Keys.CanonKey)) {
-        if (Program* Hit = EnsureProgramCompiled(CachedCanon)) {
+        if (Program* Hit = Finish(CachedCanon, "ensure_canon")) {
             StoreCachedProgram(Keys.ExactKey, Hit);
             RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Hit);
             return Hit;
         }
-        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail("ensure_canon", Vs.Address, Ps.Address,
-                                                                        CachedCanon->Id, CachedCanon->Valid ? 1u : 0u);
         return nullptr;
     }
 
@@ -226,6 +227,10 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
     StoreCachedProgram(Keys.ExactKey, Prog);
     if (Keys.CanonKey) StoreCachedProgram(Keys.CanonKey, Prog);
     RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Prog);
+    if (Program* Out = EnsureProgramCompiled(Prog)) {
+        StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Out);
+        return Out;
+    }
     return Prog;
 }
 
