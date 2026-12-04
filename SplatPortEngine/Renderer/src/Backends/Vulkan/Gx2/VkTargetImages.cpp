@@ -1,6 +1,7 @@
 #include "Gx2/RenderApi.hpp"
 #include "Backends/Vulkan/Resolution.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
@@ -124,23 +125,57 @@ void ClearImageColor(::SplatPortEngine::Renderer::Vulkan::Image& Image, const Vk
     if (!Image.Handle) return;
     EndRendering();
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+    if (::SplatPortEngine::Renderer::Vulkan::FormatIsCompressed(Image.Desc.Format)) {
+        const uint32_t Bpb =
+            ::SplatPortEngine::Renderer::Vulkan::FormatBlockBytes(Image.Desc.Format, VK_IMAGE_ASPECT_COLOR_BIT);
+        const uint32_t Layers = std::max(1u, Image.Desc.Layers);
+        uint32_t MaxMipBytes = 0u;
+        for (uint32_t M = 0u; M < std::max(1u, Image.Desc.Levels); ++M) {
+            const uint32_t Mw = std::max(1u, Image.Desc.Width >> M);
+            const uint32_t Mh = std::max(1u, Image.Desc.Height >> M);
+            const uint32_t Bytes = ((Mw + 3u) / 4u) * ((Mh + 3u) / 4u) * Bpb * Layers;
+            MaxMipBytes = std::max(MaxMipBytes, Bytes);
+        }
+        const auto Zero = ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(std::max(16u, MaxMipBytes), 16u);
+        if (!Zero.Data) return;
+        std::memset(Zero.Data, 0, Zero.Size);
+        ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Image, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                               VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
+        std::vector<VkBufferImageCopy> Regions;
+        Regions.reserve(std::max(1u, Image.Desc.Levels));
+        for (uint32_t M = 0u; M < std::max(1u, Image.Desc.Levels); ++M) {
+            VkBufferImageCopy R{};
+            R.bufferOffset = Zero.Offset;
+            R.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, M, 0u, Layers};
+            R.imageExtent = {std::max(1u, Image.Desc.Width >> M), std::max(1u, Image.Desc.Height >> M), 1u};
+            Regions.push_back(R);
+        }
+        vkCmdCopyBufferToImage(Cb, Zero.BufferHandle, Image.Handle, VK_IMAGE_LAYOUT_GENERAL, uint32_t(Regions.size()),
+                               Regions.data());
+        ::SplatPortEngine::Renderer::Vulkan::NoteImageWriteStage(Image, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                 VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        return;
+    }
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Image, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
     const VkImageSubresourceRange Range{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0,
                                         VK_REMAINING_ARRAY_LAYERS};
     vkCmdClearColorImage(Cb, Image.Handle, VK_IMAGE_LAYOUT_GENERAL, &Value, 1, &Range);
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Image);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageWriteStage(Image, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                                                             VK_ACCESS_2_TRANSFER_WRITE_BIT);
 }
 
 void ClearImageDepth(::SplatPortEngine::Renderer::Vulkan::Image& Image, float Depth, uint32_t Stencil) {
     if (!Image.Handle) return;
     EndRendering();
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_CLEAR_BIT,
-                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Image, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
     const VkClearDepthStencilValue ClearVal{Depth, Stencil};
     const VkImageSubresourceRange Range{Image.Aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
     vkCmdClearDepthStencilImage(Cb, Image.Handle, VK_IMAGE_LAYOUT_GENERAL, &ClearVal, 1, &Range);
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Image);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageWriteStage(Image, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                                                             VK_ACCESS_2_TRANSFER_WRITE_BIT);
 }
 
 void FlushPendingColorClear(ColorTarget& Target) {
@@ -161,12 +196,13 @@ void FlushPendingDepthClear(DepthTarget& Target) {
     if (!Aspect || !Target.Img.Handle) return;
     EndRendering();
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_CLEAR_BIT,
-                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Target.Img, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, Aspect == Target.Img.Aspect);
     const VkClearDepthStencilValue ClearVal{Depth, Stencil};
     const VkImageSubresourceRange Range{Aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
     vkCmdClearDepthStencilImage(Cb, Target.Img.Handle, VK_IMAGE_LAYOUT_GENERAL, &ClearVal, 1, &Range);
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Target.Img);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageWriteStage(Target.Img, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                                                             VK_ACCESS_2_TRANSFER_WRITE_BIT);
 }
 
 void FlushAllPendingClears() {

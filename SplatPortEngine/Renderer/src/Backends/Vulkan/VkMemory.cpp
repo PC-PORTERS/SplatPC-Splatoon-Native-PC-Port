@@ -42,9 +42,11 @@ static MemoryTypesList SelectMemoryTypes(const VkPhysicalDeviceMemoryProperties&
     auto Score = [&](uint32_t Type) {
         const auto Flags = Props.memoryTypes[Type].propertyFlags;
         const int Local = (Flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) ? 1 : 0;
+        const int HostVis = (Flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) ? 1 : 0;
         const int Coherent = (Flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) ? 1 : 0;
         const int Cached = (Flags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) ? 1 : 0;
         if (Use == MemoryUse::DeviceLocal) return Local * 100;
+        if (Use == MemoryUse::DeviceLocalMapped) return Local * 100 + HostVis * 40 + Coherent * 10;
         if (Use == MemoryUse::Readback) return Cached * 100 + Coherent * 10 + Local;
         return Local * 100 + Coherent * 10;
     };
@@ -55,7 +57,10 @@ static MemoryTypesList SelectMemoryTypes(const VkPhysicalDeviceMemoryProperties&
                       VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD)) != 0u) {
             continue;
         }
-        if (Use != MemoryUse::DeviceLocal && (Flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0u) continue;
+        if (Use != MemoryUse::DeviceLocal && Use != MemoryUse::DeviceLocalMapped &&
+            (Flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) == 0u) {
+            continue;
+        }
         uint32_t Pos = Out.Count++;
         while (Pos > 0u && Score(I) > Score(Out.Indices[Pos - 1u])) {
             Out.Indices[Pos] = Out.Indices[Pos - 1u];
@@ -74,7 +79,7 @@ Allocation AllocateMemory(const VkMemoryRequirements& Requirements, MemoryUse Us
     const auto& MemProps = Detail::GetDeviceState().MemoryProps;
     const auto& Limits = GetCaps().Limits;
     const auto Types = Detail::SelectMemoryTypes(MemProps, Requirements.memoryTypeBits, Use);
-    const bool Mapped = (Use != MemoryUse::DeviceLocal);
+    const bool AllowMap = (Use != MemoryUse::DeviceLocal);
 
     static std::array<VkDeviceSize, VK_MAX_MEMORY_TYPES> BlockLimit{};
     static std::array<uint32_t, VK_MAX_MEMORY_TYPES> MissesSinceLimit{};
@@ -85,6 +90,7 @@ Allocation AllocateMemory(const VkMemoryRequirements& Requirements, MemoryUse Us
         const uint32_t Type = Types.Indices[Cand];
         const auto& MemType = MemProps.memoryTypes[Type];
         if (Requirements.size > MemProps.memoryHeaps[MemType.heapIndex].size) continue;
+        const bool Mapped = AllowMap && ((MemType.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0u);
 
         Allocation Out;
         Out.Size = Requirements.size;

@@ -30,6 +30,10 @@ struct NativeQuery {
 
 struct SamplerSlotState {
     TexParams Params{};
+    uint64_t Generation{1};
+    VkSampler CachedSampler{VK_NULL_HANDLE};
+    bool CachedShadow{false};
+    bool CachedInteger{false};
     bool Valid{false};
 };
 

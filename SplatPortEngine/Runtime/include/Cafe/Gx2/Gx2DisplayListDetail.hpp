@@ -23,8 +23,11 @@ enum class BakedOpKind : uint8_t {
     SetAttribBuffer,
     SetUniformBlock,
     SetShader,
+    SetFetchShader,
     SetSampler,
-    SetTexture
+    SetTexture,
+    RegWrite,
+    CallDisplayList
 };
 
 struct RecordedCommand {
@@ -71,6 +74,9 @@ SharedCommands RestoreArchivedCommands(uint64_t Offset);
 uint64_t NotArchivedOffset();
 
 bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedCommands& OutCmds, SharedBaked& OutBaked);
+const BakedList* FindBakedListFast(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedBaked& OutKeepAlive);
+void ExecuteDisplayListCall(CPUState* Cpu, uint32_t ListAddr, uint32_t Size, unsigned Depth);
+CPUState& ScratchReplayCpu(uint8_t* Mem, uint32_t Lr);
 uint32_t FindRecordedListId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size);
 bool TryReuseContent(uint64_t Hash, SharedCommands& OutCmds, uint32_t& OutId);
 bool TryReuseSnapshot(uint8_t* Mem, uint32_t Buffer, uint32_t Capacity, DescriptorFn Fn,

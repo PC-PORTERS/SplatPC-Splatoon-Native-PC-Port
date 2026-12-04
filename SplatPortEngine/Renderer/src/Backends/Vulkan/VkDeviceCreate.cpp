@@ -74,6 +74,8 @@ bool CreateLogicalDeviceForSelectedGpu(DeviceState& S, bool NativeDepth) {
     ChainNode(DivisorKhr || DivisorExt, Divisor);
     ChainNode(ProvokingExt, Provoking);
     ChainNode(ClipEnableExt, ClipEnable);
+    OptionalDeviceFeatureChain OptChain{};
+    QueryAndPrepareOptionalDeviceFeatures(DevExts, S.Surface != VK_NULL_HANDLE, Enable, OptChain, Tail);
     vkGetPhysicalDeviceFeatures2(S.Physical, &F2);
 
     if (const char* Missing = FindMissingRequiredFeature(F2.features, F12, F13)) {
@@ -160,6 +162,7 @@ bool CreateLogicalDeviceForSelectedGpu(DeviceState& S, bool NativeDepth) {
         EClipEnable.depthClipEnable = VK_TRUE;
         ChainNode(true, EClipEnable);
     }
+    ApplyEnabledOptionalDeviceFeatures(OptChain, F2.features, F13, E2.features, E13, Tail, Enable, S.Caps);
 
     float Priority = 1.0f;
     VkDeviceQueueCreateInfo QueueInfo{};

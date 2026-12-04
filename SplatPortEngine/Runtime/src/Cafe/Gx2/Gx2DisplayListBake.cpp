@@ -41,6 +41,7 @@ SharedBaked BakeCommandList(const std::vector<RecordedCommand>& Commands, const 
                             CommandFn DrawIndexed, CommandFn DrawIndexed2, CommandFn DrawEx) {
     auto Baked = std::make_shared<BakedList>();
     Baked->Ops.reserve(Commands.size());
+    static constexpr std::array<double, 8> ZeroFloats{};
     for (const RecordedCommand& C : Commands) {
         BakedOp Op{};
         if (!C.Fn && !C.DescFn) {
@@ -89,6 +90,17 @@ SharedBaked BakeCommandList(const std::vector<RecordedCommand>& Commands, const 
             Op.Kind = BakedOpKind::SetShader;
             Op.IsPixel = (C.Fn == Hot.SetPs) ? 1u : 0u;
             Op.Arg0 = C.R[0];
+        } else if (C.Fn && Hot.SetFetchShader && C.Fn == Hot.SetFetchShader) {
+            Op.Kind = BakedOpKind::SetFetchShader;
+            Op.Arg0 = C.R[0];
+        } else if (C.Fn && (C.Fn == Hot.RegWrite || C.Fn == DisplayListRegWriteFn())) {
+            Op.Kind = BakedOpKind::RegWrite;
+            Op.Arg0 = C.R[0];
+            Op.Arg1 = C.R[1];
+        } else if (C.Fn && IsListCallFunction(C.Fn)) {
+            Op.Kind = BakedOpKind::CallDisplayList;
+            Op.Arg0 = C.R[0];
+            Op.Arg1 = C.R[1];
         } else if (C.DescFn && (C.DescFn == Hot.SetPsSampler || C.DescFn == Hot.SetVsSampler) && C.R[1] < 18u &&
                    C.Descriptor.size() >= 12u) {
             const bool IsPs = (C.DescFn == Hot.SetPsSampler);
@@ -107,10 +119,12 @@ SharedBaked BakeCommandList(const std::vector<RecordedCommand>& Commands, const 
             Baked->DescPool.insert(Baked->DescPool.end(), C.Descriptor.begin(), C.Descriptor.end());
         } else if (C.DescFn) {
             Op.Kind = BakedOpKind::Descriptor;
+            Op.IsPixel = (std::memcmp(C.F.data(), ZeroFloats.data(), sizeof(C.F)) != 0) ? 1u : 0u;
             Op.Arg0 = static_cast<uint32_t>(Baked->CallPool.size());
             Baked->CallPool.push_back(C);
         } else {
             Op.Kind = BakedOpKind::Generic;
+            Op.IsPixel = (std::memcmp(C.F.data(), ZeroFloats.data(), sizeof(C.F)) != 0) ? 1u : 0u;
             Op.Arg0 = static_cast<uint32_t>(Baked->CallPool.size());
             Baked->CallPool.push_back(C);
         }

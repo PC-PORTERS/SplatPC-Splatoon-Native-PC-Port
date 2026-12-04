@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <unordered_map>
 
 namespace SplatPortEngine::Renderer::Gx2 {
 
@@ -20,6 +21,21 @@ using Utils::ReadLe32;
 R700TranslationReads ScanShaderReads(const uint8_t* Data, uint32_t Size, bool IsPixel) {
     R700TranslationReads Reads{};
     if (!Data || Size == 0u || (Size & 7u) != 0u) return Reads;
+    struct CachedScan {
+        const uint8_t* Ptr{nullptr};
+        uint32_t Size{0};
+        uint64_t Head{0};
+        uint64_t Tail{0};
+        R700TranslationReads Reads{};
+    };
+    static thread_local std::array<CachedScan, 512> Cache{};
+    uint64_t Head = 0u, Tail = 0u;
+    std::memcpy(&Head, Data, 8u);
+    std::memcpy(&Tail, Data + Size - 8u, 8u);
+    const size_t SlotIdx =
+        (size_t(Head) ^ size_t(Size) ^ (IsPixel ? 0x100u : 0u) ^ (uintptr_t(Data) >> 4)) & (Cache.size() - 1u);
+    auto& Slot = Cache[SlotIdx];
+    if (Slot.Ptr == Data && Slot.Size == Size && Slot.Head == Head && Slot.Tail == Tail) return Slot.Reads;
     const uint32_t CfCount = Size / 8u;
     bool EndOfProgram = false;
     for (uint32_t I = 0u; I < CfCount; ++I) {
@@ -60,6 +76,7 @@ R700TranslationReads ScanShaderReads(const uint8_t* Data, uint32_t Size, bool Is
         }
     }
     Reads.Valid = EndOfProgram;
+    Slot = {Data, Size, Head, Tail, Reads};
     return Reads;
 }
 

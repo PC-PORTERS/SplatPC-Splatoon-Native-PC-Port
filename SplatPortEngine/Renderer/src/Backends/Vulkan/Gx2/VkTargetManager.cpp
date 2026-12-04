@@ -43,7 +43,13 @@ void BindTargetFramebuffer() {
         return;
     }
     Fb.Valid = true;
-    if (S.DepthTargetPtr && (S.Raster.DepthTest || S.Raster.StencilTest)) Fb.Depth = S.DepthTargetPtr;
+    const bool DepthMatchesExtent = S.DepthTargetPtr && S.DepthTargetPtr->Width == FirstAttached->Width &&
+                                    S.DepthTargetPtr->Height == FirstAttached->Height &&
+                                    S.DepthTargetPtr->Img.Desc.Width == FirstAttached->Img.Desc.Width &&
+                                    S.DepthTargetPtr->Img.Desc.Height == FirstAttached->Img.Desc.Height;
+    if (S.DepthTargetPtr && (S.Raster.DepthTest || S.Raster.StencilTest || DepthMatchesExtent)) {
+        Fb.Depth = S.DepthTargetPtr;
+    }
     S.Framebuffer = Fb;
     S.CurrentFboId = FirstAttached->Id;
 }

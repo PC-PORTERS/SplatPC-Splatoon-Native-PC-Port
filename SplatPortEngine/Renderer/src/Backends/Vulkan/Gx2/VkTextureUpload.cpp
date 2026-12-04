@@ -4,6 +4,7 @@
 #include "Gx2/Surface.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkTextureLookup.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
@@ -23,50 +24,39 @@ void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_
 
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
-static TextureEntry& LookupOrCreateTexEntry(uint8_t* Mem, const uint8_t* Data, uint32_t Slot) {
-    auto& S = Internal::State();
-    auto& Cached = S.TextureEntries[Slot];
-    if (Cached.Entry && Cached.Mem == Mem && std::memcmp(Cached.Layout.data(), Data, Cached.Layout.size()) == 0) {
-        Cached.Entry->Tex.OwnerEntry = Cached.Entry;
-        return *Cached.Entry;
-    }
-    TextureEntryIndexKey IdxKey{Mem};
-    std::memcpy(IdxKey.Layout.data(), Data, IdxKey.Layout.size());
-    auto [It, Inserted] = S.TextureEntryIndex.try_emplace(IdxKey, nullptr);
-    if (Inserted) {
-        ++Internal::Counters().TextureEntrySearches;
-        It->second = &S.TexMap[Internal::BuildTextureImageKey(Mem, Data)];
-    }
-    Cached = {Mem, IdxKey.Layout, It->second};
-    if (!Cached.Entry->Tex.Id) Cached.Entry->Tex.Id = S.NextObjectId++;
-    Cached.Entry->Tex.OwnerEntry = Cached.Entry;
-    return *Cached.Entry;
-}
-
 void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t* Descriptor) {
     PerfScope Scope(PerfSlot::Texture);
     auto& S = Internal::State();
     if (!TexAddr || !::SplatPortEngine::Renderer::Vulkan::IsDeviceReady() || Slot >= S.BoundTextures.size()) return;
     const auto* Data = Descriptor ? Descriptor : (Mem + TexAddr);
-    auto Word4For = [](const uint8_t* D) {
-        uint32_t W4 = Internal::ReadDescriptorWord(D, 0x90u);
-        if (W4 == 0u) {
-            const uint32_t Comp = Internal::ReadDescriptorWord(D, TextureOffset::CompMap);
-            const uint32_t Encoded = Comp ? Comp : 0x00010203u;
-            W4 = 0x8000u;
-            for (unsigned C = 0; C < 4u; ++C) W4 |= ((Encoded >> (24u - C * 8u)) & 7u) << (16u + C * 3u);
-        }
-        return W4;
-    };
-    const uint32_t Word4 = Word4For(Data);
-    if (!Descriptor && !Internal::HasPendingStreamouts() && S.BoundTextures[Slot].Address == TexAddr &&
-        S.TextureEntries[Slot].Entry && S.TextureEntries[Slot].Entry->Img.Handle &&
-        S.TextureEntries[Slot].Entry->Tex.CompleteStorage &&
-        std::memcmp(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28) == 0 &&
-        std::any_of(S.Units[Slot].begin(), S.Units[Slot].end(), [](const TexObject* P) { return P != nullptr; })) {
-        ExtractTextureRegisters(S.Regs.data(), Data, Slot);
-        S.TextureEntries[Slot].Entry->Tex.Swizzle = Word4;
-        Internal::RefreshBoundRenderTexture(Slot, Mem);
+    if (auto* Entry = (!Descriptor && S.BoundTextures[Slot].Address == TexAddr &&
+                       std::memcmp(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28) == 0)
+                          ? S.TextureEntries[Slot].Entry
+                          : nullptr;
+        Entry && Entry->Img.Handle && Entry->Tex.CompleteStorage && !Entry->Verify && Entry->HashValid &&
+        Entry->NoDepthAlias && Entry->NoColorAlias && !S.HasPendingTargetClears &&
+        Entry->DepthRevision == S.EffectiveDepthRevision() && Entry->ColorRevision == S.EffectiveColorRevision() &&
+        !Internal::OverlapsPendingStreamout(Entry->ImageAddr, Entry->ImageSize)) {
+        Internal::SyncSlotTexRegs(S, Slot, Data, &S.TextureEntries[Slot]);
+        Entry->Tex.Swizzle =
+            S.TextureEntries[Slot].HasMeta ? S.TextureEntries[Slot].Word4 : Internal::ComputeTexWord4(Data);
+        Internal::BindUnit(Slot, &Entry->Tex);
+        return;
+    }
+    TextureEntryCache* Mru = nullptr;
+    S.BoundAliasMemoEntries[Slot] = {};
+    S.BoundTextures[Slot].Address = TexAddr;
+    std::memcpy(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28);
+    auto& Entry = Internal::LookupOrCreateTexEntry(Mem, Data, Slot, TexAddr, Descriptor != nullptr, Mru);
+    const uint32_t Word4 = (Mru && Mru->HasMeta) ? Mru->Word4 : Internal::ComputeTexWord4(Data);
+    Internal::SyncSlotTexRegs(S, Slot, Data, Mru);
+    Internal::PopulateTexMruMeta(S, Slot, Word4, Mru);
+    if (Entry.Img.Handle && Entry.Tex.CompleteStorage && !Entry.Verify && Entry.HashValid && Entry.NoDepthAlias &&
+        Entry.NoColorAlias && !S.HasPendingTargetClears && Entry.DepthRevision == S.EffectiveDepthRevision() &&
+        Entry.ColorRevision == S.EffectiveColorRevision() &&
+        !Internal::OverlapsPendingStreamout(Entry.ImageAddr, Entry.ImageSize)) {
+        Entry.Tex.Swizzle = Word4;
+        Internal::BindUnit(Slot, &Entry.Tex);
         return;
     }
     if (Internal::HasPendingStreamouts()) {
@@ -75,12 +65,6 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
         Internal::FlushStreamoutsIfOverlaps(Mem, Internal::ReadDescriptorWord(Data, SurfaceOffset::Mipmaps),
                                             Internal::ReadDescriptorWord(Data, SurfaceOffset::MipmapSize));
     }
-    S.BoundAliasMemoEntries[Slot] = {};
-    S.BoundTextures[Slot].Address = TexAddr;
-    std::memcpy(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28);
-    ExtractTextureRegisters(S.Regs.data(), Data, Slot);
-
-    auto& Entry = LookupOrCreateTexEntry(Mem, Data, Slot);
     const uint32_t W = Internal::ReadDescriptorWord(Data, SurfaceOffset::Width);
     const uint32_t RawH = Internal::ReadDescriptorWord(Data, SurfaceOffset::Height);
     const uint32_t Fmt = Internal::ReadDescriptorWord(Data, SurfaceOffset::Format);

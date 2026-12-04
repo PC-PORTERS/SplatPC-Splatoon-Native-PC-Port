@@ -158,6 +158,7 @@ void ShutdownDevice() {
     Detail::ShutdownUploadChunks(S.Device);
     DestroySwapchain();
     Detail::ShutdownSyncObjects(S.Device);
+    Detail::ShutdownBufferSlabs(S.Device);
     Detail::ShutdownAllocatorPools(S.Device);
 
     vkDestroyDevice(S.Device, nullptr);

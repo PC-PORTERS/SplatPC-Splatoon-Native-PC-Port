@@ -4,6 +4,7 @@
 #include "Gx2/Perf.hpp"
 #include "HostBridge.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkInternal.hpp"
@@ -101,14 +102,17 @@ void CopyToScanBuffer(uint32_t CbAddr, uint32_t ScanTarget, uint8_t* Mem, const 
             Enc.Height = Scan.Img.Desc.Height;
         }
         Internal::EndRendering();
-        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
-            VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(Scan.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                              VK_ACCESS_2_TRANSFER_READ_BIT);
+        ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Enc.Srgb, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                               VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
         VkImageBlit Blit{};
         Blit.srcSubresource = Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         Blit.srcOffsets[1] = Blit.dstOffsets[1] = {int32_t(Enc.Width), int32_t(Enc.Height), 1};
         vkCmdBlitImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Scan.Img.Handle,
                        VK_IMAGE_LAYOUT_GENERAL, Enc.Srgb.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Blit, VK_FILTER_LINEAR);
-        ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Enc.Srgb);
+        ::SplatPortEngine::Renderer::Vulkan::NoteImageWriteStage(Enc.Srgb, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                 VK_ACCESS_2_TRANSFER_WRITE_BIT);
         Img = &Enc.Srgb;
     } else if (Scan.Img.Handle) {
         Internal::EndRendering();
@@ -169,7 +173,9 @@ void PresentFrame(void* SdlWindow, bool GamepadMode) {
     } else {
         ::SplatPortEngine::Renderer::Vulkan::SubmitCommands(false);
     }
+    Internal::WarmPoll();
     QueryPoll();
+    Internal::WarmPoll();
     ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteFramePresent(
         Internal::Counters().Draws, ::SplatPortEngine::Renderer::Vulkan::GetValidationErrorCount(),
         ::SplatPortEngine::Renderer::Vulkan::GetValidationWarningCount());

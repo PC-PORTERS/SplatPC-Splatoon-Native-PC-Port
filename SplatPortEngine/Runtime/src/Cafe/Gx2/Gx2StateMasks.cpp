@@ -12,7 +12,12 @@ static void GX2SetDepthOnlyControl(CPUState* Cpu) {
 
 static void GX2SetAlphaToMask(CPUState* Cpu) {
     constexpr uint32_t Patterns[] = {0xAA00u, 0x17800u, 0x1C600u, 0x12D00u, 0x19300u};
-    const Renderer::Gx2::RegisterWrite W{0xA351u, Patterns[Arg(Cpu, 1) <= 4u ? Arg(Cpu, 1) : 0u] | (Arg(Cpu, 0) & 1u)};
+    const uint32_t Val = Patterns[Arg(Cpu, 1) <= 4u ? Arg(Cpu, 1) : 0u] | (Arg(Cpu, 0) & 1u);
+    if (DisplayListRecording()) {
+        DisplayListRecordRegWrite(Cpu, 0xA351u, Val);
+        return;
+    }
+    const Renderer::Gx2::RegisterWrite W{0xA351u, Val};
     Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 
@@ -52,18 +57,12 @@ static void GX2SetPolygonControl(CPUState* Cpu) {
     const uint32_t Val = 0x280000u | (Arg(Cpu, 1) & 1u) | ((Arg(Cpu, 2) & 1u) << 1) | ((Arg(Cpu, 0) & 1u) << 2) |
                          ((Arg(Cpu, 3) & 3u) << 3) | ((Arg(Cpu, 4) & 7u) << 5) | ((Arg(Cpu, 5) & 7u) << 8) |
                          ((Arg(Cpu, 6) & 1u) << 11) | ((Arg(Cpu, 7) & 1u) << 12) | ((Gx2Arg(Cpu, 8) & 1u) << 13);
-    auto Apply = [](CPUState* C) {
-        const Renderer::Gx2::RegisterWrite W{0xA205u, C->r[3]};
-        Renderer::Gx2::ApplyRegisters(&W, 1u);
-    };
     if (DisplayListRecording()) {
-        CPUState Call = *Cpu;
-        Call.r[3] = Val;
-        DisplayListRecord(Apply, &Call);
-    } else {
-        const Renderer::Gx2::RegisterWrite W{0xA205u, Val};
-        Renderer::Gx2::ApplyRegisters(&W, 1u);
+        DisplayListRecordRegWrite(Cpu, 0xA205u, Val);
+        return;
     }
+    const Renderer::Gx2::RegisterWrite W{0xA205u, Val};
+    Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 
 static void ApplyPolyCtrl(CPUState* Cpu, const uint8_t* Desc) {
@@ -77,16 +76,24 @@ static void GX2SetPolygonControlReg(CPUState* Cpu) {
 }
 
 static void GX2SetRasterizerClipControl(CPUState* Cpu) {
-    const Renderer::Gx2::RegisterWrite W{0xA204u, (1u << 24) | ((Arg(Cpu, 0) & 1u) ? 0u : (1u << 22)) |
-                                                      ((Arg(Cpu, 1) & 1u) ? 0u : (3u << 26))};
+    const uint32_t Val = (1u << 24) | ((Arg(Cpu, 0) & 1u) ? 0u : (1u << 22)) | ((Arg(Cpu, 1) & 1u) ? 0u : (3u << 26));
+    if (DisplayListRecording()) {
+        DisplayListRecordRegWrite(Cpu, 0xA204u, Val);
+        return;
+    }
+    const Renderer::Gx2::RegisterWrite W{0xA204u, Val};
     Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 static void GX2SetSpecialState(CPUState* Cpu) {
     Renderer::Gx2::SetSpecialState(Arg(Cpu, 0), (Arg(Cpu, 1) & 1u) != 0);
 }
 static void GX2SetCullOnlyControl(CPUState* Cpu) {
-    const Renderer::Gx2::RegisterWrite W{0xA205u, 0x280000u | (Arg(Cpu, 1) & 1u) | ((Arg(Cpu, 2) & 1u) << 1) |
-                                                      ((Arg(Cpu, 0) & 1u) << 2)};
+    const uint32_t Val = 0x280000u | (Arg(Cpu, 1) & 1u) | ((Arg(Cpu, 2) & 1u) << 1) | ((Arg(Cpu, 0) & 1u) << 2);
+    if (DisplayListRecording()) {
+        DisplayListRecordRegWrite(Cpu, 0xA205u, Val);
+        return;
+    }
+    const Renderer::Gx2::RegisterWrite W{0xA205u, Val};
     Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 static void GX2SetScissor(CPUState* Cpu) {
@@ -107,21 +114,19 @@ static void ApplyDepthCtrl(CPUState* Cpu, const uint8_t* Desc) {
 static void GX2SetDepthStencilControlReg(CPUState* Cpu) {
     DescriptorCommand(Cpu, ApplyDepthCtrl, 4u);
 }
-static void ApplyDepthWord(CPUState* Cpu) {
-    const Renderer::Gx2::RegisterWrite W{0xA200u, Arg(Cpu, 0)};
-    Renderer::Gx2::ApplyRegisters(&W, 1u);
-}
 static void GX2SetDepthStencilControl(CPUState* Cpu) {
     uint32_t A[13]{};
     for (unsigned I = 0; I < 13u; ++I) A[I] = Gx2Arg(Cpu, I);
-    CPUState Call = *Cpu;
-    Call.r[3] = (A[3] & 1u) | ((A[0] & 1u) << 1) | ((A[1] & 1u) << 2) | ((A[2] & 7u) << 4) | ((A[4] & 1u) << 7) |
-                ((A[5] & 7u) << 8) | ((A[8] & 7u) << 11) | ((A[6] & 7u) << 14) | ((A[7] & 7u) << 17) |
-                ((A[9] & 7u) << 20) | ((A[12] & 7u) << 23) | ((A[10] & 7u) << 26) | ((A[11] & 7u) << 29);
-    if (DisplayListRecording())
-        DisplayListRecord(ApplyDepthWord, &Call);
-    else
-        ApplyDepthWord(&Call);
+    const uint32_t Val = (A[3] & 1u) | ((A[0] & 1u) << 1) | ((A[1] & 1u) << 2) | ((A[2] & 7u) << 4) |
+                         ((A[4] & 1u) << 7) | ((A[5] & 7u) << 8) | ((A[8] & 7u) << 11) | ((A[6] & 7u) << 14) |
+                         ((A[7] & 7u) << 17) | ((A[9] & 7u) << 20) | ((A[12] & 7u) << 23) | ((A[10] & 7u) << 26) |
+                         ((A[11] & 7u) << 29);
+    if (DisplayListRecording()) {
+        DisplayListRecordRegWrite(Cpu, 0xA200u, Val);
+        return;
+    }
+    const Renderer::Gx2::RegisterWrite W{0xA200u, Val};
+    Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 
 void RegisterStateMasks(CPUState* Cpu) {
@@ -129,7 +134,7 @@ void RegisterStateMasks(CPUState* Cpu) {
     OsRegister(Cpu, ADDR_GX2SetDepthOnlyControl, Gx2Call<GX2SetDepthOnlyControl, true, false, false, false>);
 #endif
 #ifdef ADDR_GX2SetAlphaToMask
-    OsRegister(Cpu, ADDR_GX2SetAlphaToMask, Gx2Call<GX2SetAlphaToMask, true, false, false, false>);
+    OsRegister(Cpu, ADDR_GX2SetAlphaToMask, Gx2Call<GX2SetAlphaToMask, false, true, false, false>);
 #endif
 #ifdef ADDR_GX2SetStencilMask
     OsRegister(Cpu, ADDR_GX2SetStencilMask, Gx2Call<GX2SetStencilMask, true, false, false, false>);
@@ -141,10 +146,10 @@ void RegisterStateMasks(CPUState* Cpu) {
     OsRegister(Cpu, ADDR_GX2SetPolygonControl, Gx2Call<GX2SetPolygonControl, false, true, false, false>);
 #endif
 #ifdef ADDR_GX2SetCullOnlyControl
-    OsRegister(Cpu, ADDR_GX2SetCullOnlyControl, Gx2Call<GX2SetCullOnlyControl, true, false, false, false>);
+    OsRegister(Cpu, ADDR_GX2SetCullOnlyControl, Gx2Call<GX2SetCullOnlyControl, false, true, false, false>);
 #endif
 #ifdef ADDR_GX2SetRasterizerClipControl
-    OsRegister(Cpu, ADDR_GX2SetRasterizerClipControl, Gx2Call<GX2SetRasterizerClipControl, true, false, false, false>);
+    OsRegister(Cpu, ADDR_GX2SetRasterizerClipControl, Gx2Call<GX2SetRasterizerClipControl, false, true, false, false>);
 #endif
 #ifdef ADDR_GX2SetSpecialState
     OsRegister(Cpu, ADDR_GX2SetSpecialState, Gx2Call<GX2SetSpecialState, true, false, false, false>);

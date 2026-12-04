@@ -7,8 +7,11 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#if defined(__AVX2__)
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
+#define SPLAT_CAN_AVX2_HASH 1
 #include <immintrin.h>
+#else
+#define SPLAT_CAN_AVX2_HASH 0
 #endif
 
 namespace SplatPortEngine::Utils::Detail {
@@ -118,41 +121,10 @@ uint64_t Fnv1a64Bytes(const uint8_t* Data, size_t Size) {
     return Fnv1a64Inline(Data, Size);
 }
 
-uint64_t HashBytes(const void* Data, size_t Bytes) {
-    const auto* Ptr = static_cast<const uint8_t*>(Data);
-    uint64_t L0 = XxHash64InitLane0;
-    uint64_t L1 = XxHash64Prime2;
-    uint64_t L2 = 0;
-    uint64_t L3 = XxHash64InitLane3;
-    size_t Pos = 0;
-#if defined(__AVX2__)
-    if (Bytes >= 64) {
-        const __m256i K0 = _mm256_set1_epi64x(0x9E3779B1u);
-        const __m256i K1 = _mm256_set1_epi64x(0x85EBCA77u);
-        __m256i V0 = _mm256_set_epi64x(L3, L2, L1, L0);
-        __m256i V1 = _mm256_set_epi64x(L0 ^ 0x94D049BB133111EBull, L1 ^ 0xBF58476D1CE4E5B9ull, L2 ^ GoldenRatio64,
-                                       L3 ^ Fnv1a64Prime);
-        for (; Pos + 64 <= Bytes; Pos += 64) {
-            const __m256i X0 = _mm256_xor_si256(V0, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(Ptr + Pos)));
-            const __m256i X1 =
-                _mm256_xor_si256(V1, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(Ptr + Pos + 32)));
-            V0 = _mm256_add_epi64(_mm256_mul_epu32(X0, K0), _mm256_mul_epu32(_mm256_srli_epi64(X0, 32), K1));
-            V1 = _mm256_add_epi64(_mm256_mul_epu32(X1, K1), _mm256_mul_epu32(_mm256_srli_epi64(X1, 32), K0));
-        }
-        const __m256i Combined = _mm256_xor_si256(V0, _mm256_slli_epi64(V1, 1) ^ _mm256_srli_epi64(V1, 7));
-        alignas(32) uint64_t Lanes[4]{};
-        _mm256_storeu_si256(reinterpret_cast<__m256i*>(Lanes), Combined);
-        L0 = Lanes[0];
-        L1 = Lanes[1];
-        L2 = Lanes[2];
-        L3 = Lanes[3];
-    }
-#endif
+static inline uint64_t HashBytesTail(const uint8_t* Ptr, size_t Bytes, size_t Pos, uint64_t L0, uint64_t L1,
+                                     uint64_t L2, uint64_t L3) {
     for (; Pos + 32 <= Bytes; Pos += 32) {
-        uint64_t A = 0;
-        uint64_t B = 0;
-        uint64_t C = 0;
-        uint64_t D = 0;
+        uint64_t A = 0, B = 0, C = 0, D = 0;
         std::memcpy(&A, Ptr + Pos, 8);
         std::memcpy(&B, Ptr + Pos + 8, 8);
         std::memcpy(&C, Ptr + Pos + 16, 8);
@@ -170,6 +142,36 @@ uint64_t HashBytes(const void* Data, size_t Bytes) {
     for (; Pos < Bytes; ++Pos) L1 = (L1 ^ Ptr[Pos]) * Fnv1a64Prime;
     const uint64_t H = L0 ^ (L1 * GoldenRatio64) ^ (L2 * 0xBF58476D1CE4E5B9ull) ^ (L3 * 0x94D049BB133111EBull);
     return Avalanche64(H ^ Bytes);
+}
+
+#if SPLAT_CAN_AVX2_HASH
+__attribute__((target("avx2"))) static uint64_t HashBytesAvx2(const uint8_t* Ptr, size_t Bytes) {
+    const __m256i K0 = _mm256_set1_epi64x(0x9E3779B1u);
+    const __m256i K1 = _mm256_set1_epi64x(0x85EBCA77u);
+    __m256i V0 = _mm256_set_epi64x(XxHash64InitLane3, 0, XxHash64Prime2, XxHash64InitLane0);
+    __m256i V1 = _mm256_set_epi64x(XxHash64InitLane0 ^ 0x94D049BB133111EBull, XxHash64Prime2 ^ 0xBF58476D1CE4E5B9ull,
+                                   GoldenRatio64, XxHash64InitLane3 ^ Fnv1a64Prime);
+    size_t Pos = 0;
+    for (; Pos + 64 <= Bytes; Pos += 64) {
+        const __m256i X0 = _mm256_xor_si256(V0, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(Ptr + Pos)));
+        const __m256i X1 = _mm256_xor_si256(V1, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(Ptr + Pos + 32)));
+        V0 = _mm256_add_epi64(_mm256_mul_epu32(X0, K0), _mm256_mul_epu32(_mm256_srli_epi64(X0, 32), K1));
+        V1 = _mm256_add_epi64(_mm256_mul_epu32(X1, K1), _mm256_mul_epu32(_mm256_srli_epi64(X1, 32), K0));
+    }
+    const __m256i Combined = _mm256_xor_si256(V0, _mm256_xor_si256(_mm256_slli_epi64(V1, 1), _mm256_srli_epi64(V1, 7)));
+    alignas(32) uint64_t Lanes[4]{};
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(Lanes), Combined);
+    return HashBytesTail(Ptr, Bytes, Pos, Lanes[0], Lanes[1], Lanes[2], Lanes[3]);
+}
+#endif
+
+uint64_t HashBytes(const void* Data, size_t Bytes) {
+    const auto* Ptr = static_cast<const uint8_t*>(Data);
+#if SPLAT_CAN_AVX2_HASH
+    static const bool HasAvx2 = __builtin_cpu_supports("avx2");
+    if (HasAvx2 && Bytes >= 64) return HashBytesAvx2(Ptr, Bytes);
+#endif
+    return HashBytesTail(Ptr, Bytes, 0, XxHash64InitLane0, XxHash64Prime2, 0, XxHash64InitLane3);
 }
 
 std::string Sha256Hex(const uint8_t* Data, size_t Size) {

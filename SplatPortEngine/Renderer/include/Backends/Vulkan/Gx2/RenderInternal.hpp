@@ -3,6 +3,7 @@
 #include "Backends/Vulkan/Gx2/Gx2EngineApi.hpp"
 #include "Backends/Vulkan/Gx2/RenderProgramTypes.hpp"
 #include "Backends/Vulkan/Gx2/RenderState.hpp"
+#include "Backends/Vulkan/VkImages.hpp"
 
 #include <cstdint>
 #include <span>
@@ -26,12 +27,17 @@ struct StageDescriptors {
     static constexpr uint32_t MaxBuffers = MaxStageBuffers * 2;
     static constexpr uint32_t MaxImages = MaxStageImages * 2;
 
-    std::array<VkWriteDescriptorSet, MaxWrites> Writes{};
-    std::array<VkDescriptorBufferInfo, MaxBuffers> Buffers{};
-    std::array<VkDescriptorImageInfo, MaxImages> Images{};
+    std::array<VkWriteDescriptorSet, MaxWrites> Writes;
+    std::array<VkDescriptorBufferInfo, MaxBuffers> Buffers;
+    std::array<VkDescriptorImageInfo, MaxImages> Images;
+    std::array<::SplatPortEngine::Renderer::Vulkan::Image*, MaxImages> ReadImages;
+    std::array<VkPipelineStageFlags2, MaxImages> ReadStages;
     uint32_t WriteCount{0};
     uint32_t BufferCount{0};
     uint32_t ImageCount{0};
+    uint32_t ReadImageCount{0};
+    std::array<uint64_t, 2> StageBuildId{0, 0};
+    std::array<uint64_t, 2> TexBuildId{0, 0};
 };
 
 RenderState& State();
@@ -41,6 +47,7 @@ struct VboSlice {
     VkBuffer Buffer{VK_NULL_HANDLE};
     VkDeviceSize Offset{0};
     uint32_t Size{0};
+    uint64_t ChunkId{0};
 };
 
 VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Written, uint32_t Stride);
@@ -110,6 +117,15 @@ bool IsRenderingActive();
 VkRect2D GetRenderArea();
 bool EnsureRendering(bool StreamoutOnly = false);
 void EndRendering();
+void NoteActiveRenderPassWrite(uint8_t ColorMask, bool DepthWritten);
+uint8_t ActiveRenderPassColorWriteMask();
+bool ActiveRenderPassDepthWritten();
+void PrepareRenderPassTargetHazards(const FramebufferState& Fb, bool StreamoutOnly);
+void RecordEndedRenderPassWrites(const FramebufferState& Fb, uint8_t ColorMask, bool DepthWritten, bool StreamoutOnly);
+void SyncDrawTextureHazards(::SplatPortEngine::Renderer::Vulkan::Image* const* Images,
+                            const VkPipelineStageFlags2* Stages, size_t Count, bool StreamoutOnly,
+                            VkImageAspectFlags& OutFeedbackAspects);
+void ApplyFeedbackLoopState(VkCommandBuffer Cb, VkImageAspectFlags Aspects);
 void ResetCommandTracking();
 void BeforeSubmit();
 bool ApplyDynamicState(VkCommandBuffer Cb, VkPrimitiveTopology Topology, bool IndexedRestart);
@@ -178,13 +194,23 @@ void PresentSplash(double Progress);
 void DestroySplash();
 
 bool HasPendingStreamouts();
+bool OverlapsPendingStreamout(uint32_t Address, uint64_t Size);
+bool HasGpuStreamouts();
+void CopyStreamoutToGpuMirror(VkCommandBuffer Cb, uint8_t* Mem, uint32_t Addr, uint32_t Size, uint32_t Off,
+                              uint32_t CopyBytes, VkBuffer SrcBuffer, VkDeviceSize SrcBaseOffset = 0u);
+bool TryResolveGpuStreamoutBuffer(uint8_t* Mem, uint32_t Addr, uint32_t Size, VkBuffer& OutBuf,
+                                  VkDeviceSize& OutOffset);
+void InvalidateGpuStreamoutRange(uint32_t Addr, uint32_t Size);
+void WritebackStreamoutEntry(uint8_t* Mem, uint32_t Addr, uint32_t Offset, uint32_t End, uint32_t Stride,
+                             const std::vector<uint8_t>& Words, const uint8_t* Mapped);
+void ShutdownGpuStreamoutMirrors();
 void FlushStreamouts(uint8_t* Mem);
 void FlushStreamoutsIfOverlaps(uint8_t* Mem, uint32_t Address, uint64_t Size);
 bool DrawWithStreamout(VkCommandBuffer Cb, uint8_t* Mem, Program& Prog, VkPrimitiveTopology Topology, uint32_t Vertices,
                        uint32_t Instances, const IndexStream& Indices, uint32_t FirstVertex, bool Xfb);
 void ShutdownStreamouts();
 bool StageBuildUniformsAndTextures(uint8_t* Mem, Program& Prog, unsigned Stage, StageDescriptors& Desc);
-bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, VkWriteDescriptorSet* Writes, uint32_t WriteCount);
+bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, const StageDescriptors& Desc);
 bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* OutAttrsBytes,
                       std::array<VkBuffer, 32>& OutBuffers, std::array<VkDeviceSize, 32>& OutOffsets);
 void BindPushInstance(VkCommandBuffer Cb, VkPipelineLayout Layout, int32_t Instance);

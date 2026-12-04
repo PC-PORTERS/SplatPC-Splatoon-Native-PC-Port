@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkDescriptorMatch.hpp"
 #include "Gx2/Perf.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -25,13 +26,6 @@ struct SetKeyHash {
     size_t operator()(std::string_view Key) const noexcept { return size_t(Utils::HashBytes(Key.data(), Key.size())); }
 };
 
-struct BoundDescriptor {
-    uint32_t Binding{0};
-    VkDescriptorType Type{VK_DESCRIPTOR_TYPE_MAX_ENUM};
-    VkDescriptorBufferInfo Buffer{};
-    VkDescriptorImageInfo Image{};
-};
-
 uint64_t CacheSerial{0};
 std::unordered_map<std::string, VkDescriptorSet, SetKeyHash, std::equal_to<>> SetCache;
 
@@ -40,8 +34,13 @@ VkDescriptorSet BoundSet{VK_NULL_HANDLE};
 uint64_t BoundSerial{0};
 bool BoundPush{false};
 uint32_t BoundCount{0};
+std::array<uint64_t, 2> BoundStageBuildId{0, 0};
 std::array<BoundDescriptor, StageDescriptors::MaxWrites> BoundItems{};
 } // namespace DescriptorPoolDetail
+
+using DescriptorPoolDetail::IsSingleDescriptor;
+using DescriptorPoolDetail::SameSingleDescriptor;
+using DescriptorPoolDetail::SaveSingleDescriptor;
 
 void ClearDescriptorSetCache() {
     DescriptorPoolDetail::SetCache.clear();
@@ -53,63 +52,44 @@ void ResetDescriptorBindings() {
     DescriptorPoolDetail::BoundSerial = 0;
     DescriptorPoolDetail::BoundPush = false;
     DescriptorPoolDetail::BoundCount = 0;
-}
-
-static bool IsSingleDescriptor(const VkWriteDescriptorSet& W) noexcept {
-    return !W.pNext && !W.dstArrayElement && W.descriptorCount == 1u &&
-           (W.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
-            W.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-}
-
-static bool SameSingleDescriptor(const VkWriteDescriptorSet& W,
-                                 const DescriptorPoolDetail::BoundDescriptor& Old) noexcept {
-    if (!IsSingleDescriptor(W) || W.dstBinding != Old.Binding || W.descriptorType != Old.Type) return false;
-    if (W.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
-        const auto& B = *W.pBufferInfo;
-        return B.buffer == Old.Buffer.buffer && B.offset == Old.Buffer.offset && B.range == Old.Buffer.range;
-    }
-    const auto& I = *W.pImageInfo;
-    return I.sampler == Old.Image.sampler && I.imageView == Old.Image.imageView &&
-           I.imageLayout == Old.Image.imageLayout;
-}
-
-static void SaveSingleDescriptor(const VkWriteDescriptorSet& W, DescriptorPoolDetail::BoundDescriptor& Out) noexcept {
-    Out.Binding = W.dstBinding;
-    Out.Type = W.descriptorType;
-    if (W.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) {
-        Out.Buffer = *W.pBufferInfo;
-    } else if (W.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
-        Out.Image = *W.pImageInfo;
-    }
+    DescriptorPoolDetail::BoundStageBuildId = {0, 0};
 }
 
 static void RememberBindings(VkPipelineLayout Layout, const VkWriteDescriptorSet* Writes, uint32_t Count, bool Push,
-                             VkDescriptorSet Set, uint64_t Serial) {
+                             VkDescriptorSet Set, uint64_t Serial, std::array<uint64_t, 2> BuildIds) {
     DescriptorPoolDetail::BoundLayout = Layout;
     DescriptorPoolDetail::BoundSet = Set;
     DescriptorPoolDetail::BoundSerial = Serial;
     DescriptorPoolDetail::BoundPush = Push;
+    DescriptorPoolDetail::BoundStageBuildId = BuildIds;
     DescriptorPoolDetail::BoundCount = Count <= DescriptorPoolDetail::BoundItems.size() ? Count : 0u;
     for (uint32_t I = 0u; I < DescriptorPoolDetail::BoundCount; ++I) {
         SaveSingleDescriptor(Writes[I], DescriptorPoolDetail::BoundItems[I]);
     }
 }
 
-bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, VkWriteDescriptorSet* Writes, uint32_t WriteCount) {
+bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, const StageDescriptors& D) {
     PerfScope Scope(PerfSlot::Stage);
+    const VkWriteDescriptorSet* Writes = D.Writes.data();
+    const uint32_t WriteCount = D.WriteCount;
     if (!WriteCount) {
         DescriptorPoolDetail::BoundLayout = VK_NULL_HANDLE;
         DescriptorPoolDetail::BoundCount = 0u;
+        DescriptorPoolDetail::BoundStageBuildId = {0, 0};
         return true;
     }
     const uint64_t Serial = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
-
+    auto& P = DescriptorPoolDetail::BoundLayout;
+    const bool SameLayout = (DescriptorPoolDetail::BoundSerial == Serial && Prog.Layout == P);
     if (Prog.Push) {
-        if (DescriptorPoolDetail::BoundPush && DescriptorPoolDetail::BoundSerial == Serial &&
-            Prog.Layout == DescriptorPoolDetail::BoundLayout && WriteCount == DescriptorPoolDetail::BoundCount &&
+        if (DescriptorPoolDetail::BoundPush && SameLayout && D.StageBuildId[0] != 0u && D.StageBuildId[1] != 0u &&
+            D.StageBuildId == DescriptorPoolDetail::BoundStageBuildId) {
+            return true;
+        }
+        if (DescriptorPoolDetail::BoundPush && SameLayout && WriteCount == DescriptorPoolDetail::BoundCount &&
             WriteCount <= DescriptorPoolDetail::BoundItems.size()) {
-            std::array<VkWriteDescriptorSet, StageDescriptors::MaxWrites> DirtyWrites{};
-            std::array<uint8_t, StageDescriptors::MaxWrites> DirtySlots{};
+            std::array<VkWriteDescriptorSet, StageDescriptors::MaxWrites> DirtyWrites;
+            std::array<uint8_t, StageDescriptors::MaxWrites> DirtySlots;
             uint32_t DirtyCount = 0u;
             bool Simple = true;
             for (uint32_t I = 0u; I < WriteCount; ++I) {
@@ -119,22 +99,22 @@ bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, VkWriteDescriptorSe
                 }
                 if (!SameSingleDescriptor(Writes[I], DescriptorPoolDetail::BoundItems[I])) {
                     DirtyWrites[DirtyCount] = Writes[I];
-                    DirtySlots[DirtyCount] = uint8_t(I);
-                    ++DirtyCount;
+                    DirtySlots[DirtyCount++] = uint8_t(I);
                 }
             }
             if (Simple) {
-                if (DirtyCount == 0u) return true;
-                vkCmdPushDescriptorSetKHR(Cb, VK_PIPELINE_BIND_POINT_GRAPHICS, Prog.Layout, 0, DirtyCount,
-                                          DirtyWrites.data());
-                for (uint32_t I = 0u; I < DirtyCount; ++I) {
-                    SaveSingleDescriptor(DirtyWrites[I], DescriptorPoolDetail::BoundItems[DirtySlots[I]]);
+                if (DirtyCount > 0u) {
+                    vkCmdPushDescriptorSetKHR(Cb, VK_PIPELINE_BIND_POINT_GRAPHICS, Prog.Layout, 0, DirtyCount,
+                                              DirtyWrites.data());
+                    for (uint32_t I = 0u; I < DirtyCount; ++I)
+                        SaveSingleDescriptor(DirtyWrites[I], DescriptorPoolDetail::BoundItems[DirtySlots[I]]);
                 }
+                DescriptorPoolDetail::BoundStageBuildId = D.StageBuildId;
                 return true;
             }
         }
         vkCmdPushDescriptorSetKHR(Cb, VK_PIPELINE_BIND_POINT_GRAPHICS, Prog.Layout, 0, WriteCount, Writes);
-        RememberBindings(Prog.Layout, Writes, WriteCount, true, VK_NULL_HANDLE, Serial);
+        RememberBindings(Prog.Layout, Writes, WriteCount, true, VK_NULL_HANDLE, Serial, D.StageBuildId);
         return true;
     }
 
@@ -196,9 +176,9 @@ bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, VkWriteDescriptorSe
 
     constexpr size_t KeyCap =
         sizeof(VkDescriptorSetLayout) + StageDescriptors::MaxWrites * (2 * sizeof(uint32_t) + 3 * sizeof(uint64_t));
-    std::array<char, KeyCap> KeyBuf{};
+    std::array<char, KeyCap> KeyBuf;
     size_t KeySize = 0u;
-    std::array<bool, StageDescriptors::MaxWrites> IsDynamic{};
+    std::array<bool, StageDescriptors::MaxWrites> IsDynamic;
     auto Append = [&](const auto& Val) {
         std::memcpy(KeyBuf.data() + KeySize, &Val, sizeof(Val));
         KeySize += sizeof(Val);
@@ -241,7 +221,7 @@ bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, VkWriteDescriptorSe
 
     vkCmdBindDescriptorSets(Cb, VK_PIPELINE_BIND_POINT_GRAPHICS, Prog.Layout, 0, 1, &Set,
                             uint32_t(Prog.DynamicUniformBindings.size()), DynOffsets.data());
-    RememberBindings(Prog.Layout, Writes, WriteCount, false, Set, Serial);
+    RememberBindings(Prog.Layout, Writes, WriteCount, false, Set, Serial, D.StageBuildId);
     return true;
 }
 

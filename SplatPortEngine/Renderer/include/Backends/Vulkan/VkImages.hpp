@@ -27,6 +27,12 @@ struct Image {
     VkImageAspectFlags Aspect{VK_IMAGE_ASPECT_COLOR_BIT};
     uint64_t ImageSerial{0};
     uint64_t ContentGeneration{0};
+    VkPipelineStageFlags2 PendingWriteStage{0};
+    VkAccessFlags2 PendingWriteAccess{0};
+    VkPipelineStageFlags2 SyncedReadStages{0};
+    VkAccessFlags2 SyncedReadAccess{0};
+    VkPipelineStageFlags2 UnsyncedReadStages{0};
+    bool InPendingWriteList{false};
     std::vector<std::pair<uint64_t, VkImageView>> Views;
 
     explicit operator bool() const { return Handle != VK_NULL_HANDLE; }

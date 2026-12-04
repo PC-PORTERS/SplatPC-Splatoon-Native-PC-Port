@@ -41,45 +41,48 @@ static void GX2SetShaderModeEx(CPUState* Cpu) {
     (void)Cpu;
 }
 
-static void GX2SetFetchShader(CPUState* Cpu) {
-    const uint32_t Fs = Arg(Cpu, 0);
-    const uint32_t Program = (Fs && MemoryAccessible(Cpu->mem, Fs, 0x10u)) ? Read32(Cpu->mem, Fs + 0x0Cu) : 0u;
+void ApplyFetchShaderFromAddr(uint8_t* Mem, uint32_t Fs) {
+    const uint32_t Program = (Fs && MemoryAccessible(Mem, Fs, 0x10u)) ? Read32(Mem, Fs + 0x0Cu) : 0u;
     if (Program && Renderer::Gx2::GetActiveFetchShader() == Program) return;
     Renderer::Gx2::SetActiveFetchShader(Program);
-    if (!Program || !MemoryAccessible(Cpu->mem, Fs, 0x10u)) return;
+    if (!Program || !MemoryAccessible(Mem, Fs, 0x10u)) return;
 
-    const uint32_t Size = Read32(Cpu->mem, Fs + 0x08u);
+    const uint32_t Size = Read32(Mem, Fs + 0x08u);
     uint32_t Divisors[2]{};
-    const bool Stepped = MemoryAccessible(Cpu->mem, Fs, 0x20u) && Read32(Cpu->mem, Fs + 0x14u) != 0u;
+    const bool Stepped = MemoryAccessible(Mem, Fs, 0x20u) && Read32(Mem, Fs + 0x14u) != 0u;
     if (Stepped) {
-        Divisors[0] = Read32(Cpu->mem, Fs + 0x18u);
-        Divisors[1] = Read32(Cpu->mem, Fs + 0x1Cu);
+        Divisors[0] = Read32(Mem, Fs + 0x18u);
+        Divisors[1] = Read32(Mem, Fs + 0x1Cu);
     }
-    if (!Size || Size > 0x10000u || !MemoryAccessible(Cpu->mem, Program, Size)) return;
-    if (!Stepped && Renderer::Gx2::IsFetchProgramCurrent(Program, Cpu->mem + Program, Size)) return;
+    if (!Size || Size > 0x10000u || !MemoryAccessible(Mem, Program, Size)) return;
+    if (!Stepped && Renderer::Gx2::IsFetchProgramCurrent(Program, Mem + Program, Size)) return;
 
     uint8_t StackId[544]{};
     const uint32_t IdSize = Size + (Stepped ? static_cast<uint32_t>(sizeof(Divisors)) : 0u);
     const uint8_t* IdPtr = nullptr;
     static thread_local std::vector<uint8_t> HeapId;
     if (!Stepped) {
-        IdPtr = Cpu->mem + Program;
+        IdPtr = Mem + Program;
     } else if (IdSize <= sizeof(StackId)) {
-        std::memcpy(StackId, Cpu->mem + Program, Size);
+        std::memcpy(StackId, Mem + Program, Size);
         std::memcpy(StackId + Size, Divisors, sizeof(Divisors));
         IdPtr = StackId;
     } else {
-        HeapId.assign(Cpu->mem + Program, Cpu->mem + Program + Size);
+        HeapId.assign(Mem + Program, Mem + Program + Size);
         HeapId.insert(HeapId.end(), reinterpret_cast<const uint8_t*>(Divisors),
                       reinterpret_cast<const uint8_t*>(Divisors) + sizeof(Divisors));
         IdPtr = HeapId.data();
     }
     if (!Renderer::Gx2::IsFetchProgramCurrent(Program, IdPtr, IdSize)) {
         std::vector<Renderer::Gx2::R700FetchAttribute> Attribs;
-        Renderer::Gx2::DecodeFetchProgram(Cpu->mem + Program, Size, Attribs, Divisors);
+        Renderer::Gx2::DecodeFetchProgram(Mem + Program, Size, Attribs, Divisors);
         Renderer::Gx2::StoreFetchAttributes(Program, Attribs, IdPtr, IdSize);
         Renderer::Gx2::SetActiveFetchShader(Program);
     }
+}
+
+static void GX2SetFetchShader(CPUState* Cpu) {
+    ApplyFetchShaderFromAddr(Cpu->mem, Arg(Cpu, 0));
 }
 
 static void GX2SetAttribBuffer(CPUState* Cpu) {
@@ -164,6 +167,9 @@ CommandFn ShaderHotSetPs() {
 }
 CommandFn ShaderHotSetAttribBuffer() {
     return GX2SetAttribBuffer;
+}
+CommandFn ShaderHotSetFetchShader() {
+    return GX2SetFetchShader;
 }
 
 } // namespace SplatPortEngine::Runtime::Cafe::Gx2Detail

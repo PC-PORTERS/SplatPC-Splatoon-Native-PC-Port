@@ -6,7 +6,7 @@
 
 namespace SplatPortEngine::Renderer::Vulkan {
 
-enum class MemoryUse { DeviceLocal, Upload, Readback };
+enum class MemoryUse { DeviceLocal, DeviceLocalMapped, Upload, Readback };
 
 struct Allocation {
     VkDeviceMemory Memory{VK_NULL_HANDLE};

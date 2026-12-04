@@ -137,7 +137,7 @@ bool CanPresentDraw(const Image& Source) {
 }
 
 bool TryPresentDraw(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetFormat, VkExtent2D Extent, Image& Source,
-                    uint32_t Width, uint32_t Height) {
+                    uint32_t Width, uint32_t Height, bool KeepPassOpen) {
     if (!CanPresentDraw(Source) || TargetView == VK_NULL_HANDLE || Width == 0u || Height == 0u) return false;
     const VkPipeline Pipe = EnsurePresentPipeline(TargetFormat);
     if (Pipe == VK_NULL_HANDLE) return false;
@@ -197,7 +197,7 @@ bool TryPresentDraw(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetF
     Write.pImageInfo = &ImgInfo;
     vkCmdPushDescriptorSetKHR(Cb, VK_PIPELINE_BIND_POINT_GRAPHICS, S.Layout, 0u, 1u, &Write);
     vkCmdDraw(Cb, 3u, 1u, 0u, 0u);
-    vkCmdEndRendering(Cb);
+    if (!KeepPassOpen) vkCmdEndRendering(Cb);
     return true;
 }
 

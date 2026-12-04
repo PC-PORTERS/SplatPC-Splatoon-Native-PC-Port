@@ -34,7 +34,28 @@ std::vector<DepthTarget*> FindDepthViews(uint32_t ImageAddr) {
 
 void BindUnit(uint32_t Unit, TexObject* Obj) {
     auto& S = State();
-    if (Unit < S.Units.size() && Obj) S.Units[Unit][static_cast<uint32_t>(Obj->Target)] = Obj;
+    if (Unit < S.Units.size() && Obj) {
+        const size_t T = static_cast<size_t>(Obj->Target);
+        auto& Slot = S.Units[Unit][T];
+        const VkImage Img = Obj->ImagePtr ? Obj->ImagePtr->Handle : VK_NULL_HANDLE;
+        if (Slot != Obj || S.UnitSwizzles[Unit][T] != Obj->Swizzle || S.UnitImages[Unit][T] != Img) {
+            Slot = Obj;
+            S.UnitSwizzles[Unit][T] = Obj->Swizzle;
+            S.UnitImages[Unit][T] = Img;
+            ++S.TextureGen[Unit < 32u ? 1u : 0u];
+        }
+    }
+}
+
+static uint64_t DenseLargeCompressedHash(const uint8_t* Ptr, uint32_t Bytes) {
+    if (Bytes <= (512u << 10)) return Utils::HashBytes(Ptr, Bytes);
+    uint64_t H = Utils::HashBytes(Ptr, 64u) ^ Utils::HashBytes(Ptr + Bytes - 64u, 64u);
+    for (uint32_t Off = 0u; Off + 8u <= Bytes; Off += 1024u) {
+        uint64_t W = 0u;
+        std::memcpy(&W, Ptr + Off, 8u);
+        H = Utils::Avalanche64(H ^ W ^ Off);
+    }
+    return H ^ Bytes;
 }
 
 bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash) {
@@ -43,6 +64,7 @@ bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash) {
     const uint64_t Total = uint64_t(ReadDescriptorWord(Data, SurfaceOffset::ImageSize)) +
                            ReadDescriptorWord(Data, SurfaceOffset::MipmapSize);
     RecordPerfBytes(PerfBytes::TexHash, Total);
+    const bool Compressed = GetVkFormat(ReadDescriptorWord(Data, SurfaceOffset::Format)).Compressed;
     uint64_t H0 = Utils::XxHash64InitLane0;
     uint64_t H1 = Utils::XxHash64Prime2;
     for (uint32_t Offset : {SurfaceOffset::ImageSize, SurfaceOffset::MipmapSize}) {
@@ -50,7 +72,8 @@ bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash) {
         const uint32_t Addr = ReadDescriptorWord(Data, Offset + 4u);
         if (!Bytes) continue;
         if (!Addr || !MemoryAccessible(Mem, Addr, Bytes)) return false;
-        H0 ^= Utils::HashBytes(Mem + Addr, Bytes);
+        H0 ^= (Compressed && Bytes > (512u << 10)) ? DenseLargeCompressedHash(Mem + Addr, Bytes)
+                                                   : Utils::HashBytes(Mem + Addr, Bytes);
         H1 = (H1 ^ H0) * Utils::XxHash64Prime1;
     }
     OutHash = H0 ^ (H1 >> 31);
@@ -188,6 +211,7 @@ void InvalidateTextures(uint32_t Addr, uint32_t Size) {
     for (const auto& Range : S.TexAddrIndex) {
         if (Overlaps(Range.ImageAddr, Range.ImageEnd) || Overlaps(Range.MipAddr, Range.MipEnd)) {
             Range.Entry->Verify = true;
+            ++S.TexInvalidationGen;
         }
     }
 }
@@ -199,6 +223,7 @@ void Invalidate(uint32_t Mode, uint32_t Addr, uint32_t Size) {
         Internal::InvalidateVertexCache(Addr, Size);
         Internal::InvalidateIndexCache(Addr, Size);
     }
+    if (Mode & 0x40u) Internal::InvalidateGpuStreamoutRange(Addr, Size);
     if (Mode & (0x04u | 0x40u | 0x80u)) Internal::InvalidateUniformCache(Addr, Size);
     if (Mode & (0x08u | 0x40u)) Internal::InvalidateShaderCache(Addr, Size);
 }

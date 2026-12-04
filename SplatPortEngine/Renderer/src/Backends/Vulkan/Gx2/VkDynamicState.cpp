@@ -32,11 +32,21 @@ float DepthBiasUnits{0.0f};
 int PrimitiveRestart{-1};
 bool BlendValid{false};
 std::array<float, 4> BlendConstants{};
+bool FeedbackValid{false};
+VkImageAspectFlags FeedbackAspects{0};
+bool FastValid{false};
+uint64_t LastRegGen{UINT64_MAX};
+VkPrimitiveTopology LastTopology{VK_PRIMITIVE_TOPOLOGY_MAX_ENUM};
+bool LastRestart{false};
+bool LastStreamoutOnly{false};
+VkRect2D LastRenderArea{};
+std::array<float, 2> LastFbScale{};
 } // namespace DynDetail
 
 void ResetDynamicTrackingState(bool StreamoutOnlyFlag, const VkRect2D& Area) {
     DynDetail::StreamoutOnly = StreamoutOnlyFlag;
     DynDetail::RenderArea = Area;
+    DynDetail::FastValid = false;
 }
 
 void ResetDescriptorBindings();
@@ -55,21 +65,47 @@ void ResetDynamicCaches() {
     DynDetail::DepthBiasParamsValid = false;
     DynDetail::PrimitiveRestart = -1;
     DynDetail::BlendValid = false;
+    DynDetail::FeedbackValid = false;
+    DynDetail::FeedbackAspects = 0u;
+    DynDetail::FastValid = false;
     ResetDescriptorBindings();
 }
 
 bool ApplyDynamicState(VkCommandBuffer Cb, VkPrimitiveTopology Topology, bool IndexedRestart) {
-    const auto& G = State().Raster;
+    const auto& StateRef = State();
+    const auto& G = StateRef.Raster;
+    const auto Scale = FramebufferCoordinateScale();
+    if (DynDetail::FastValid && DynDetail::LastRegGen == StateRef.RegGeneration &&
+        DynDetail::LastTopology == Topology && DynDetail::LastRestart == IndexedRestart &&
+        DynDetail::LastStreamoutOnly == DynDetail::StreamoutOnly && DynDetail::LastFbScale == Scale &&
+        DynDetail::LastRenderArea.offset.x == DynDetail::RenderArea.offset.x &&
+        DynDetail::LastRenderArea.offset.y == DynDetail::RenderArea.offset.y &&
+        DynDetail::LastRenderArea.extent.width == DynDetail::RenderArea.extent.width &&
+        DynDetail::LastRenderArea.extent.height == DynDetail::RenderArea.extent.height) {
+        return true;
+    }
+
     const bool Restart =
         IndexedRestart && (!IsListTopology(Topology) || ::SplatPortEngine::Renderer::Vulkan::GetCaps().ListRestart);
     if (int(Restart) != DynDetail::PrimitiveRestart) {
         vkCmdSetPrimitiveRestartEnable(Cb, Restart ? VK_TRUE : VK_FALSE);
         DynDetail::PrimitiveRestart = int(Restart);
     }
-    if (DynDetail::StreamoutOnly) return true;
-    if (G.Viewport[2] <= 0 || G.Viewport[3] <= 0) return false;
+    if (DynDetail::StreamoutOnly) {
+        DynDetail::LastRegGen = StateRef.RegGeneration;
+        DynDetail::LastTopology = Topology;
+        DynDetail::LastRestart = IndexedRestart;
+        DynDetail::LastStreamoutOnly = true;
+        DynDetail::LastRenderArea = DynDetail::RenderArea;
+        DynDetail::LastFbScale = Scale;
+        DynDetail::FastValid = true;
+        return true;
+    }
+    if (G.Viewport[2] <= 0 || G.Viewport[3] <= 0) {
+        DynDetail::FastValid = false;
+        return false;
+    }
 
-    const auto Scale = FramebufferCoordinateScale();
     const VkViewport Vp = ResolutionViewport(G.Viewport.data(), G.ClipUpperLeft, G.DepthRange.data(), Scale);
     if (!DynDetail::ViewportValid || std::memcmp(&Vp, &DynDetail::LastViewport, sizeof(Vp)) != 0) {
         vkCmdSetViewport(Cb, 0, 1, &Vp);
@@ -155,7 +191,23 @@ bool ApplyDynamicState(VkCommandBuffer Cb, VkPrimitiveTopology Topology, bool In
         DynDetail::BlendConstants = G.BlendColor;
         DynDetail::BlendValid = true;
     }
+    DynDetail::LastRegGen = StateRef.RegGeneration;
+    DynDetail::LastTopology = Topology;
+    DynDetail::LastRestart = IndexedRestart;
+    DynDetail::LastStreamoutOnly = false;
+    DynDetail::LastRenderArea = DynDetail::RenderArea;
+    DynDetail::LastFbScale = Scale;
+    DynDetail::FastValid = true;
     return true;
+}
+
+void ApplyFeedbackLoopState(VkCommandBuffer Cb, VkImageAspectFlags Aspects) {
+    if (!::SplatPortEngine::Renderer::Vulkan::GetCaps().AttachmentFeedbackLoopDynamicState) return;
+    if (!DynDetail::FeedbackValid || DynDetail::FeedbackAspects != Aspects) {
+        vkCmdSetAttachmentFeedbackLoopEnableEXT(Cb, Aspects);
+        DynDetail::FeedbackAspects = Aspects;
+        DynDetail::FeedbackValid = true;
+    }
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/VkInternal.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkSwapchain.hpp"
 #include "Backends/Vulkan/Overlay.hpp"
 #include "Ui/DisplaySettings.hpp"
@@ -71,11 +72,17 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
 
     VkCommandBuffer Cb = GetCommandBuffer();
     const bool DrawPresent = (Width > 0u && Height > 0u) && Detail::CanPresentDraw(Source);
-    if (DrawPresent) {
-        BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    } else {
-        BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                          VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    if (IsGpuDirty()) {
+        if (DrawPresent) {
+            BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        } else {
+            BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                              VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        }
+    } else if (Source.Handle != VK_NULL_HANDLE) {
+        SyncImageForRead(Source,
+                         DrawPresent ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                         DrawPresent ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : VK_ACCESS_2_TRANSFER_READ_BIT);
     }
     VkImage Target = S.Images[Index];
 
@@ -98,12 +105,25 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     Dep.pImageMemoryBarriers = &ToTarget;
     vkCmdPipelineBarrier2(Cb, &Dep);
 
+    ImDrawData* Overlay = nullptr;
+    if (!S.CapturePresents &&
+        Ui::EnsureOverlayReady(GetWindow(), GetInstance(), GetPhysicalDevice(), GetDevice(), GetQueueFamily(),
+                               GetQueue(), S.Format, static_cast<uint32_t>(S.Images.size()))) {
+        Overlay = Ui::BeginOverlayFrame(S.Extent);
+    }
+    const bool OverlayHasDraws = Ui::HasOverlayDrawData(Overlay);
+
     VkImageLayout LastLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     VkClearColorValue Black{};
     VkImageSubresourceRange Range{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
-    if (DrawPresent &&
-        Detail::TryPresentDraw(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent, Source, Width, Height)) {
+    bool MergedOverlayDrawn = false;
+    if (DrawPresent && Detail::TryPresentDraw(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent, Source, Width,
+                                              Height, OverlayHasDraws)) {
         LastLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        if (OverlayHasDraws) {
+            MergedOverlayDrawn = Ui::RenderOverlayDrawDataInActivePass(Overlay, Cb);
+            vkCmdEndRendering(Cb);
+        }
     } else if (Source.Handle != VK_NULL_HANDLE && Width > 0u && Height > 0u) {
         if (DrawPresent) {
             VkImageMemoryBarrier2 ToDst = ToTarget;
@@ -126,14 +146,9 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
         vkCmdClearColorImage(Cb, Target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &Black, 1u, &Range);
     }
 
-    if (!S.CapturePresents &&
-        Ui::EnsureOverlayReady(GetWindow(), GetInstance(), GetPhysicalDevice(), GetDevice(), GetQueueFamily(),
-                               GetQueue(), S.Format, static_cast<uint32_t>(S.Images.size()))) {
-        if (ImDrawData* Overlay = Ui::BeginOverlayFrame(S.Extent)) {
-            if (Ui::RenderOverlayDrawData(Overlay, Cb, Target, Detail::SwapchainImageView(Index), S.Extent,
-                                          LastLayout)) {
-                LastLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            }
+    if (OverlayHasDraws && !MergedOverlayDrawn) {
+        if (Ui::RenderOverlayDrawData(Overlay, Cb, Target, Detail::SwapchainImageView(Index), S.Extent, LastLayout)) {
+            LastLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         }
     }
 

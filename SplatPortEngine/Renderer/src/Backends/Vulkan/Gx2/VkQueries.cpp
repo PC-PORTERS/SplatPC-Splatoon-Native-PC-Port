@@ -19,8 +19,8 @@ std::vector<uint32_t>& FreeQueries() {
     static std::vector<uint32_t> Free;
     return Free;
 }
-std::vector<uint32_t>& DeferredFreeQueries() {
-    static std::vector<uint32_t> Deferred;
+std::vector<DeferredFreeQuery>& DeferredFreeQueries() {
+    static std::vector<DeferredFreeQuery> Deferred;
     return Deferred;
 }
 uint32_t& NextQuery() {
@@ -127,12 +127,14 @@ void OpenSegment() {
 
 QuerySegment::~QuerySegment() {
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return;
-    const bool Done = (Serial <= ::SplatPortEngine::Renderer::Vulkan::GetCompletedSerial());
+    const uint64_t Completed = ::SplatPortEngine::Renderer::Vulkan::GetCompletedSerial();
+    const bool Done = (Serial != 0u && Serial <= Completed);
+    const uint64_t SafeSerial = Serial ? Serial : ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
     for (uint32_t Q : Indices) {
         if (Done)
             QueryDetail::ReleaseQuery(Q);
         else
-            QueryDetail::DeferredFreeQueries().push_back(Q);
+            QueryDetail::DeferredFreeQueries().push_back({Q, SafeSerial});
     }
 }
 

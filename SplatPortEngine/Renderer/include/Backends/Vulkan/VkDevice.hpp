@@ -37,6 +37,12 @@ struct DeviceCaps {
     bool ProvokingVertexLast{false};
     bool DepthClamp{false};
     bool DepthClipEnable{false};
+    bool PipelineRobustness{false};
+    bool PipelineCreationCacheControl{false};
+    bool AttachmentFeedbackLoopLayout{false};
+    bool AttachmentFeedbackLoopDynamicState{false};
+    bool DepthRangeUnrestricted{false};
+    bool PresentWait{false};
     bool Validation{false};
     bool SyncValidation{false};
     float MaxAnisotropy{1.0f};

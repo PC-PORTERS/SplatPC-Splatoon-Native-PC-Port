@@ -151,15 +151,23 @@ static void ApplyBlendCtrl(CPUState* Cpu, const uint8_t* Desc) {
 static void GX2SetColorControl(CPUState* Cpu) {
     const uint32_t Reg = ((Arg(Cpu, 2) & 1u) << 1) | ((Arg(Cpu, 3) == 0u) ? (1u << 4) : 0u) |
                          ((Arg(Cpu, 1) & 0xFFu) << 8) | ((Arg(Cpu, 0) & 0xFFu) << 16);
+    if (DisplayListRecording()) {
+        DisplayListRecordRegWrite(Cpu, 0xA202u, Reg);
+        return;
+    }
     const Renderer::Gx2::RegisterWrite W{0xA202u, Reg};
     Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 static void GX2SetBlendControl(CPUState* Cpu) {
     const uint32_t Target = Arg(Cpu, 0);
     if (Target >= 8u) return;
-    const Renderer::Gx2::RegisterWrite W{0xA1E0u + Target,
-                                         EncodeBlendControlReg(Arg(Cpu, 1), Arg(Cpu, 2), Arg(Cpu, 3), Arg(Cpu, 4),
-                                                               Arg(Cpu, 5), Arg(Cpu, 6), Arg(Cpu, 7))};
+    const uint32_t Val = EncodeBlendControlReg(Arg(Cpu, 1), Arg(Cpu, 2), Arg(Cpu, 3), Arg(Cpu, 4), Arg(Cpu, 5),
+                                               Arg(Cpu, 6), Arg(Cpu, 7));
+    if (DisplayListRecording()) {
+        DisplayListRecordRegWrite(Cpu, 0xA1E0u + Target, Val);
+        return;
+    }
+    const Renderer::Gx2::RegisterWrite W{0xA1E0u + Target, Val};
     Renderer::Gx2::ApplyRegisters(&W, 1u);
 }
 static void GX2SetColorControlReg(CPUState* Cpu) {
@@ -180,7 +188,7 @@ void RegisterStateBuffers(CPUState* Cpu) {
     OsRegister(Cpu, ADDR_GX2ClearBuffersEx, Gx2Call<GX2ClearBuffersEx, false, true, false, false>);
 #endif
 #ifdef ADDR_GX2SetColorControl
-    OsRegister(Cpu, ADDR_GX2SetColorControl, Gx2Call<GX2SetColorControl, true, false, false, false>);
+    OsRegister(Cpu, ADDR_GX2SetColorControl, Gx2Call<GX2SetColorControl, false, true, false, false>);
 #endif
 #ifdef ADDR_GX2SetAlphaTest
     OsRegister(Cpu, ADDR_GX2SetAlphaTest, Gx2Call<GX2SetAlphaTest, true, false, false, false>);
@@ -189,7 +197,7 @@ void RegisterStateBuffers(CPUState* Cpu) {
     OsRegister(Cpu, ADDR_GX2SetAlphaTestReg, Gx2Call<GX2SetAlphaTestReg, false, true, false, false>);
 #endif
 #ifdef ADDR_GX2SetBlendControl
-    OsRegister(Cpu, ADDR_GX2SetBlendControl, Gx2Call<GX2SetBlendControl, true, false, false, false>);
+    OsRegister(Cpu, ADDR_GX2SetBlendControl, Gx2Call<GX2SetBlendControl, false, true, false, false>);
 #endif
 #ifdef ADDR_GX2SetBlendConstantColor
     OsRegister(Cpu, ADDR_GX2SetBlendConstantColor, Gx2Call<GX2SetBlendConstantColor, true, false, false, false>);

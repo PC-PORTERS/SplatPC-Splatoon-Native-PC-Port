@@ -2,6 +2,9 @@
 #include "Gx2/Perf.hpp"
 #include "Gx2/FrameInterp.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Utils.hpp"
+#include "Backends/Vulkan/VkBufferSlab.hpp"
+#include "Backends/Vulkan/VkSync.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +12,71 @@
 #include <cstring>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
+
+::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadProgramUfBlock(Program& Prog, unsigned Stage, std::string& Block,
+                                                                     VkDeviceSize BlockSize, VkDeviceSize Align) {
+    namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
+    const uint64_t Serial = Vk::GetRecordingSerial();
+    const uint64_t Hash = Utils::HashBytes(Block.data(), BlockSize);
+    auto& Slots = Prog.UfBlockSlots[Stage];
+    int HitSlot = -1;
+    const uint8_t MruIdx = Prog.UfBlockMru[Stage];
+    if (Slots[MruIdx].Hash == Hash && Slots[MruIdx].Bytes == Block) {
+        HitSlot = int(MruIdx);
+    } else {
+        for (unsigned I = 0; I < Slots.size(); ++I) {
+            if (I != MruIdx && Slots[I].Hash == Hash && Slots[I].Bytes == Block) {
+                HitSlot = int(I);
+                Prog.UfBlockMru[Stage] = uint8_t(I);
+                break;
+            }
+        }
+    }
+    if (HitSlot >= 0) {
+        auto& Slot = Slots[size_t(HitSlot)];
+        if (Slot.Slab) {
+            Slot.ReservedSerial = Serial;
+            return {Slot.Slab.Buffer, Slot.Slab.Offset, BlockSize, nullptr, UINT64_MAX};
+        }
+        const bool Alive = Slot.ReservedSerial == Serial || Vk::KeepUploadSpanAlive(Slot.Span);
+        if (!Alive || Slot.StableHits >= 16u) {
+            Slot.Slab = Vk::AllocateBufferSlab(Slot.Bytes.data(), BlockSize, BlockSize, Align);
+            if (Slot.Slab) {
+                Slot.ReservedSerial = Serial;
+                Slot.Span = {Slot.Slab.Buffer, Slot.Slab.Offset, BlockSize, nullptr, UINT64_MAX};
+                return Slot.Span;
+            }
+        }
+        if (Alive) {
+            ++Slot.StableHits;
+            Slot.ReservedSerial = Serial;
+            return Slot.Span;
+        }
+        Slot.Span = Vk::AllocateUpload(BlockSize, Align);
+        if (!Slot.Span.Data) return {};
+        std::memcpy(Slot.Span.Data, Slot.Bytes.data(), BlockSize);
+        Slot.ReservedSerial = Serial;
+        return Slot.Span;
+    }
+
+    ++Counters().UniformUploads;
+    const uint8_t DstIdx = Prog.UfBlockNext[Stage];
+    Prog.UfBlockNext[Stage] = uint8_t((DstIdx + 1u) & 3u);
+    Prog.UfBlockMru[Stage] = DstIdx;
+    auto& Slot = Slots[DstIdx];
+    if (Slot.Slab) {
+        Vk::FreeBufferSlab(Slot.Slab, Slot.ReservedSerial);
+        Prog.UfFast[Stage].Size = 0u;
+    }
+    Slot.StableHits = 0u;
+    Slot.Span = Vk::AllocateUpload(BlockSize, Align);
+    if (!Slot.Span.Data) return {};
+    std::memcpy(Slot.Span.Data, Block.data(), BlockSize);
+    Slot.Hash = Hash;
+    Slot.Bytes.swap(Block);
+    Slot.ReservedSerial = Serial;
+    return Slot.Span;
+}
 
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan BuildAndUploadProgramUfBlock(uint8_t* Mem, Program& Prog,
                                                                              unsigned Stage, VkDeviceSize Align) {
@@ -32,11 +100,12 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
     }
 
     const auto FbScale = FramebufferCoordinateScale();
+    const uint64_t GenWant = (Fast.MemRemap == 0) ? S.UniformRegGen[Stage] : S.UniformGeneration[Stage];
     const bool CanFast = Prog.TexScaleMask[Stage] == 0u && Fast.MemRemap == 0 && !FrameInterp::IsReplaying() &&
                          !FrameInterp::IsCapturing();
-    if (CanFast && Fast.Size == BlockSize && Fast.UniformGen == S.UniformGeneration[Stage] &&
-        Fast.RegGen == S.UfRegGeneration && Fast.PointSize == S.Raster.PointSize && Fast.FbScale == FbScale &&
-        ::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(Fast.Span)) {
+    if (CanFast && Fast.Size == BlockSize && Fast.UniformGen == GenWant && Fast.RegGen == S.UfRegGeneration &&
+        Fast.PointSize == S.Raster.PointSize && Fast.FbScale == FbScale &&
+        (Fast.Span.ChunkId == UINT64_MAX || ::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(Fast.Span))) {
         return Fast.Span;
     }
 
@@ -47,6 +116,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
     };
     if (Info.UniformMode == 1u && Vk.OffsetRemapped >= 0 &&
         size_t(Vk.OffsetRemapped) + Info.Remapped.size() * 16u <= Block.size()) {
+        uint16_t CheckedBanks = 0u, ValidBanks = 0u;
         char* Values = Block.data() + Vk.OffsetRemapped;
         for (const auto& Entry : Info.Remapped) {
             if (Entry.MappedIndex >= Info.Remapped.size()) continue;
@@ -54,11 +124,14 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
             if (Entry.IsRegister) {
                 std::memcpy(Dst, S.UniformWords[Stage].data() + Entry.Index * 4u, 16);
             } else {
+                const uint16_t Bit = uint16_t(1u << Entry.Bank);
                 const auto& Blk = S.UniformBlocks[Stage][Entry.Bank];
-                const uint32_t Off = Entry.Index * 16u;
-                if (Blk.Address && Off + 16u <= Blk.Size && MemoryAccessible(Mem, Blk.Address + Off, 16u)) {
-                    std::memcpy(Dst, Mem + Blk.Address + Off, 16u);
+                if (!(CheckedBanks & Bit)) {
+                    CheckedBanks |= Bit;
+                    if (Blk.Address && Blk.Size && MemoryAccessible(Mem, Blk.Address, Blk.Size)) ValidBanks |= Bit;
                 }
+                const uint32_t Off = Entry.Index * 16u;
+                if ((ValidBanks & Bit) && Off + 16u <= Blk.Size) std::memcpy(Dst, Mem + Blk.Address + Off, 16u);
             }
         }
     } else if (Info.UniformMode == 2u && Vk.OffsetRegisters >= 0) {
@@ -96,9 +169,9 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
     const ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span =
         UploadProgramUfBlock(Prog, Stage, Block, BlockSize, Align);
-    if (!Span.Data) return {};
+    if (!Span.BufferHandle) return {};
     if (CanFast) {
-        Fast.UniformGen = S.UniformGeneration[Stage];
+        Fast.UniformGen = GenWant;
         Fast.RegGen = S.UfRegGeneration;
         Fast.PointSize = S.Raster.PointSize;
         Fast.FbScale = FbScale;

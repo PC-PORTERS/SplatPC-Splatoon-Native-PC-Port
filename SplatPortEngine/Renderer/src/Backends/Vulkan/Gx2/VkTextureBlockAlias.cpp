@@ -89,9 +89,10 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
         uint32_t Slice;
         bool BlockEnc;
     };
-    std::vector<SliceCopy> Copies;
+    std::array<SliceCopy, 32> Copies{};
+    size_t CopyCount = 0u;
     auto CollectAtAddr = [&](uint32_t Addr, int32_t ForcedMip) {
-        if (!Addr) return;
+        if (!Addr || CopyCount >= Copies.size()) return;
         ColorImageKey Low{};
         Low[0] = Addr;
         for (auto It = S.CbMap.lower_bound(Low); It != S.CbMap.end() && It->first[0] == Addr; ++It) {
@@ -109,7 +110,9 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
                                   Cb.Width == (Mw + 3u) / 4u && Cb.Height == (Mh + 3u) / 4u;
             const bool DirectComp =
                 (Key[1] == Fmt) && Cb.Width == Mw && Cb.Height == Mh && (ForcedMip >= 0 || Key[4] == Pitch);
-            if (BlockEnc || DirectComp) Copies.push_back({&Cb, DstMip, Key[6] - FirstSlice, BlockEnc});
+            if ((BlockEnc || DirectComp) && CopyCount < Copies.size()) {
+                Copies[CopyCount++] = {&Cb, DstMip, Key[6] - FirstSlice, BlockEnc};
+            }
         }
     };
 
@@ -127,7 +130,7 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
             if (Off) CollectAtAddr(MipPtr + Off, int32_t(M));
         }
     }
-    if (Copies.empty()) return false;
+    if (CopyCount == 0u) return false;
 
     const auto& D = Entry.Img.Desc;
     const bool CubeWant = (Target == TexTarget::TextureCubeArray);
@@ -142,7 +145,8 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
         Entry.CopiedDestination = Entry.Img.ContentGeneration;
     }
     bool Copied = false;
-    for (const auto& Item : Copies) {
+    for (size_t CopyIdx = 0u; CopyIdx < CopyCount; ++CopyIdx) {
+        const auto& Item = Copies[CopyIdx];
         FlushPendingColorClear(*Item.Cb);
         WatchAliasColorTarget(Entry, *Item.Cb);
         const auto PrevIt = Entry.CopiedSources.find(Item.Cb->Id);

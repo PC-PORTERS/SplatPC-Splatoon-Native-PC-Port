@@ -44,9 +44,7 @@ struct StreamCommand final : Renderer::Gx2::AsyncWork {
     uint32_t Lr;
     StreamCommand(RecordedCommand&& C, uint8_t* M, uint32_t L) : Cmd(std::move(C)), Mem(M), Lr(L) {}
     void Run() override {
-        CPUState Call{};
-        Call.mem = Mem;
-        Call.lr = Lr;
+        CPUState& Call = ScratchReplayCpu(Mem, Lr);
         TlsStreamReplay = true;
         ExecuteRecordedCommand(&Call, Cmd);
         TlsStreamReplay = false;
@@ -62,9 +60,7 @@ struct ListCallWork final : Renderer::Gx2::AsyncWork {
         : Commands(std::move(C)), Baked(std::move(B)), Mem(M), Lr(L) {}
     void Run() override {
         Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::DisplayList);
-        CPUState Call{};
-        Call.mem = Mem;
-        Call.lr = Lr;
+        CPUState& Call = ScratchReplayCpu(Mem, Lr);
         TlsStreamReplay = true;
         if (Baked)
             ReplayBakedList(&Call, *Baked, 1u);
@@ -95,22 +91,7 @@ void PushRecordedCommand(RecordedCommand&& C, uint8_t* Mem, uint32_t Lr) {
 }
 
 static void CallDisplayListImpl(CPUState* Cpu) {
-    const uint32_t List = Arg(Cpu, 0), Size = Arg(Cpu, 1);
-    SharedCommands Cmds;
-    SharedBaked Baked;
-    if (FindRecordedList(Cpu->mem, List, Size, Cmds, Baked)) {
-        if (Baked)
-            ReplayBakedList(Cpu, *Baked, 1u);
-        else if (Cmds) {
-            for (const auto& C : *Cmds) ExecuteRecordedCommand(Cpu, C);
-        }
-        return;
-    }
-    if (!List || !Size || !MemoryAccessible(Cpu->mem, List, Size)) return;
-    const auto StaticState = Renderer::Gx2::DecodeStaticDisplayList(Cpu->mem + List, Size);
-    if (StaticState.Ok && !StaticState.Writes.empty()) {
-        Renderer::Gx2::ApplyRegisters(StaticState.Writes.data(), StaticState.Writes.size());
-    }
+    ExecuteDisplayListCall(Cpu, Arg(Cpu, 0), Arg(Cpu, 1), 1u);
 }
 
 static void GX2BeginDisplayListEx(CPUState* Cpu) {

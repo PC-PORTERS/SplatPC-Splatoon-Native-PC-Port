@@ -16,7 +16,7 @@ struct LastSamplerEntry {
 };
 
 namespace SamplerDetail {
-std::array<LastSamplerEntry, 64> SamplerMru{};
+std::array<LastSamplerEntry, 256> SamplerMru{};
 } // namespace SamplerDetail
 
 VkSampler TextureObjectSampler(const TexParams& P, bool Shadow, bool Integer) {
@@ -84,6 +84,7 @@ VkSampler TextureObjectSampler(const TexParams& P, bool Shadow, bool Integer) {
 
 void ResetSamplerMruCache() {
     SamplerDetail::SamplerMru.fill({});
+    for (auto& Samp : State().Samplers) Samp.CachedSampler = VK_NULL_HANDLE;
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

@@ -3,6 +3,7 @@
 #include "Utils.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -66,6 +67,8 @@ static std::array<ContentSlot, 16384> ContentSlots{};
 static std::unordered_map<uint32_t, std::array<SnapshotEntry, 8>> SnapshotsByBuffer;
 static std::deque<uint32_t> TaggedLru;
 static uint32_t NextRecordingId = 0;
+static std::atomic<uint64_t> TaggedPruneEpoch{1};
+static std::atomic<uint64_t> UntaggedPublishEpoch{1};
 
 static bool ReadTagId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, uint32_t& OutId) {
     if (Size < 12u || !MemoryAccessible(Mem, ListAddr, 12u)) return false;
@@ -114,6 +117,37 @@ bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedComm
     return true;
 }
 
+const BakedList* FindBakedListFast(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedBaked& OutKeepAlive) {
+    struct FastSlot {
+        uint32_t Key{UINT32_MAX};
+        uint64_t Epoch{0};
+        const BakedList* Ptr{nullptr};
+        SharedBaked Keep;
+    };
+    static thread_local std::array<FastSlot, 1024> TaggedCache{};
+    static thread_local std::array<FastSlot, 128> UntaggedCache{};
+    uint32_t Id = 0;
+    if (ReadTagId(Mem, ListAddr, Size, Id)) {
+        const uint64_t Ep = TaggedPruneEpoch.load(std::memory_order_acquire);
+        auto& S = TaggedCache[Id & (TaggedCache.size() - 1u)];
+        if (S.Key == Id && S.Epoch == Ep && S.Ptr) return S.Ptr;
+        std::shared_lock Guard(DlMutex);
+        RecordingEntry* E = Recordings.Find(Id);
+        if (E && !(E->Flags & RecordingEntry::FlagDead) && E->Baked) {
+            S = {Id, Ep, E->Baked.get(), E->Baked};
+            return S.Ptr;
+        }
+        return nullptr;
+    }
+    const uint64_t UEp = UntaggedPublishEpoch.load(std::memory_order_acquire);
+    auto& US = UntaggedCache[(ListAddr >> 2) & (UntaggedCache.size() - 1u)];
+    if (ListAddr && US.Key == ListAddr && US.Epoch == UEp && US.Ptr) return US.Ptr;
+    SharedCommands DummyCmds;
+    if (!FindRecordedList(Mem, ListAddr, Size, DummyCmds, OutKeepAlive) || !OutKeepAlive) return nullptr;
+    if (ListAddr) US = {ListAddr, UEp, OutKeepAlive.get(), OutKeepAlive};
+    return OutKeepAlive.get();
+}
+
 uint32_t FindRecordedListId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size) {
     uint32_t Id = 0;
     if (ReadTagId(Mem, ListAddr, Size, Id)) return Id;
@@ -148,6 +182,7 @@ bool TryReuseSnapshot(uint8_t* Mem, uint32_t Buffer, uint32_t Capacity, Descript
             continue;
         }
         ListByBuffer[Buffer] = Slot.Id;
+        UntaggedPublishEpoch.fetch_add(1u, std::memory_order_release);
         if (Capacity >= 12u && MemoryAccessible(Mem, Buffer, 12u)) {
             Write32(Mem, Buffer, DlTagNop);
             Write32(Mem, Buffer + 4u, DlTagMagic);
@@ -183,6 +218,7 @@ static void PruneDeadTaggedLocked(uint8_t* Mem) {
         // Copied display lists reuse staging buffers; archive commands rather than marking dead.
         if (R->ArchiveOffset == NotArchivedOffset() && R->Commands) R->ArchiveOffset = ArchiveCommands(*R->Commands);
         if (R->ArchiveOffset != NotArchivedOffset()) {
+            TaggedPruneEpoch.fetch_add(1u, std::memory_order_release);
             R->Commands.reset();
             R->Baked.reset();
         }
@@ -205,6 +241,7 @@ uint32_t PublishRecording(uint8_t* Mem, uint32_t Buffer, bool Tagged, bool Reuse
         PruneDeadTaggedLocked(Mem);
     }
     ListByBuffer[Buffer] = Id;
+    UntaggedPublishEpoch.fetch_add(1u, std::memory_order_release);
     return Id;
 }
 

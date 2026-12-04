@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/VkInternal.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Utils.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 
@@ -40,6 +41,11 @@ bool CreateImage(Image& Img, const ImageDesc& Desc) {
     Info.samples = VK_SAMPLE_COUNT_1_BIT;
     Info.tiling = VK_IMAGE_TILING_OPTIMAL;
     Info.usage = Desc.Usage;
+    if (GetCaps().AttachmentFeedbackLoopLayout &&
+        (Desc.Usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0u &&
+        (Desc.Usage & VK_IMAGE_USAGE_SAMPLED_BIT) != 0u) {
+        Info.usage |= VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
+    }
     Info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     Info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -76,6 +82,7 @@ bool CreateImage(Image& Img, const ImageDesc& Desc) {
 
     auto& S = Detail::GetImageCounters();
     Img.Desc = Desc;
+    Img.Desc.Usage = Info.usage;
     Img.Desc.Levels = Info.mipLevels;
     Img.Desc.Layers = Info.arrayLayers;
     Img.Aspect = FormatAspect(Desc.Format);
@@ -104,6 +111,7 @@ bool CreateImage(Image& Img, const ImageDesc& Desc) {
 
 void DestroyImage(Image& Img) {
     if (Img.Handle == VK_NULL_HANDLE) return;
+    UntrackImageHazards(Img);
     const VkImage Handle = Img.Handle;
     Allocation Mem = Img.Memory;
     std::vector<VkImageView> Views;
@@ -126,8 +134,8 @@ void DestroyImage(Image& Img) {
 
 void NoteImageGpuWrite(Image& Img) {
     Img.ContentGeneration = ++Detail::GetImageCounters().ImageGeneration;
-    NoteGpuWrite(VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                 VK_ACCESS_2_MEMORY_WRITE_BIT);
+    NoteImageWriteStage(Img, VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                        VK_ACCESS_2_MEMORY_WRITE_BIT, false);
 }
 
 uint64_t GetImageWriteGeneration() {
@@ -160,14 +168,19 @@ VkImageView GetImageView(Image& Img, const ImageViewDesc& Desc) {
     VkImageViewUsageCreateInfo Usage{};
     Usage.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
     if (Format != Img.Desc.Format) {
-        VkFormatProperties Props{};
-        vkGetPhysicalDeviceFormatProperties(GetPhysicalDevice(), Format, &Props);
-        const auto F = Props.optimalTilingFeatures;
+        auto& DevState = Detail::GetDeviceState();
+        auto [PropIt, Inserted] = DevState.FormatProps.try_emplace(Format);
+        if (Inserted) vkGetPhysicalDeviceFormatProperties(GetPhysicalDevice(), Format, &PropIt->second);
+        const auto F = PropIt->second.optimalTilingFeatures;
         VkImageUsageFlags Allowed = 0u;
         if (F & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) Allowed |= VK_IMAGE_USAGE_SAMPLED_BIT;
         if (F & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) Allowed |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         if (F & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) Allowed |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         if (F & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) Allowed |= VK_IMAGE_USAGE_STORAGE_BIT;
+        if ((Allowed & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0u &&
+            (Allowed & VK_IMAGE_USAGE_SAMPLED_BIT) != 0u) {
+            Allowed |= VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
+        }
         Usage.usage = Img.Desc.Usage & Allowed;
         if (Usage.usage != 0u) Info.pNext = &Usage;
     }

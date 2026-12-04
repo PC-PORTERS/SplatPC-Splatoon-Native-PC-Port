@@ -50,7 +50,8 @@ struct PipelineReqMru {
 using PipelineJob = ::SplatPortEngine::Renderer::Vulkan::ResolvedCompileJob<VkPipeline>;
 
 std::unordered_map<std::string, PipelineJob, PipelineKeyHash, std::equal_to<>> Pipelines;
-std::array<PipelineReqMru, 64> Mru{};
+std::array<PipelineReqMru, 512> Mru{};
+PipelineReqMru LastMru{};
 uint64_t LookupEpoch{1};
 
 constexpr size_t KeyCapacity = 128u + sizeof(std::array<VkFormat, 8>) +
@@ -118,20 +119,33 @@ VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::a
                               S.Raster.LogicOp};
 
     const uint32_t ClampedInputs = std::min(InputCount, 32u);
+    const size_t AttrBytes = ClampedInputs * sizeof(VertexAttrSlot);
+    auto MatchesMru = [&](const PipelineLookupDetail::PipelineReqMru& M) {
+        if (M.Epoch != PipelineLookupDetail::LookupEpoch || M.Pipe == VK_NULL_HANDLE || M.Prog != &Prog ||
+            M.Topology != Topology || M.Depth != Depth || M.Stencil != Stencil || M.Xfb != Xfb ||
+            M.PsUintMask != PsUintMask || M.PsSintMask != PsSintMask || M.Sw.Discard != Sw.Discard ||
+            M.Sw.HalfZ != Sw.HalfZ || M.Sw.ZClip != Sw.ZClip || M.Sw.LogicOp != Sw.LogicOp ||
+            M.InputCount != ClampedInputs || M.Colors != Colors) {
+            return false;
+        }
+        for (unsigned I = 0u; I < 8u; ++I) {
+            if (Colors[I] != VK_FORMAT_UNDEFINED &&
+                std::memcmp(&M.Blend[I], &Blend[I], sizeof(VkPipelineColorBlendAttachmentState)) != 0) {
+                return false;
+            }
+        }
+        return AttrBytes == 0u || std::memcmp(M.InputAttrs.data(), InputAttrs, AttrBytes) == 0;
+    };
+    if (MatchesMru(PipelineLookupDetail::LastMru)) return PipelineLookupDetail::LastMru.Pipe;
+
     uint32_t Ph = Prog.Id * 2654435761u ^ (uint32_t(Topology) * 2246822519u) ^ (uint32_t(Colors[0]) << 5) ^
                   (uint32_t(Depth) << 11) ^ (uint32_t(Blend[0].blendEnable) << 17) ^
                   (uint32_t(Blend[0].colorWriteMask) << 19) ^ (ClampedInputs << 23) ^ (uint32_t(Sw.Discard) << 28) ^
                   (uint32_t(Xfb) << 29) ^ (uint32_t(Sw.LogicOp) << 13);
     Ph ^= Ph >> 15;
     auto& M = PipelineLookupDetail::Mru[Ph & (PipelineLookupDetail::Mru.size() - 1u)];
-    const size_t AttrBytes = ClampedInputs * sizeof(VertexAttrSlot);
-    if (M.Epoch == PipelineLookupDetail::LookupEpoch && M.Pipe != VK_NULL_HANDLE && M.Prog == &Prog &&
-        M.Topology == Topology && M.Depth == Depth && M.Stencil == Stencil && M.Xfb == Xfb &&
-        M.PsUintMask == PsUintMask && M.PsSintMask == PsSintMask && M.Sw.Discard == Sw.Discard &&
-        M.Sw.HalfZ == Sw.HalfZ && M.Sw.ZClip == Sw.ZClip && M.Sw.LogicOp == Sw.LogicOp &&
-        M.InputCount == ClampedInputs && M.Colors == Colors &&
-        std::memcmp(M.Blend.data(), Blend.data(), sizeof(Blend)) == 0 &&
-        (AttrBytes == 0u || std::memcmp(M.InputAttrs.data(), InputAttrs, AttrBytes) == 0)) {
+    if (MatchesMru(M)) {
+        PipelineLookupDetail::LastMru = M;
         return M.Pipe;
     }
 
@@ -160,6 +174,7 @@ VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::a
         if (AttrBytes > 0u) std::memcpy(M.InputAttrs.data(), InputAttrs, AttrBytes);
         M.Pipe = Pipe;
         M.Epoch = PipelineLookupDetail::LookupEpoch;
+        PipelineLookupDetail::LastMru = M;
     }
     return Pipe;
 }
@@ -177,6 +192,7 @@ void ShutdownShadersAndPipelines() {
     }
     PipelineLookupDetail::Pipelines.clear();
     PipelineLookupDetail::Mru.fill({});
+    PipelineLookupDetail::LastMru = {};
     ++PipelineLookupDetail::LookupEpoch;
 }
 

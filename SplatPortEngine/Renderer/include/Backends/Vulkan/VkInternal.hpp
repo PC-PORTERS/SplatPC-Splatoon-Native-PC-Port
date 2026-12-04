@@ -6,6 +6,7 @@
 #include "Backends/Vulkan/VkSync.hpp"
 
 #include "Backends/Vulkan/VkInternal/DeviceState.hpp"
+#include "Backends/Vulkan/VkInternal/OptionalDeviceFeatureChain.hpp"
 #include "Backends/Vulkan/VkInternal/SyncState.hpp"
 #include "Backends/Vulkan/VkInternal/SwapchainState.hpp"
 
@@ -32,10 +33,18 @@ const char* FindMissingRequiredFeature(const VkPhysicalDeviceFeatures& Core,
                                        const VkPhysicalDeviceVulkan13Features& V13);
 bool PickPhysicalAndLogicalDevice(DeviceState& S, bool NativeDepth);
 bool CreateLogicalDeviceForSelectedGpu(DeviceState& S, bool NativeDepth);
+void QueryAndPrepareOptionalDeviceFeatures(const std::vector<VkExtensionProperties>& DevExts, bool HasSurface,
+                                           std::vector<const char*>& Enable, OptionalDeviceFeatureChain& Chain,
+                                           void**& Tail);
+void ApplyEnabledOptionalDeviceFeatures(OptionalDeviceFeatureChain& Chain, const VkPhysicalDeviceFeatures& Supported,
+                                        const VkPhysicalDeviceVulkan13Features& SupportedV13,
+                                        VkPhysicalDeviceFeatures& Enabled, VkPhysicalDeviceVulkan13Features& EnabledV13,
+                                        void**& Tail, std::vector<const char*>& Enable, DeviceCaps& Caps);
 
 void InitSyncObjects(VkDevice Device, uint32_t QueueFamily);
 void ShutdownSyncObjects(VkDevice Device);
 void ShutdownAllocatorPools(VkDevice Device);
+void ShutdownBufferSlabs(VkDevice Device);
 void ShutdownUploadChunks(VkDevice Device);
 void ShutdownSamplerAndImageCounters(VkDevice Device);
 void ResetImageCounters();
@@ -48,7 +57,7 @@ VkCommandBuffer BeginCommandBufferInternal();
 void DestroySwapchainObjects(bool KeepHandle);
 bool CanPresentDraw(const Image& Source);
 bool TryPresentDraw(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetFormat, VkExtent2D Extent, Image& Source,
-                    uint32_t Width, uint32_t Height);
+                    uint32_t Width, uint32_t Height, bool KeepPassOpen = false);
 void DestroyPresentBlit();
 
 } // namespace SplatPortEngine::Renderer::Vulkan::Detail

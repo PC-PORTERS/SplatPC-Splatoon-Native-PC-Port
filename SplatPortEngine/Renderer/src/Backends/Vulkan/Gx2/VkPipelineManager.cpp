@@ -144,11 +144,15 @@ VkPipeline CreateGraphicsPipeline(Program& P, VkPrimitiveTopology Topology, cons
                                             VK_DYNAMIC_STATE_DEPTH_BIAS,
                                             VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
                                             VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE,
-                                            VK_DYNAMIC_STATE_BLEND_CONSTANTS};
+                                            VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+                                            VK_DYNAMIC_STATE_ATTACHMENT_FEEDBACK_LOOP_ENABLE_EXT};
     constexpr VkDynamicState DiscardStates[] = {VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE};
+    const auto& Caps = ::SplatPortEngine::Renderer::Vulkan::GetCaps();
+    const uint32_t ActiveDynCount =
+        Caps.AttachmentFeedbackLoopDynamicState ? uint32_t(std::size(DynStates)) : uint32_t(std::size(DynStates) - 1u);
     VkPipelineDynamicStateCreateInfo Dynamic{};
     Dynamic.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    Dynamic.dynamicStateCount = Sw.Discard ? 1u : uint32_t(std::size(DynStates));
+    Dynamic.dynamicStateCount = Sw.Discard ? 1u : ActiveDynCount;
     Dynamic.pDynamicStates = Sw.Discard ? DiscardStates : DynStates;
 
     VkPipelineRenderingCreateInfo Rendering{};
@@ -157,6 +161,14 @@ VkPipeline CreateGraphicsPipeline(Program& P, VkPrimitiveTopology Topology, cons
     Rendering.pColorAttachmentFormats = Sw.Discard ? nullptr : Colors.data();
     Rendering.depthAttachmentFormat = Sw.Discard ? VK_FORMAT_UNDEFINED : Depth;
     Rendering.stencilAttachmentFormat = (!Sw.Discard && Stencil) ? Depth : VK_FORMAT_UNDEFINED;
+
+    VkPipelineRobustnessCreateInfoEXT Robustness{};
+    Robustness.sType = VK_STRUCTURE_TYPE_PIPELINE_ROBUSTNESS_CREATE_INFO_EXT;
+    Robustness.storageBuffers = VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT;
+    Robustness.uniformBuffers = VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DISABLED_EXT;
+    Robustness.vertexInputs = VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DEVICE_DEFAULT_EXT;
+    Robustness.images = VK_PIPELINE_ROBUSTNESS_IMAGE_BEHAVIOR_DISABLED_EXT;
+    if (Caps.PipelineRobustness) Rendering.pNext = &Robustness;
 
     VkGraphicsPipelineCreateInfo Info{};
     Info.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;

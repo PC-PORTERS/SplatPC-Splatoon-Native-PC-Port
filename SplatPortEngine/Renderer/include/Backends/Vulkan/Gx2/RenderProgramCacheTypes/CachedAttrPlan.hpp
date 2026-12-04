@@ -10,6 +10,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
 struct CachedAttrPlan {
     uint64_t Revision{0};
+    uint64_t RegGen{UINT64_MAX};
     uint32_t InputLimit{0};
     uint32_t UsedSlots{0};
     std::array<uint32_t, 32> Imports{};

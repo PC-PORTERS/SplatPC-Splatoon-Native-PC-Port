@@ -103,7 +103,8 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
         Detail::BuildSettingsMenuWindow(S);
     Detail::BuildQuitConfirmationPopup(S);
 
-    Gx2::SetPerfLive(ShowPerf || ShowSimple);
+    Gx2::SetPerfLive(ShowPerf);
+    Gx2::SetSimplePerfLive(ShowSimple);
     if (ShowPerf) Detail::BuildPerformanceAndDebugWindows(S, Extent.width, Extent.height);
     if (ShowSimple) Detail::BuildSimpleFpsOverlay(S);
 
@@ -145,6 +146,16 @@ bool RenderOverlayDrawData(ImDrawData* DrawData, VkCommandBuffer Cb, VkImage Tar
     vkCmdBeginRendering(Cb, &Rendering);
     ImGui_ImplVulkan_RenderDrawData(DrawData, Cb);
     vkCmdEndRendering(Cb);
+    return true;
+}
+
+bool HasOverlayDrawData(const ImDrawData* DrawData) {
+    return DrawData && DrawData->CmdListsCount > 0;
+}
+
+bool RenderOverlayDrawDataInActivePass(ImDrawData* DrawData, VkCommandBuffer Cb) {
+    if (!DrawData || DrawData->CmdListsCount == 0) return false;
+    ImGui_ImplVulkan_RenderDrawData(DrawData, Cb);
     return true;
 }
 

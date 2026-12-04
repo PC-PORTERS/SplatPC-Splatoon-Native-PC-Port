@@ -43,7 +43,7 @@ struct RenderState {
     uint64_t EffectiveDepthRevision() const noexcept { return DepthViewRevision + DepthMap.size(); }
 
     std::array<TextureEntryCache, 96> TextureEntries{};
-    std::array<TextureEntryCache, 256> TextureEntryMru{};
+    std::array<TextureEntryCache, 512> TextureEntryMru{};
     std::unordered_map<TextureEntryIndexKey, TextureEntry*, TextureEntryIndexHash> TextureEntryIndex;
     std::vector<TextureAddressRange> TexAddrIndex;
     size_t TexAddrIndexedCount{0};
@@ -60,11 +60,22 @@ struct RenderState {
     std::array<uint32_t, LatteRegisterCount> Regs{};
     uint64_t RegGeneration{0};
     uint64_t UfRegGeneration{0};
+    uint64_t TranslatorRegGen{0};
+    uint64_t TranslatorTexGen{0};
+    uint64_t AttribGen{1};
+    uint64_t VertexInvalidationGen{0};
+    uint64_t UboInvalidationGen{0};
+    uint64_t TexInvalidationGen{0};
+    uint64_t StreamoutGen{0};
+    std::array<uint64_t, 2> TextureGen{1, 1};
+    std::array<uint64_t, 2> SamplerGen{1, 1};
     bool VsFromRegs{false};
     bool PsFromRegs{false};
 
     std::array<BoundTexture, 96> BoundTextures{};
     std::array<std::array<TexObject*, 5>, 96> Units{};
+    std::array<std::array<uint32_t, 5>, 96> UnitSwizzles{};
+    std::array<std::array<VkImage, 5>, 96> UnitImages{};
     std::array<SamplerSlotState, 54> Samplers{};
     std::array<bool, 54> SamplerCompare{};
     float SamplerMaxAnisotropy{1.0f};
@@ -73,13 +84,21 @@ struct RenderState {
     std::array<std::array<UniformBlockState, 16>, 2> UniformBlocks{};
     std::array<::SplatPortEngine::Renderer::Vulkan::UploadSpan, 48> UboBindingPoints{};
     std::array<uint64_t, 2> UniformGeneration{};
+    std::array<uint64_t, 2> UniformRegGen{};
 
     std::unordered_map<uint32_t, FetchShaderInfo> FetchShaders;
     uint32_t ActiveFetch{0};
-    const FetchShaderInfo* CachedFetchPtr{nullptr};
-    uint32_t CachedFetchAddr{0};
+    struct FetchMruSlot {
+        uint32_t Addr{0};
+        const FetchShaderInfo* Info{nullptr};
+    };
+    std::array<FetchMruSlot, 64> FetchMru{};
+    uint32_t LastFetchAddr{0};
+    const FetchShaderInfo* LastFetchPtr{nullptr};
     uint32_t CurVs{0};
     uint32_t CurPs{0};
+    ShaderProgramInfo CurVsInfo{};
+    ShaderProgramInfo CurPsInfo{};
     uint32_t CurVsAttribs{0};
     uint64_t ShaderGeneration{0};
     std::unordered_map<uint32_t, NativeContextSnapshot> ContextSnapshots;
@@ -105,17 +124,26 @@ struct RenderState {
 
     const FetchShaderInfo* FindFetchInfo(uint32_t FsAddr) const {
         if (FsAddr == 0) return nullptr;
-        if (CachedFetchPtr && CachedFetchAddr == FsAddr) return CachedFetchPtr;
+        if (LastFetchAddr == FsAddr && LastFetchPtr) return LastFetchPtr;
+        auto* Self = const_cast<RenderState*>(this);
+        auto& Slot = Self->FetchMru[(FsAddr >> 3) & (FetchMru.size() - 1u)];
+        if (Slot.Addr == FsAddr && Slot.Info) {
+            Self->LastFetchAddr = FsAddr;
+            Self->LastFetchPtr = Slot.Info;
+            return Slot.Info;
+        }
         const auto It = FetchShaders.find(FsAddr);
         if (It == FetchShaders.end()) return nullptr;
-        const_cast<RenderState*>(this)->CachedFetchAddr = FsAddr;
-        const_cast<RenderState*>(this)->CachedFetchPtr = &It->second;
+        Slot = {FsAddr, &It->second};
+        Self->LastFetchAddr = FsAddr;
+        Self->LastFetchPtr = &It->second;
         return &It->second;
     }
 
     void InvalidateFetchCache() {
-        CachedFetchPtr = nullptr;
-        CachedFetchAddr = 0;
+        LastFetchAddr = 0u;
+        LastFetchPtr = nullptr;
+        FetchMru.fill({});
     }
 };
 

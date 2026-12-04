@@ -13,6 +13,7 @@ uint64_t ActiveHandle{0};
 SplatModRenderCallbacks ActiveCallbacks{};
 void* ActiveUser{nullptr};
 bool HasCallbacks{false};
+std::atomic<bool> HasCallbacksAtomic{false};
 
 } // namespace Detail
 
@@ -23,6 +24,7 @@ SplatModHookHandle ModRenderBridge::RegisterCallbacks(const SplatModRenderCallba
     Detail::ActiveCallbacks = Callbacks;
     Detail::ActiveUser = User;
     Detail::HasCallbacks = true;
+    Detail::HasCallbacksAtomic.store(true, std::memory_order_release);
     return Handle;
 }
 
@@ -33,6 +35,7 @@ bool ModRenderBridge::UnregisterCallbacks(SplatModHookHandle Handle) {
     Detail::ActiveCallbacks = {};
     Detail::ActiveUser = nullptr;
     Detail::HasCallbacks = false;
+    Detail::HasCallbacksAtomic.store(false, std::memory_order_release);
     return true;
 }
 
@@ -42,11 +45,11 @@ void ModRenderBridge::Clear() {
     Detail::ActiveCallbacks = {};
     Detail::ActiveUser = nullptr;
     Detail::HasCallbacks = false;
+    Detail::HasCallbacksAtomic.store(false, std::memory_order_release);
 }
 
 bool ModRenderBridge::HasActiveCallbacks() {
-    std::lock_guard Lock(Detail::BridgeMutex);
-    return Detail::HasCallbacks;
+    return Detail::HasCallbacksAtomic.load(std::memory_order_acquire);
 }
 
 void ModRenderBridge::NotifyInit(const SplatModVulkanContext& Context) {
@@ -62,6 +65,7 @@ void ModRenderBridge::NotifyInit(const SplatModVulkanContext& Context) {
 }
 
 bool ModRenderBridge::NotifyPreDraw(const SplatModDrawInfo& DrawInfo) {
+    if (!Detail::HasCallbacksAtomic.load(std::memory_order_acquire)) return false;
     SplatModRenderCallbacks Callbacks{};
     void* User{nullptr};
     {
@@ -74,6 +78,7 @@ bool ModRenderBridge::NotifyPreDraw(const SplatModDrawInfo& DrawInfo) {
 }
 
 void ModRenderBridge::NotifyPostDraw(const SplatModDrawInfo& DrawInfo) {
+    if (!Detail::HasCallbacksAtomic.load(std::memory_order_acquire)) return;
     SplatModRenderCallbacks Callbacks{};
     void* User{nullptr};
     {

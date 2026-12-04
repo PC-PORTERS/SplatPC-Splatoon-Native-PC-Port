@@ -134,12 +134,36 @@ std::array<float, 3> SunDirectionAtHour(double Hour) {
 
 bool FindCameraFromBlocks(const uint8_t* Mem, const uint32_t* Addrs, const uint32_t* Sizes, CameraState& Out) {
     if (!Mem || !Addrs || !Sizes) return false;
+    struct CamBankMemo {
+        const uint8_t* Mem{nullptr};
+        uint32_t Addr{0};
+        uint32_t Size{0};
+        bool Matched{false};
+        bool Valid{false};
+        std::array<uint8_t, 176> Bytes{};
+        CameraState Cam{};
+    };
+    static thread_local std::array<CamBankMemo, 16> BankCache{};
     static int LastBank = 1;
     auto TryBank = [&](int Bank) {
         const uint32_t Addr = Addrs[Bank];
         const uint32_t Size = Sizes[Bank];
-        return Size >= 176u && Addr != 0u && (uint64_t(Addr) + 176u) <= 0x50000000ull &&
-               DecodeCamera(Mem + Addr, 176u, Out);
+        if (Size < 176u || Addr == 0u || (uint64_t(Addr) + 176u) > 0x50000000ull) return false;
+        auto& M = BankCache[Bank];
+        const uint8_t* Ptr = Mem + Addr;
+        if (M.Valid && M.Mem == Mem && M.Addr == Addr && M.Size == Size &&
+            std::memcmp(M.Bytes.data(), Ptr, 176u) == 0) {
+            if (M.Matched) Out = M.Cam;
+            return M.Matched;
+        }
+        M.Mem = Mem;
+        M.Addr = Addr;
+        M.Size = Size;
+        std::memcpy(M.Bytes.data(), Ptr, 176u);
+        M.Valid = true;
+        M.Matched = DecodeCamera(Ptr, 176u, M.Cam);
+        if (M.Matched) Out = M.Cam;
+        return M.Matched;
     };
     if (TryBank(LastBank)) return true;
     for (int I = 0; I < 16; ++I) {

@@ -13,6 +13,7 @@ namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 CommandFn ShaderHotSetVs();
 CommandFn ShaderHotSetPs();
 CommandFn ShaderHotSetAttribBuffer();
+CommandFn ShaderHotSetFetchShader();
 void ApplyPixelTexture(CPUState* Cpu, const uint8_t* Desc);
 void ApplyVertexTexture(CPUState* Cpu, const uint8_t* Desc);
 void ApplyPixelSampler(CPUState* Cpu, const uint8_t* Desc);
@@ -111,7 +112,6 @@ static void GX2SetStreamOutContext(CPUState* Cpu) {
 }
 
 static void ApplySaveStreamOutContext(CPUState* Cpu) {
-    Renderer::Gx2::FlushPendingStreamouts(Cpu->mem);
     Write32(Cpu->mem, Arg(Cpu, 1), Renderer::Gx2::GetRegister(0xA2B7u + (Arg(Cpu, 0) & 3u) * 4u));
 }
 static void GX2SaveStreamOutContext(CPUState* Cpu) {
@@ -142,8 +142,8 @@ void RegisterUniforms(CPUState* Cpu) {
 #endif
     RegisterDrawCommands(GX2DrawIndexedEx, GX2DrawIndexedEx2, GX2DrawEx);
     RegisterHotCommands({ShaderHotSetAttribBuffer(), GX2SetVertexUniformBlock, GX2SetPixelUniformBlock,
-                         ShaderHotSetVs(), ShaderHotSetPs(), ApplyPixelTexture, ApplyVertexTexture, ApplyPixelSampler,
-                         ApplyVertexSampler});
+                         ShaderHotSetVs(), ShaderHotSetPs(), ShaderHotSetFetchShader(), DisplayListRegWriteFn(),
+                         ApplyPixelTexture, ApplyVertexTexture, ApplyPixelSampler, ApplyVertexSampler});
 #ifdef ADDR_GX2SetVertexUniformReg
     OsRegister(Cpu, ADDR_GX2SetVertexUniformReg, Gx2Call<GX2SetVertexUniformReg, false, true, false, false>);
 #endif

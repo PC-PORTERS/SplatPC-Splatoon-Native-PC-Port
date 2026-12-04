@@ -58,6 +58,8 @@ void ApplyNativeSampler(unsigned SamplerIdx) {
     P.CompareEnable = S.SamplerCompare[SamplerIdx];
     P.BaseLevel = 0;
     P.MaxLevel = 1000;
+    ++S.Samplers[SamplerIdx].Generation;
+    S.Samplers[SamplerIdx].CachedSampler = VK_NULL_HANDLE;
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal
@@ -70,6 +72,9 @@ void SetSamplerComparison(uint32_t NativeSlot, bool Compare) {
     const unsigned SamplerIdx = (NativeSlot / 32u) * 18u + (NativeSlot % 32u);
     if (S.SamplerCompare[SamplerIdx] != Compare) {
         S.SamplerCompare[SamplerIdx] = Compare;
+        ++S.Samplers[SamplerIdx].Generation;
+        S.Samplers[SamplerIdx].CachedSampler = VK_NULL_HANDLE;
+        if (SamplerIdx < 36u) ++S.SamplerGen[SamplerIdx < 18u ? 1u : 0u];
         if (S.Samplers[SamplerIdx].Valid) Internal::ApplyNativeSampler(SamplerIdx);
     }
 }
@@ -79,6 +84,7 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
     uint64_t SamplerMask = 0;
     bool AnyChanged = false;
     bool AnyUfChanged = false;
+    bool AnyTranslatorChanged = false;
     bool AnyRaster = false;
     for (size_t I = 0; I < Count; ++I) {
         const uint32_t Idx = Writes[I].Index;
@@ -88,6 +94,7 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
         S.Regs[Idx] = Val;
         AnyChanged |= Changed;
         if (Changed && (Idx == 0xA10Eu || Idx == 0xA10Fu || Idx == 0xA111u || Idx == 0xA280u)) AnyUfChanged = true;
+        if (Changed && ::SplatPortEngine::Renderer::Gx2::TranslatorReadsRegister(Idx)) AnyTranslatorChanged = true;
         if (Idx == 0xA216u) S.VsFromRegs = true;
         if (Idx == 0xA210u) S.PsFromRegs = true;
         if (Idx == 0xA238u) AnyChanged |= ApplySemanticClear(S.Regs.data(), Val);
@@ -108,9 +115,11 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
     }
     if (AnyChanged) ++S.RegGeneration;
     if (AnyUfChanged) ++S.UfRegGeneration;
+    if (AnyTranslatorChanged) ++S.TranslatorRegGen;
     while (SamplerMask != 0u) {
         const unsigned SamplerIdx = static_cast<unsigned>(std::countr_zero(SamplerMask));
         SamplerMask &= SamplerMask - 1u;
+        if (SamplerIdx < 36u) ++S.SamplerGen[SamplerIdx < 18u ? 1u : 0u];
         if (S.Samplers[SamplerIdx].Valid) Internal::ApplyNativeSampler(SamplerIdx);
     }
     if (AnyRaster) Internal::ApplyNativeRasterRegisters(Writes, Count);

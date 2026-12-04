@@ -22,6 +22,8 @@ struct BakedHotCommands {
     CommandFn SetPsUbo{nullptr};
     CommandFn SetVs{nullptr};
     CommandFn SetPs{nullptr};
+    CommandFn SetFetchShader{nullptr};
+    CommandFn RegWrite{nullptr};
     DescriptorFn SetPsTex{nullptr};
     DescriptorFn SetVsTex{nullptr};
     DescriptorFn SetPsSampler{nullptr};
@@ -54,6 +56,10 @@ void DisplayListRecord(CommandFn Fn, const CPUState* Cpu);
 void DisplayListRecordDescriptor(DescriptorFn Fn, const CPUState* Cpu, uint32_t Bytes);
 void DisplayListRecordSnapshot(DescriptorFn Fn, const CPUState* Cpu, std::span<const uint8_t> Bytes);
 void DisplayListRecordUniformWords(bool IsPixel, uint32_t Index, std::vector<uint32_t> Words);
+void DisplayListRecordRegWrite(CPUState* Cpu, uint32_t Reg, uint32_t Value);
+CommandFn DisplayListRegWriteFn();
+CommandFn ShaderHotSetFetchShader();
+void ApplyFetchShaderFromAddr(uint8_t* Mem, uint32_t Fs);
 void DisplayListCall(CPUState* Cpu, uint32_t List, uint32_t Size);
 uint32_t DisplayListCreateSnapshot(CPUState* Cpu, uint32_t Buffer, uint32_t Capacity, DescriptorFn Fn,
                                    std::span<const uint8_t> Snapshot);

@@ -68,12 +68,13 @@ void PollCompletedSubmissions() {
         S.Deferred.pop_front();
         Fn();
     }
-    for (auto It = S.PendingCommands.begin(); It != S.PendingCommands.end();) {
-        if (It->Serial <= S.Completed) {
-            S.FreeCommands.push_back(*It);
-            It = S.PendingCommands.erase(It);
+    for (size_t I = 0u; I < S.PendingCommands.size();) {
+        if (S.PendingCommands[I].Serial <= S.Completed) {
+            S.FreeCommands.push_back(S.PendingCommands[I]);
+            S.PendingCommands[I] = S.PendingCommands.back();
+            S.PendingCommands.pop_back();
         } else {
-            ++It;
+            ++I;
         }
     }
     HarvestGpuProfile(S.Completed);

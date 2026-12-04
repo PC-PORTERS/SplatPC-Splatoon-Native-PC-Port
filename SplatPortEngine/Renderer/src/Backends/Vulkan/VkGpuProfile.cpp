@@ -72,11 +72,10 @@ static bool EnsurePool() {
         P.Pool = VK_NULL_HANDLE;
         return false;
     }
-    vkResetQueryPool(GetDevice(), P.Pool, 0u, QueryCapacity);
     return true;
 }
 
-static int AllocSlotPair() {
+static int AllocSlotPair(VkCommandBuffer Cb) {
     auto& P = State();
     constexpr uint32_t PairCount = QueryCapacity / 2u;
     for (uint32_t Probe = 0u; Probe < PairCount; ++Probe) {
@@ -84,7 +83,7 @@ static int AllocSlotPair() {
         if (P.SlotBusy[Idx]) continue;
         P.SlotBusy[Idx] = true;
         P.NextSlot = (Idx + 1u) % PairCount;
-        vkResetQueryPool(GetDevice(), P.Pool, Idx * 2u, 2u);
+        vkCmdResetQueryPool(Cb, P.Pool, Idx * 2u, 2u);
         return int(Idx);
     }
     return -1;
@@ -138,9 +137,9 @@ static void RecordCompletedZone(ProfileState& P, const PendingZone& Z, uint64_t 
 namespace Detail {
 
 void NoteGpuSubmitBegin(VkCommandBuffer Cb) {
-    if (!Gx2::IsPerfEnabled() || Cb == VK_NULL_HANDLE || !GpuProfDetail::EnsurePool()) return;
+    if (!Gx2::IsRenderBusyEnabled() || Cb == VK_NULL_HANDLE || !GpuProfDetail::EnsurePool()) return;
     auto& P = GpuProfDetail::State();
-    const int Pair = GpuProfDetail::AllocSlotPair();
+    const int Pair = GpuProfDetail::AllocSlotPair(Cb);
     if (Pair < 0) return;
     P.ActiveSubmit = {0u, Gx2::FrameEpoch.load(std::memory_order_relaxed), GpuProfDetail::ZoneKind::Submit,
                       static_cast<uint16_t>(Pair * 2), static_cast<uint16_t>(Pair * 2 + 1)};
@@ -200,10 +199,10 @@ void ShutdownGpuProfile(VkDevice Device) {
 } // namespace Detail
 
 void BeginGpuPass(VkCommandBuffer Cb, uint32_t FboId, uint16_t Width, uint16_t Height, bool DepthOnly) {
-    if (!Gx2::IsPerfEnabled() || Cb == VK_NULL_HANDLE || !GpuProfDetail::EnsurePool()) return;
+    if (!Gx2::IsRenderBusyEnabled() || Cb == VK_NULL_HANDLE || !GpuProfDetail::EnsurePool()) return;
     auto& P = GpuProfDetail::State();
     if (P.PassOpen) return;
-    const int Pair = GpuProfDetail::AllocSlotPair();
+    const int Pair = GpuProfDetail::AllocSlotPair(Cb);
     if (Pair < 0) return;
     P.ActivePass = {0u,
                     Gx2::FrameEpoch.load(std::memory_order_relaxed),

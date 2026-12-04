@@ -111,7 +111,7 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
     return Linked.get();
 }
 
-static ShaderProgramInfo ActiveShaderProgram(const RenderState& S, uint8_t* Mem, bool Pixel) {
+static ShaderProgramInfo ActiveShaderProgram(RenderState& S, uint8_t* Mem, bool Pixel) {
     if (Pixel ? S.PsFromRegs : S.VsFromRegs) {
         const uint32_t Start = Pixel ? 0xA210u : 0xA216u;
         ShaderProgramInfo P{};
@@ -121,15 +121,16 @@ static ShaderProgramInfo ActiveShaderProgram(const RenderState& S, uint8_t* Mem,
         return P;
     }
     const uint32_t Descriptor = Pixel ? S.CurPs : S.CurVs;
-    return Descriptor ? ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, Descriptor, Pixel)
-                      : ShaderProgramInfo{};
+    if (!Descriptor) return {};
+    auto& Cached = Pixel ? S.CurPsInfo : S.CurVsInfo;
+    if (!Cached) Cached = ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, Descriptor, Pixel);
+    return Cached;
 }
 
 Program* ResolveActiveProgram(uint8_t* Mem) {
     PerfScope Scope(PerfSlot::Shader);
     auto& S = State();
     WarmStart();
-    WarmPoll();
     const auto Vs = ActiveShaderProgram(S, Mem, false);
     const auto Ps = ActiveShaderProgram(S, Mem, true);
     if (!Vs || !Ps) {

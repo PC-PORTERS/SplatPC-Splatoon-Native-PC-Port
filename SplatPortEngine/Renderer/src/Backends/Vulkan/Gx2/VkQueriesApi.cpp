@@ -46,10 +46,17 @@ void QueryPoll() {
         }
     }
     auto& Deferred = QueryDetail::DeferredFreeQueries();
-    if (!Deferred.empty() && ::SplatPortEngine::Renderer::Vulkan::GetCompletedSerial() + 1u >=
-                                 ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial()) {
-        for (uint32_t Q : Deferred) QueryDetail::ReleaseQuery(Q);
-        Deferred.clear();
+    if (!Deferred.empty()) {
+        const uint64_t Completed = ::SplatPortEngine::Renderer::Vulkan::GetCompletedSerial();
+        size_t Write = 0u;
+        for (size_t I = 0u; I < Deferred.size(); ++I) {
+            if (Deferred[I].Serial <= Completed) {
+                QueryDetail::ReleaseQuery(Deferred[I].Query);
+            } else {
+                Deferred[Write++] = Deferred[I];
+            }
+        }
+        Deferred.resize(Write);
     }
 }
 

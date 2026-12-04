@@ -8,7 +8,7 @@ namespace SplatPortEngine::Renderer::Vulkan {
 
 namespace Detail {
 
-inline constexpr VkDeviceSize RingChunkSize = 32ull << 20;
+inline constexpr VkDeviceSize RingChunkSize = 16ull << 20;
 
 struct UploadChunk {
     Buffer Buf{};
@@ -221,28 +221,28 @@ UploadSpan AllocateUpload(VkDeviceSize Bytes, VkDeviceSize Alignment) {
         }
         R.ActiveChunk = Next;
         R.Chunks[Next].Used = 0u;
-        R.Chunks[Next].Id = ++R.NextChunkId;
+        R.Chunks[Next].Id = ((++R.NextChunkId) << 16) | (uint64_t(Next) & 0xFFFFu);
     }
     return {};
 }
 
 bool IsUploadSpanResident(const UploadSpan& Span) {
-    if (Span.ChunkId == 0u) return false;
+    if (Span.ChunkId == 0u || Span.ChunkId == UINT64_MAX) return Span.ChunkId == UINT64_MAX;
     const auto& Chunks = Detail::GetRingState().Chunks;
-    return std::any_of(Chunks.begin(), Chunks.end(),
-                       [&](const Detail::UploadChunk& C) { return C.Id == Span.ChunkId; });
+    const uint32_t Idx = uint32_t(Span.ChunkId & 0xFFFFu);
+    return Idx < Chunks.size() && Chunks[Idx].Id == Span.ChunkId;
 }
 
 bool KeepUploadSpanAlive(const UploadSpan& Span) {
-    if (Span.ChunkId == 0u) return false;
+    if (Span.ChunkId == 0u || Span.ChunkId == UINT64_MAX) return false;
+    auto& Chunks = Detail::GetRingState().Chunks;
+    const uint32_t Idx = uint32_t(Span.ChunkId & 0xFFFFu);
+    if (Idx >= Chunks.size() || Chunks[Idx].Id != Span.ChunkId) return false;
+    auto& Chunk = Chunks[Idx];
     const uint64_t RecSerial = GetRecordingSerial();
-    for (auto& Chunk : Detail::GetRingState().Chunks) {
-        if (Chunk.Id == Span.ChunkId) {
-            Chunk.LastSerial = std::max(Chunk.LastSerial, RecSerial);
-            return true;
-        }
-    }
-    return false;
+    if (Chunk.LastSerial >= RecSerial) return true;
+    if (Chunks.size() > 2u && Chunk.LastSerial + 1u < RecSerial) return false;
+    return (Chunk.LastSerial = RecSerial), true;
 }
 
 } // namespace SplatPortEngine::Renderer::Vulkan

@@ -47,6 +47,23 @@ void DisplayListRecordUniformWords(bool IsPixel, uint32_t Index, std::vector<uin
     PushRecordedCommand(std::move(C), nullptr, 0u);
 }
 
+static void ApplyBakedRegWrite(CPUState* Cpu) {
+    const Renderer::Gx2::RegisterWrite W{Cpu->r[3], Cpu->r[4]};
+    Renderer::Gx2::ApplyRegisters(&W, 1u);
+}
+
+CommandFn DisplayListRegWriteFn() {
+    return ApplyBakedRegWrite;
+}
+
+void DisplayListRecordRegWrite(CPUState* Cpu, uint32_t Reg, uint32_t Value) {
+    RecordedCommand C;
+    C.Fn = ApplyBakedRegWrite;
+    C.R[0] = Reg;
+    C.R[1] = Value;
+    PushRecordedCommand(std::move(C), Cpu->mem, Cpu->lr);
+}
+
 static void GX2PatchDisplayList(CPUState* Cpu) {
     const uint32_t List = Arg(Cpu, 0), Type = Arg(Cpu, 1), Offset = Arg(Cpu, 2) & ~3u, Shader = Arg(Cpu, 3);
     struct FieldOffsets {

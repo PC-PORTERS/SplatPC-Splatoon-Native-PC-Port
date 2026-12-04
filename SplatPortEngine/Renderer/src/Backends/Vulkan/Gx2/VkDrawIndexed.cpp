@@ -5,6 +5,7 @@
 #include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
+#include "Backends/Vulkan/VkBufferSlab.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 
@@ -35,11 +36,13 @@ struct IndexSpanKeyHash {
 
 struct CachedIndices {
     ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span{};
+    ::SplatPortEngine::Renderer::Vulkan::SlabAlloc Slab{};
     uint64_t Written{0};
     uint64_t Hash{0};
     uint64_t Epoch{0};
     uint64_t InvalidateStamp{0};
     uint64_t ReservedSerial{0};
+    uint16_t StableHits{0};
 };
 
 namespace IndexDetail {
@@ -49,7 +52,7 @@ struct IdxMruSlot {
 };
 
 std::unordered_map<IndexSpanKey, CachedIndices, IndexSpanKeyHash> Spans;
-std::array<IdxMruSlot, 16> Mru{};
+std::array<IdxMruSlot, 512> Mru{};
 IndexSpanKey LastKey{};
 CachedIndices* LastEntry{nullptr};
 uint64_t Chunk{0};
@@ -75,7 +78,6 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
     const uint64_t Bytes64 = uint64_t(Count) * (IsU32 ? 4u : 2u);
     if (Bytes64 > UINT32_MAX || !Internal::MemoryAccessible(Mem, IdxGuestAddr, Bytes64)) return;
     const uint32_t IdxBytes = static_cast<uint32_t>(Bytes64);
-    Internal::FlushStreamoutsIfOverlaps(Mem, IdxGuestAddr, IdxBytes);
 
     const unsigned Mode = PrimType & 31u;
     const bool RestartOn = S.Raster.PrimitiveRestart;
@@ -94,11 +96,22 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
         Stream.Count = Count;
         Stream.Type = IsU32 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
         Stream.Restart = RestartOn;
+        VkBuffer GpuIdxBuf = VK_NULL_HANDLE;
+        VkDeviceSize GpuIdxOff = 0u;
+        if (!NeedSwap && Internal::TryResolveGpuStreamoutBuffer(Mem, IdxGuestAddr, IdxBytes, GpuIdxBuf, GpuIdxOff)) {
+            Stream.Span.BufferHandle = GpuIdxBuf;
+            Stream.Span.Offset = GpuIdxOff;
+            Stream.Span.Size = IdxBytes;
+            IndexScope.Stop();
+            IssueDrawProgram(Internal::ResolveActiveProgram(Mem), Mem, PrimType, Count, FirstVertex, Stream);
+            return;
+        }
+        Internal::FlushStreamoutsIfOverlaps(Mem, IdxGuestAddr, IdxBytes);
         const IndexSpanKey Key{Mem, (uint64_t(IdxGuestAddr) << 32) | IdxBytes, IndexType};
         const uint64_t Written = WriteGeneration(Mem, IdxGuestAddr, IdxBytes);
         const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
         const uint64_t Serial = Vk::GetRecordingSerial();
-        const size_t MruIdx = (Key.Range ^ (Key.Range >> 16) ^ (Key.Range >> 32) ^ (uintptr_t(Mem) >> 4)) & 15u;
+        const size_t MruIdx = ((Key.Range >> 4) ^ (Key.Range >> 20) ^ (Key.Range >> 36) ^ (uintptr_t(Mem) >> 4)) & 511u;
         CachedIndices* Cached = nullptr;
         if (IndexDetail::Mru[MruIdx].Entry && IndexDetail::Mru[MruIdx].Key == Key) {
             Cached = IndexDetail::Mru[MruIdx].Entry;
@@ -116,7 +129,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
         bool HasHash = false;
         uint64_t Hash = 0;
         bool Hit = false;
-        if (Cached && (Cached->ReservedSerial == Serial || Vk::KeepUploadSpanAlive(Cached->Span))) {
+        if (Cached && (Cached->Slab || Cached->ReservedSerial == Serial || Vk::IsUploadSpanResident(Cached->Span))) {
             if (!Untracked) {
                 Hit = (Written <= Cached->Written && Cached->InvalidateStamp == Stamp);
             } else if (Cached->Epoch == Epoch && Cached->InvalidateStamp == Stamp) {
@@ -132,9 +145,36 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
             }
         }
         if (Hit) {
-            Stream.Span = Cached->Span;
-            Cached->ReservedSerial = Serial;
-        } else {
+            if (Cached->Slab) {
+                Stream.Span = {Cached->Slab.Buffer, Cached->Slab.Offset, IdxBytes, nullptr, UINT64_MAX};
+                Cached->ReservedSerial = Serial;
+            } else {
+                const bool RingAlive = Cached->ReservedSerial == Serial || Vk::KeepUploadSpanAlive(Cached->Span);
+                if (!RingAlive || Cached->StableHits >= 2u) {
+                    const uint8_t* SrcBytes = Mem + IdxGuestAddr;
+                    std::vector<uint8_t> Swapped;
+                    if (NeedSwap) {
+                        Swapped.resize(IdxBytes);
+                        Internal::CopySwappedIndices(Swapped.data(), SrcBytes, Count, IsU32);
+                        SrcBytes = Swapped.data();
+                    }
+                    Cached->Slab = Vk::AllocateBufferSlab(SrcBytes, IdxBytes, IdxBytes, 16u);
+                }
+                if (Cached->Slab) {
+                    Stream.Span = {Cached->Slab.Buffer, Cached->Slab.Offset, IdxBytes, nullptr, UINT64_MAX};
+                    Cached->Span = Stream.Span;
+                    Cached->ReservedSerial = Serial;
+                } else if (RingAlive) {
+                    ++Cached->StableHits;
+                    Stream.Span = Cached->Span;
+                    Cached->ReservedSerial = Serial;
+                } else {
+                    Hit = false;
+                }
+            }
+        }
+        if (!Hit) {
+            if (Cached && Cached->Slab) Vk::FreeBufferSlab(Cached->Slab, Cached->ReservedSerial);
             Stream.Span = Vk::AllocateUpload(IdxBytes, 16);
             if (!Stream.Span.Data) return;
             RecordPerfBytes(PerfBytes::Index, IdxBytes);
@@ -144,8 +184,9 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
                 std::memcpy(Stream.Span.Data, Mem + IdxGuestAddr, IdxBytes);
             if (Stream.Span.ChunkId) {
                 if (IndexDetail::Chunk != Stream.Span.ChunkId) {
-                    std::erase_if(IndexDetail::Spans,
-                                  [](const auto& Item) { return !Vk::IsUploadSpanResident(Item.second.Span); });
+                    std::erase_if(IndexDetail::Spans, [](const auto& Item) {
+                        return !Item.second.Slab && !Vk::IsUploadSpanResident(Item.second.Span);
+                    });
                     IndexDetail::Chunk = Stream.Span.ChunkId;
                     IndexDetail::Mru.fill({});
                     IndexDetail::LastKey = {};
@@ -154,7 +195,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
                 }
                 if (!Cached) Cached = &IndexDetail::Spans[Key];
                 if (Untracked && !HasHash) Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes);
-                *Cached = {Stream.Span, Written, Hash, Epoch, Stamp, Serial};
+                *Cached = {Stream.Span, {}, Written, Hash, Epoch, Stamp, Serial, 0u};
                 IndexDetail::LastKey = Key;
                 IndexDetail::LastEntry = Cached;
                 IndexDetail::Mru[MruIdx] = {Key, Cached};
@@ -165,6 +206,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
         return;
     }
 
+    Internal::FlushStreamoutsIfOverlaps(Mem, IdxGuestAddr, IdxBytes);
     std::vector<uint32_t> Expanded;
     if (!Internal::ExpandPrimitiveIndices(Mem + IdxGuestAddr, Count, IsU32, NeedSwap, Mode, Topology, RestartOn,
                                           Restart, Expanded, Stream.Restart)) {
@@ -181,6 +223,9 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
 }
 
 void ResetIndexedCache() {
+    for (auto& [Key, Entry] : IndexDetail::Spans) {
+        ::SplatPortEngine::Renderer::Vulkan::FreeBufferSlab(Entry.Slab, Entry.ReservedSerial);
+    }
     IndexDetail::Spans.clear();
     IndexDetail::Mru.fill({});
     IndexDetail::LastKey = {};

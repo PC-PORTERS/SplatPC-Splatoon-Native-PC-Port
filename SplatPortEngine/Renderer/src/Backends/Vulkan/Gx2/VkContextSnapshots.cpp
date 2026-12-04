@@ -1,4 +1,5 @@
 #include "Gx2/RenderApi.hpp"
+#include "MemoryLayout.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 
 #include <cstring>
@@ -42,10 +43,26 @@ void RestoreContextState(uint32_t ContextState, uint8_t* Mem) {
     S.DepthTargetKey = Snap.DepthTargetKey;
     S.CurVs = Snap.VertexShader;
     S.CurPs = Snap.PixelShader;
+    S.CurVsInfo =
+        (!Snap.VertexFromRegs && Snap.VertexShader && Mem)
+            ? ReadShaderProgramInfo({Mem, ::SplatPortEngine::Common::MemoryLayout::ArenaEnd}, Snap.VertexShader, false)
+            : ShaderProgramInfo{};
+    S.CurPsInfo =
+        (!Snap.PixelFromRegs && Snap.PixelShader && Mem)
+            ? ReadShaderProgramInfo({Mem, ::SplatPortEngine::Common::MemoryLayout::ArenaEnd}, Snap.PixelShader, true)
+            : ShaderProgramInfo{};
     S.CurVsAttribs = Snap.CurVsAttribs;
     S.VsFromRegs = Snap.VertexFromRegs;
     S.PsFromRegs = Snap.PixelFromRegs;
     ++S.RegGeneration;
+    ++S.UfRegGeneration;
+    ++S.TranslatorRegGen;
+    ++S.TranslatorTexGen;
+    ++S.AttribGen;
+    ++S.TextureGen[0];
+    ++S.TextureGen[1];
+    ++S.SamplerGen[0];
+    ++S.SamplerGen[1];
     ++S.ShaderGeneration;
     const auto PrevTextures = S.BoundTextures;
     S.BoundTextures = Snap.BoundTextures;
@@ -75,6 +92,8 @@ void RestoreContextState(uint32_t ContextState, uint8_t* Mem) {
     Internal::BindTargetFramebuffer();
     ++S.UniformGeneration[0];
     ++S.UniformGeneration[1];
+    ++S.UniformRegGen[0];
+    ++S.UniformRegGen[1];
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2

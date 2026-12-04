@@ -1,6 +1,9 @@
 #include "Cafe/Gx2/Gx2DisplayListDetail.hpp"
 #include "Core/BenchmarkInput.hpp"
+#include "Core/MemoryAccess.hpp"
 #include "Gx2/Pm4State.hpp"
+#include "Gx2/WriteWatch.hpp"
+#include "Utils.hpp"
 
 #include <atomic>
 #include <cstring>
@@ -67,36 +70,37 @@ void MaybeCountListQueries(uint8_t* Mem, CommandFn Fn, uint32_t List, uint32_t S
 
 bool ReplayBakedList(CPUState* Cpu, const BakedList& Baked, unsigned Depth) {
     if (Depth > 16u) return false;
-    CPUState Call = *Cpu;
     uint32_t DrawsDone = 0;
-    for (size_t I = 0; I < Baked.Ops.size(); ++I) {
-        if ((I & 127u) == 127u) Renderer::Gx2::QueryPollCompleted();
-        const auto& Op = Baked.Ops[I];
+    const auto* Ops = Baked.Ops.data();
+    const size_t Count = Baked.Ops.size();
+    for (size_t I = 0; I < Count; ++I) {
+        if ((I & 511u) == 511u) Renderer::Gx2::QueryPollCompleted();
+        const auto& Op = Ops[I];
         switch (Op.Kind) {
         case BakedOpKind::DrawIndexedEx:
             ++DrawsDone;
-            Renderer::Gx2::DrawIndexed(Op.Arg0, Op.Arg1, Op.Arg2, Op.Arg3, Op.Arg4, Call.mem, Op.Arg5);
+            Renderer::Gx2::DrawIndexed(Op.Arg0, Op.Arg1, Op.Arg2, Op.Arg3, Op.Arg4, Cpu->mem, Op.Arg5);
             break;
         case BakedOpKind::DrawIndexedEx2:
             ++DrawsDone;
-            Renderer::Gx2::DrawIndexed(Op.Arg0, Op.Arg1, Op.Arg2, Op.Arg3, Op.Arg4, Call.mem, Op.Arg5, Op.Arg6);
+            Renderer::Gx2::DrawIndexed(Op.Arg0, Op.Arg1, Op.Arg2, Op.Arg3, Op.Arg4, Cpu->mem, Op.Arg5, Op.Arg6);
             break;
         case BakedOpKind::DrawEx:
             ++DrawsDone;
-            Renderer::Gx2::DrawArrays(Op.Arg0, Op.Arg1, Op.Arg2, Call.mem, Op.Arg3);
+            Renderer::Gx2::DrawArrays(Op.Arg0, Op.Arg1, Op.Arg2, Cpu->mem, Op.Arg3);
             break;
         case BakedOpKind::UniformWords:
             Renderer::Gx2::SetUniformWords(Op.IsPixel != 0u, Op.Arg0, Baked.WordPool.data() + Op.Arg6, Op.WordCount);
             break;
         case BakedOpKind::SetAttribBuffer: Renderer::Gx2::SetAttribBuffer(Op.Arg0, Op.Arg3, Op.Arg1, Op.Arg2); break;
         case BakedOpKind::SetUniformBlock:
-            Renderer::Gx2::SetUniformBlock(Op.IsPixel != 0u, Op.Arg0, Op.Arg2, Op.Arg1, Call.mem);
+            Renderer::Gx2::SetUniformBlock(Op.IsPixel != 0u, Op.Arg0, Op.Arg2, Op.Arg1, Cpu->mem);
             break;
         case BakedOpKind::SetShader:
             if (Op.IsPixel)
-                Renderer::Gx2::SetPixelShader(Op.Arg0, Call.mem);
+                Renderer::Gx2::SetPixelShader(Op.Arg0, Cpu->mem);
             else
-                Renderer::Gx2::SetVertexShader(Op.Arg0, Call.mem);
+                Renderer::Gx2::SetVertexShader(Op.Arg0, Cpu->mem);
             break;
         case BakedOpKind::SetSampler: {
             const Renderer::Gx2::RegisterWrite W[] = {
@@ -104,30 +108,94 @@ bool ReplayBakedList(CPUState* Cpu, const BakedList& Baked, unsigned Depth) {
             Renderer::Gx2::ApplyRegisters(W, 3u);
             break;
         }
+        case BakedOpKind::SetFetchShader: ApplyFetchShaderFromAddr(Cpu->mem, Op.Arg0); break;
+        case BakedOpKind::RegWrite: {
+            std::array<Renderer::Gx2::RegisterWrite, 16> RegBatch{};
+            size_t RegCount = 0u;
+            RegBatch[RegCount++] = {Op.Arg0, Op.Arg1};
+            while (RegCount < RegBatch.size() && I + 1u < Count && Ops[I + 1u].Kind == BakedOpKind::RegWrite) {
+                ++I;
+                RegBatch[RegCount++] = {Ops[I].Arg0, Ops[I].Arg1};
+            }
+            Renderer::Gx2::ApplyRegisters(RegBatch.data(), RegCount);
+            break;
+        }
         case BakedOpKind::SetTexture:
             if (Op.IsPixel)
-                Renderer::Gx2::UploadTexture(Op.Arg0, Op.Arg1, Call.mem, Baked.DescPool.data() + Op.Arg6);
+                Renderer::Gx2::UploadTexture(Op.Arg0, Op.Arg1, Cpu->mem, Baked.DescPool.data() + Op.Arg6);
             else
-                Renderer::Gx2::BindTexture(Op.Arg0, Op.Arg1 + 32u, Call.mem, Baked.DescPool.data() + Op.Arg6);
+                Renderer::Gx2::BindTexture(Op.Arg0, Op.Arg1 + 32u, Cpu->mem, Baked.DescPool.data() + Op.Arg6);
             break;
+        case BakedOpKind::CallDisplayList: ExecuteDisplayListCall(Cpu, Op.Arg0, Op.Arg1, Depth + 1u); break;
         case BakedOpKind::Descriptor: {
             const auto& Bc = Baked.CallPool[Op.Arg0];
-            std::memcpy(&Call.r[3], Bc.R.data(), sizeof(Bc.R));
-            std::memcpy(&Call.f[1], Bc.F.data(), sizeof(Bc.F));
-            Bc.DescFn(&Call, Bc.Descriptor.data());
+            std::memcpy(&Cpu->r[3], Bc.R.data(), sizeof(Bc.R));
+            if (Op.IsPixel) std::memcpy(&Cpu->f[1], Bc.F.data(), sizeof(Bc.F));
+            Bc.DescFn(Cpu, Bc.Descriptor.data());
             break;
         }
         case BakedOpKind::Generic: {
             const auto& Bc = Baked.CallPool[Op.Arg0];
-            std::memcpy(&Call.r[3], Bc.R.data(), sizeof(Bc.R));
-            std::memcpy(&Call.f[1], Bc.F.data(), sizeof(Bc.F));
-            Bc.Fn(&Call);
+            std::memcpy(&Cpu->r[3], Bc.R.data(), sizeof(Bc.R));
+            if (Op.IsPixel) std::memcpy(&Cpu->f[1], Bc.F.data(), sizeof(Bc.F));
+            Bc.Fn(Cpu);
             break;
         }
         }
     }
     if (DrawsDone) Benchmark::GuestDraws.fetch_add(DrawsDone, std::memory_order_relaxed);
     return true;
+}
+
+CPUState& ScratchReplayCpu(uint8_t* Mem, uint32_t Lr) {
+    static thread_local CPUState Scratch{};
+    Scratch.mem = Mem;
+    Scratch.lr = Lr;
+    return Scratch;
+}
+
+void ExecuteDisplayListCall(CPUState* Cpu, uint32_t ListAddr, uint32_t Size, unsigned Depth) {
+    if (Depth > 16u || !ListAddr) return;
+    SharedBaked Keep;
+    if (const BakedList* Fast = FindBakedListFast(Cpu->mem, ListAddr, Size, Keep)) {
+        ReplayBakedList(Cpu, *Fast, Depth);
+        return;
+    }
+    SharedCommands Cmds;
+    SharedBaked Baked;
+    if (FindRecordedList(Cpu->mem, ListAddr, Size, Cmds, Baked)) {
+        if (Baked)
+            ReplayBakedList(Cpu, *Baked, Depth);
+        else if (Cmds) {
+            for (const auto& C : *Cmds) ExecuteRecordedCommand(Cpu, C);
+        }
+        return;
+    }
+    if (!Size || !MemoryAccessible(Cpu->mem, ListAddr, Size)) return;
+    struct StaticSlot {
+        uint8_t* Mem{nullptr};
+        uint32_t Addr{0};
+        uint32_t Size{0};
+        uint64_t Hash{0};
+        uint64_t WriteGen{Renderer::Gx2::WriteUntracked};
+        std::vector<Renderer::Gx2::RegisterWrite> Writes;
+    };
+    static thread_local std::array<StaticSlot, 512> StaticCache{};
+    auto& Slot = StaticCache[((ListAddr >> 4) ^ (Size >> 2)) & (StaticCache.size() - 1u)];
+    const uint64_t Gen = Renderer::Gx2::WriteGeneration(Cpu->mem, ListAddr, Size);
+    const bool SameHeader = (Slot.Mem == Cpu->mem && Slot.Addr == ListAddr && Slot.Size == Size);
+    const bool FastHit = SameHeader && Gen != Renderer::Gx2::WriteUntracked && Gen <= Slot.WriteGen;
+    if (!FastHit) {
+        const uint64_t Hash = Utils::HashBytes(Cpu->mem + ListAddr, Size);
+        if (!SameHeader || Slot.Hash != Hash) {
+            const auto Decoded = Renderer::Gx2::DecodeStaticDisplayList(Cpu->mem + ListAddr, Size);
+            if (!Decoded.Ok) return;
+            Slot = {Cpu->mem, ListAddr, Size, Hash, Gen, Decoded.Writes};
+        } else {
+            Slot.WriteGen = Gen;
+        }
+    }
+    if (!Slot.Writes.empty()) Renderer::Gx2::ApplyRegisters(Slot.Writes.data(), Slot.Writes.size());
 }
 
 void ExecuteRecordedCommand(CPUState* Cpu, const RecordedCommand& C) {

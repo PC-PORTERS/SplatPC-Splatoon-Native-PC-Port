@@ -13,6 +13,10 @@ struct TextureEntryCache {
     const uint8_t* Mem{nullptr};
     std::array<uint8_t, 0x88> Layout{};
     TextureEntry* Entry{nullptr};
+    uint32_t TexAddr{0};
+    uint32_t Word4{0};
+    std::array<uint32_t, 7> TexRegs{};
+    bool HasMeta{false};
 };
 
 struct TextureEntryIndexKey {

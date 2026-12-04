@@ -90,29 +90,36 @@ uint32_t GetActiveFetchAttributeCount() {
 void SetAttribBuffer(uint32_t Slot, uint32_t GuestAddr, uint32_t Size, uint32_t Stride) {
     auto& S = Internal::State();
     if (Slot >= 32u) return;
-    S.Attrib[Slot] = {GuestAddr, Size, Stride};
+    auto& A = S.Attrib[Slot];
+    if (A.GuestAddr == GuestAddr && A.Size == Size && A.Stride == Stride) return;
+    A = {GuestAddr, Size, Stride};
+    ++S.AttribGen;
 }
 
 void SetVertexShader(uint32_t VsAddr, uint8_t* Mem) {
     auto& S = Internal::State();
-    if (!VsAddr || (S.CurVs == VsAddr && !S.VsFromRegs)) return;
+    if (!VsAddr || (S.CurVs == VsAddr && !S.VsFromRegs && S.CurVsInfo)) return;
     S.CurVs = VsAddr;
     S.VsFromRegs = false;
     const auto Info = ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, VsAddr, false);
+    S.CurVsInfo = Info;
     S.CurVsAttribs = Info.AttributeCount;
     ExtractShaderRegisters(S.Regs.data(), Mem + VsAddr, false);
     ++S.ShaderGeneration;
     ++S.RegGeneration;
+    ++S.TranslatorRegGen;
 }
 
 void SetPixelShader(uint32_t PsAddr, uint8_t* Mem) {
     auto& S = Internal::State();
-    if (!PsAddr || (S.CurPs == PsAddr && !S.PsFromRegs)) return;
+    if (!PsAddr || (S.CurPs == PsAddr && !S.PsFromRegs && S.CurPsInfo)) return;
     S.CurPs = PsAddr;
     S.PsFromRegs = false;
+    S.CurPsInfo = ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, PsAddr, true);
     ExtractShaderRegisters(S.Regs.data(), Mem + PsAddr, true);
     ++S.ShaderGeneration;
     ++S.RegGeneration;
+    ++S.TranslatorRegGen;
 }
 
 void SetUniformReg(bool IsPixel, uint32_t Index, uint32_t SrcAddr, uint32_t Count, uint8_t* Mem) {
@@ -122,7 +129,9 @@ void SetUniformReg(bool IsPixel, uint32_t Index, uint32_t SrcAddr, uint32_t Coun
     auto& S = Internal::State();
     for (uint32_t I = 0; I < Count; ++I)
         S.UniformWords[IsPixel][Index + I] = Internal::ReadGuestU32(Mem, SrcAddr + I * 4u);
-    ++S.UniformGeneration[IsPixel ? 1u : 0u];
+    const unsigned Stg = IsPixel ? 1u : 0u;
+    ++S.UniformGeneration[Stg];
+    ++S.UniformRegGen[Stg];
 }
 
 void SetUniformWords(bool IsPixel, uint32_t Index, const uint32_t* Words, uint32_t Count) {
@@ -132,7 +141,9 @@ void SetUniformWords(bool IsPixel, uint32_t Index, const uint32_t* Words, uint32
     uint32_t* Dst = S.UniformWords[IsPixel].data() + Index;
     if (std::memcmp(Dst, Words, Count * sizeof(uint32_t)) == 0) return;
     std::memcpy(Dst, Words, Count * sizeof(uint32_t));
-    ++S.UniformGeneration[IsPixel ? 1u : 0u];
+    const unsigned Stg = IsPixel ? 1u : 0u;
+    ++S.UniformGeneration[Stg];
+    ++S.UniformRegGen[Stg];
 }
 
 uint32_t GetUniformWord(bool IsPixel, uint32_t Index) {

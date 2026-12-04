@@ -2,10 +2,14 @@
 #include "Gx2/Perf.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkTextureViewFormat.hpp"
+#include "Backends/Vulkan/VkBufferSlab.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
+#include "Backends/Vulkan/VkSync.hpp"
 
+#include <array>
 #include <cstring>
+#include <unordered_map>
 #include <vector>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
@@ -37,6 +41,42 @@ struct PipelineReqTemplate {
 
 namespace AttachmentDetail {
 PipelineReqTemplate ReqTpl{};
+
+struct CachedArrayIndices {
+    ::SplatPortEngine::Renderer::Vulkan::SlabAlloc Slab{};
+    uint32_t IndexCount{0};
+    VkDeviceSize Bytes{0};
+    VkIndexType Type{VK_INDEX_TYPE_UINT16};
+    uint64_t LastSerial{0};
+};
+
+struct ArrayMruSlot {
+    uint64_t Key{0};
+    CachedArrayIndices* Entry{nullptr};
+};
+
+std::unordered_map<uint64_t, CachedArrayIndices> ArraySpans;
+std::array<ArrayMruSlot, 32> ArrayMru{};
+
+template <typename IndexT>
+static void FillExpandedArrayIndices(unsigned Mode, uint32_t Count, std::vector<IndexT>& Out) {
+    Out.clear();
+    if (Mode == 0x0Du) {
+        Out.reserve(Count + (Count > 1u ? 1u : 0u));
+        for (uint32_t V = 0; V < Count; ++V) Out.push_back(static_cast<IndexT>(V));
+        if (Count > 1u) Out.push_back(0);
+    } else {
+        const uint32_t Step = (Mode == 0x13u) ? 4u : 2u;
+        Out.reserve(Count >= 4u ? ((Count - (Mode == 0x13u ? 0u : 2u)) / Step) * 4u : 0u);
+        for (uint32_t V = 0; V + 3u < Count; V += Step) {
+            const uint32_t A = (Mode == 0x13u) ? V + 2u : V + 3u, B = (Mode == 0x13u) ? V + 3u : V + 2u;
+            Out.push_back(static_cast<IndexT>(V));
+            Out.push_back(static_cast<IndexT>(V + 1u));
+            Out.push_back(static_cast<IndexT>(A));
+            Out.push_back(static_cast<IndexT>(B));
+        }
+    }
+}
 } // namespace AttachmentDetail
 
 void ResolveDrawAttachments(Program& Prog, std::array<VkFormat, 8>& OutColors,
@@ -130,31 +170,70 @@ void DrawArrays(uint32_t PrimType, uint32_t Count, uint32_t FirstVertex, uint8_t
     Internal::IndexStream Indices{};
     const unsigned Mode = PrimType & 31u;
     if (Mode == 0x13u || Mode == 0x14u || Mode == 0x0Du) {
-        std::vector<uint32_t> Expanded;
-        if (Mode == 0x0Du) {
-            for (uint32_t V = 0; V < Count; ++V) Expanded.push_back(V);
-            if (Count > 1u) Expanded.push_back(0);
-        } else {
-            for (uint32_t V = 0; V + 3u < Count; V += (Mode == 0x13u ? 4u : 2u)) {
-                if (Mode == 0x13u)
-                    Expanded.insert(Expanded.end(), {V, V + 1u, V + 2u, V + 3u});
-                else
-                    Expanded.insert(Expanded.end(), {V, V + 1u, V + 3u, V + 2u});
+        namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
+        const uint64_t Key = (uint64_t(Mode) << 32) | Count;
+        const size_t Slot = ((Mode * 2654435761u) ^ Count) & (Internal::AttachmentDetail::ArrayMru.size() - 1u);
+        auto& Mru = Internal::AttachmentDetail::ArrayMru[Slot];
+        auto* Cached = (Mru.Entry && Mru.Key == Key) ? Mru.Entry : nullptr;
+        if (!Cached) {
+            if (const auto It = Internal::AttachmentDetail::ArraySpans.find(Key);
+                It != Internal::AttachmentDetail::ArraySpans.end()) {
+                Cached = &It->second;
+                Mru = {Key, Cached};
             }
         }
-        if (Expanded.empty()) return;
-        Indices.Indexed = true;
-        Indices.Count = uint32_t(Expanded.size());
-        Indices.Type = VK_INDEX_TYPE_UINT32;
-        Indices.Span = ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(Expanded.size() * 4u, 16);
-        if (!Indices.Span.Data) return;
-        std::memcpy(Indices.Span.Data, Expanded.data(), Expanded.size() * 4u);
+        const uint64_t Serial = Vk::GetRecordingSerial();
+        if (Cached) {
+            Cached->LastSerial = Serial;
+            Indices.Indexed = true;
+            Indices.Count = Cached->IndexCount;
+            Indices.Type = Cached->Type;
+            Indices.Span = {Cached->Slab.Buffer, Cached->Slab.Offset, Cached->Bytes, nullptr, UINT64_MAX};
+        } else {
+            const bool UseU16 = (Count <= 65536u);
+            static thread_local std::vector<uint16_t> Tmp16;
+            static thread_local std::vector<uint32_t> Tmp32;
+            const void* SrcData = nullptr;
+            uint32_t ExpandedCount = 0u;
+            if (UseU16) {
+                Internal::AttachmentDetail::FillExpandedArrayIndices(Mode, Count, Tmp16);
+                ExpandedCount = uint32_t(Tmp16.size());
+                SrcData = Tmp16.data();
+            } else {
+                Internal::AttachmentDetail::FillExpandedArrayIndices(Mode, Count, Tmp32);
+                ExpandedCount = uint32_t(Tmp32.size());
+                SrcData = Tmp32.data();
+            }
+            if (!ExpandedCount) return;
+            const VkDeviceSize Bytes = VkDeviceSize(ExpandedCount) * (UseU16 ? 2u : 4u);
+            const VkIndexType IdxType = UseU16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+            Vk::SlabAlloc Slab =
+                (Bytes <= (4ull << 20)) ? Vk::AllocateBufferSlab(SrcData, Bytes, Bytes, 16u) : Vk::SlabAlloc{};
+            if (Slab) {
+                auto& NewEntry = Internal::AttachmentDetail::ArraySpans[Key];
+                NewEntry = {Slab, ExpandedCount, Bytes, IdxType, Serial};
+                Mru = {Key, &NewEntry};
+                Indices.Span = {Slab.Buffer, Slab.Offset, Bytes, nullptr, UINT64_MAX};
+            } else {
+                Indices.Span = Vk::AllocateUpload(Bytes, 16u);
+                if (!Indices.Span.Data) return;
+                std::memcpy(Indices.Span.Data, SrcData, size_t(Bytes));
+            }
+            Indices.Indexed = true;
+            Indices.Count = ExpandedCount;
+            Indices.Type = IdxType;
+        }
     }
     IssueDrawProgram(Internal::ResolveActiveProgram(Mem), Mem, PrimType, Count, FirstVertex, Indices);
 }
 
 void Internal::ShutdownDrawEngine() {
     AttachmentDetail::ReqTpl = {};
+    for (auto& [Key, Entry] : AttachmentDetail::ArraySpans) {
+        ::SplatPortEngine::Renderer::Vulkan::FreeBufferSlab(Entry.Slab, Entry.LastSerial);
+    }
+    AttachmentDetail::ArraySpans.clear();
+    AttachmentDetail::ArrayMru.fill({});
     ResetIndexedCache();
     ResetDrawSubmitCounter();
     ShutdownAliasStaging();

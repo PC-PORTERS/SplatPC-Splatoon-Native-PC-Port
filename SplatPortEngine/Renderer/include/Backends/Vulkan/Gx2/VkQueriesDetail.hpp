@@ -12,9 +12,14 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::QueryDetail {
 
 inline constexpr uint32_t QueriesPerPool = 256u;
 
+struct DeferredFreeQuery {
+    uint32_t Query{0};
+    uint64_t Serial{0};
+};
+
 std::vector<VkQueryPool>& QueryPools();
 std::vector<uint32_t>& FreeQueries();
-std::vector<uint32_t>& DeferredFreeQueries();
+std::vector<DeferredFreeQuery>& DeferredFreeQueries();
 uint32_t& NextQuery();
 bool& QueryActive();
 uint32_t& ActiveQuery();

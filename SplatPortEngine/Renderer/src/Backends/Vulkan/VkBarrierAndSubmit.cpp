@@ -1,5 +1,6 @@
 #include "Backends/Vulkan/VkGpuProfile.hpp"
 #include "Backends/Vulkan/VkInternal.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Utils.hpp"
 
 namespace SplatPortEngine::Renderer::Vulkan {
@@ -123,12 +124,31 @@ bool IsGpuDirty() {
 void BarrierFor(VkPipelineStageFlags2 DstStage, VkAccessFlags2 DstAccess) {
     LeaveActiveRendering();
     auto& S = Detail::GetSyncState();
+    VkPipelineStageFlags2 SrcStage = S.DirtyStage;
+    VkAccessFlags2 SrcAccess = S.DirtyAccess;
+    if (S.PrologueDirty) {
+        SrcStage |= VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        SrcAccess |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        S.PrologueDirty = false;
+    }
+    for (Image* Img : S.PendingWriteImages) {
+        if (!Img) continue;
+        SrcStage |= Img->PendingWriteStage;
+        SrcAccess |= Img->PendingWriteAccess;
+        Img->PendingWriteStage = 0u;
+        Img->PendingWriteAccess = 0u;
+        Img->SyncedReadStages = 0u;
+        Img->SyncedReadAccess = 0u;
+        Img->InPendingWriteList = false;
+    }
+    S.PendingWriteImages.clear();
+
     VkMemoryBarrier2 Barrier{};
     Barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-    Barrier.srcStageMask = S.DirtyStage ? S.DirtyStage
-                                        : (VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
-                                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
-    Barrier.srcAccessMask = S.DirtyAccess ? S.DirtyAccess : VK_ACCESS_2_MEMORY_WRITE_BIT;
+    Barrier.srcStageMask = SrcStage ? SrcStage
+                                    : (VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
+                                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    Barrier.srcAccessMask = SrcAccess ? SrcAccess : VK_ACCESS_2_MEMORY_WRITE_BIT;
     Barrier.dstStageMask = DstStage;
     Barrier.dstAccessMask = DstAccess;
     VkDependencyInfo Dep{};
@@ -147,14 +167,24 @@ void FullBarrier() {
 }
 
 void BarrierIfDirtyFor(VkPipelineStageFlags2 DstStage, VkAccessFlags2 DstAccess) {
-    if (Detail::GetSyncState().Dirty) BarrierFor(DstStage, DstAccess);
+    auto& S = Detail::GetSyncState();
+    if (S.Dirty) {
+        BarrierFor(DstStage, DstAccess);
+    } else if (!S.PendingWriteImages.empty() || S.PrologueDirty) {
+        FlushAllPendingImageHazards(DstStage, DstAccess);
+    }
 }
 
 void BarrierIfDirty() {
-    if (Detail::GetSyncState().Dirty) {
-        BarrierFor(VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
-                       VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                   VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
+    auto& S = Detail::GetSyncState();
+    constexpr VkPipelineStageFlags2 AllStage = VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
+                                               VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |
+                                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    constexpr VkAccessFlags2 AllAccess = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    if (S.Dirty) {
+        BarrierFor(AllStage, AllAccess);
+    } else if (!S.PendingWriteImages.empty() || S.PrologueDirty) {
+        FlushAllPendingImageHazards(AllStage, AllAccess);
     }
 }
 

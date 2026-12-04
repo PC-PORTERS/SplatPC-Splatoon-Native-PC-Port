@@ -4,6 +4,7 @@
 #include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
+#include "Backends/Vulkan/VkBufferSlab.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -29,7 +30,7 @@ struct VertexKeyHash {
 };
 
 struct CachedVertexBuffer {
-    ::SplatPortEngine::Renderer::Vulkan::Buffer Buf{};
+    ::SplatPortEngine::Renderer::Vulkan::SlabAlloc Slab{};
     ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span{};
     uint64_t Written{0};
     uint64_t Hash{0};
@@ -37,6 +38,7 @@ struct CachedVertexBuffer {
     uint64_t InvalidateStamp{0};
     uint64_t LastUse{0};
     uint64_t LastSerial{0};
+    uint8_t Reuploads{0};
     bool Valid{false};
     bool UsesSpan{false};
 };
@@ -50,7 +52,7 @@ struct VboMruSlot {
 };
 
 std::unordered_map<VertexKey, CachedVertexBuffer, VertexKeyHash> Buffers;
-std::array<VboMruSlot, 64> Mru{};
+std::array<VboMruSlot, 1024> Mru{};
 VertexKey LastKey{};
 CachedVertexBuffer* LastEntry{nullptr};
 uint64_t VertexClock{0};
@@ -63,7 +65,7 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
         std::max<uint64_t>(16u, std::min<uint64_t>(Stride, Vk::GetCaps().Limits.maxVertexInputBindingStride));
     const uint64_t StorageSize = uint64_t(Size) + Padding;
     const VertexKey Key{Mem, Addr, Size};
-    const size_t MruIdx = (uint64_t(Addr) ^ (uint64_t(Size) << 7) ^ (uintptr_t(Mem) >> 4)) & 63u;
+    const size_t MruIdx = (uint64_t(Addr >> 4) ^ (uint64_t(Size) << 5) ^ (uintptr_t(Mem) >> 4)) & 1023u;
     CachedVertexBuffer* Entry = nullptr;
     if (VertexCacheDetail::Mru[MruIdx].Entry && VertexCacheDetail::Mru[MruIdx].Key == Key) {
         Entry = VertexCacheDetail::Mru[MruIdx].Entry;
@@ -85,7 +87,7 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
     bool Hit = false;
     bool HasHash = false;
     uint64_t Content = 0;
-    if (B.Valid && ((B.UsesSpan && B.Span.Size >= StorageSize) || (!B.UsesSpan && B.Buf.Size >= StorageSize))) {
+    if (B.Valid && ((B.UsesSpan && B.Span.Size >= StorageSize) || (!B.UsesSpan && B.Slab.AlignedSize >= StorageSize))) {
         if (Untracked) {
             if (B.Epoch == Epoch && B.InvalidateStamp == Stamp) {
                 Hit = true;
@@ -105,18 +107,20 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
     if (Hit && B.UsesSpan && !Vk::KeepUploadSpanAlive(B.Span)) Hit = false;
     if (Hit) {
         B.LastSerial = Vk::GetRecordingSerial();
-        return {B.UsesSpan ? B.Span.BufferHandle : B.Buf.Handle, B.UsesSpan ? B.Span.Offset : 0u, Size};
+        return {B.UsesSpan ? B.Span.BufferHandle : B.Slab.Buffer, B.UsesSpan ? B.Span.Offset : B.Slab.Offset, Size,
+                B.UsesSpan ? B.Span.ChunkId : 0u};
     }
 
     RecordPerfBytes(PerfBytes::Vertex, Size);
     ++Counters().VertexUploads;
     if (Untracked && !HasHash) Content = Utils::HashBytes(Mem + Addr, Size);
-    const bool UseRing =
-        StorageSize <= (4ull << 20) && (B.UsesSpan || (B.Buf.Handle && B.LastSerial > Vk::GetKnownCompletedSerial()));
+    if (B.Valid && B.Reuploads < 255u) ++B.Reuploads;
+    if (B.Slab) Vk::FreeBufferSlab(B.Slab, B.LastSerial);
+
+    const bool UseStreamingRing = B.UsesSpan || (B.Reuploads >= 3u && StorageSize <= (4ull << 20));
     VkBuffer OutBuffer = VK_NULL_HANDLE;
     VkDeviceSize OutOffset = 0u;
-    if (UseRing) {
-        if (B.Buf.Handle) Vk::DestroyBuffer(B.Buf);
+    if (UseStreamingRing) {
         B.Span = Vk::AllocateUpload(StorageSize, 16u);
         if (!B.Span.Data) {
             B.Valid = false;
@@ -130,22 +134,13 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
     } else {
         B.UsesSpan = false;
         B.Span = {};
-        if (!B.Buf.Handle || B.Buf.Size < StorageSize || B.LastSerial > Vk::GetKnownCompletedSerial()) {
-            Vk::DestroyBuffer(B.Buf);
-            B.Buf = Vk::CreateBuffer(StorageSize, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, Vk::MemoryUse::Upload);
-        }
-        if (!B.Buf.Handle || !B.Buf.Memory.Mapped) {
+        B.Slab = Vk::AllocateBufferSlab(Mem + Addr, Size, StorageSize, 16u);
+        if (!B.Slab) {
             B.Valid = false;
             return {};
         }
-        std::memcpy(B.Buf.Memory.Mapped, Mem + Addr, Size);
-        if (B.Buf.Size > Size)
-            std::memset(static_cast<uint8_t*>(B.Buf.Memory.Mapped) + Size, 0, size_t(B.Buf.Size - Size));
-        if (!Vk::FlushMappedMemory(B.Buf.Memory, 0, B.Buf.Size)) {
-            B.Valid = false;
-            return {};
-        }
-        OutBuffer = B.Buf.Handle;
+        OutBuffer = B.Slab.Buffer;
+        OutOffset = B.Slab.Offset;
     }
     B.Valid = true;
     B.Written = Written;
@@ -155,15 +150,16 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
         B.Epoch = Epoch;
     }
     B.LastSerial = Vk::GetRecordingSerial();
-    return {OutBuffer, OutOffset, Size};
+    return {OutBuffer, OutOffset, Size, UseStreamingRing ? B.Span.ChunkId : 0u};
 }
 
 void InvalidateVertexCache(uint32_t Addr, uint32_t Size) {
     VertexCacheDetail::Invalidations.Invalidate(Addr, Size);
+    ++State().VertexInvalidationGen;
 }
 
 void ResetVertexBufferCache() {
-    for (auto& [Key, B] : VertexCacheDetail::Buffers) VertexCacheDetail::Vk::DestroyBuffer(B.Buf);
+    for (auto& [Key, B] : VertexCacheDetail::Buffers) VertexCacheDetail::Vk::FreeBufferSlab(B.Slab, B.LastSerial);
     VertexCacheDetail::Buffers.clear();
     VertexCacheDetail::Mru.fill({});
     VertexCacheDetail::LastKey = {};

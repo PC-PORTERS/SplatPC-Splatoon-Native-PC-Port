@@ -4,6 +4,7 @@
 #include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
+#include "Backends/Vulkan/VkBufferSlab.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
@@ -30,12 +31,14 @@ struct UniformSpanKeyHash {
 
 struct CachedUboSpan {
     ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span{};
+    ::SplatPortEngine::Renderer::Vulkan::SlabAlloc Slab{};
     uint64_t Written{0};
     uint64_t Hash{0};
     uint64_t ReservedSerial{0};
     uint64_t VerifiedBatch{0};
     uint64_t Epoch{0};
     uint64_t InvalidateStamp{0};
+    uint16_t StableHits{0};
     bool Valid{false};
 };
 
@@ -46,55 +49,12 @@ struct UboMruSlot {
 };
 
 std::unordered_map<UniformSpanKey, CachedUboSpan, UniformSpanKeyHash> Spans;
-std::array<UboMruSlot, 64> Mru{};
+std::array<UboMruSlot, 512> Mru{};
 UniformSpanKey LastKey{};
 CachedUboSpan* LastEntry{nullptr};
 uint64_t Chunk{0};
 BlockInvalidationTable Invalidations;
 } // namespace UboCacheDetail
-
-::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadProgramUfBlock(Program& Prog, unsigned Stage, std::string& Block,
-                                                                     VkDeviceSize BlockSize, VkDeviceSize Align) {
-    const uint64_t Serial = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
-    auto& Slots = Prog.UfBlockSlots[Stage];
-    int HitSlot = -1;
-    const uint8_t MruIdx = Prog.UfBlockMru[Stage];
-    if (Slots[MruIdx].Bytes == Block) {
-        HitSlot = int(MruIdx);
-    } else {
-        for (unsigned I = 0; I < Slots.size(); ++I) {
-            if (I != MruIdx && Slots[I].Bytes == Block) {
-                HitSlot = int(I);
-                Prog.UfBlockMru[Stage] = uint8_t(I);
-                break;
-            }
-        }
-    }
-    if (HitSlot >= 0) {
-        auto& Slot = Slots[size_t(HitSlot)];
-        if (Slot.ReservedSerial != Serial) {
-            if (!::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(Slot.Span)) {
-                Slot.Span = ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(BlockSize, Align);
-                if (!Slot.Span.Data) return {};
-                std::memcpy(Slot.Span.Data, Slot.Bytes.data(), BlockSize);
-            }
-            Slot.ReservedSerial = Serial;
-        }
-        return Slot.Span;
-    }
-
-    ++Counters().UniformUploads;
-    const uint8_t DstIdx = Prog.UfBlockNext[Stage];
-    Prog.UfBlockNext[Stage] = uint8_t((DstIdx + 1u) & 3u);
-    Prog.UfBlockMru[Stage] = DstIdx;
-    auto& Slot = Slots[DstIdx];
-    Slot.Span = ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(BlockSize, Align);
-    if (!Slot.Span.Data) return {};
-    std::memcpy(Slot.Span.Data, Block.data(), BlockSize);
-    Slot.Bytes.swap(Block);
-    Slot.ReservedSerial = Serial;
-    return Slot.Span;
-}
 
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadGuestUniformBlock(uint8_t* Mem, uint32_t Addr, uint32_t Size,
                                                                         VkDeviceSize Bytes, VkDeviceSize Align,
@@ -118,7 +78,7 @@ BlockInvalidationTable Invalidations;
     const uint64_t Serial = Vk::GetRecordingSerial();
     const uint64_t BatchId = (Untracked && !HasPendingStreamouts()) ? WriteWatchBatchId() : 0u;
     const size_t MruIdx =
-        (uint64_t(Addr) ^ (uint64_t(Size) << 7) ^ (uint64_t(Bytes) << 17) ^ (uintptr_t(Mem) >> 4)) & 63u;
+        (uint64_t(Addr >> 4) ^ (uint64_t(Size) << 5) ^ (uint64_t(Bytes) << 15) ^ (uintptr_t(Mem) >> 4)) & 511u;
 
     CachedUboSpan* Cached = nullptr;
     if (UboCacheDetail::Mru[MruIdx].Entry && UboCacheDetail::Mru[MruIdx].Key == Key) {
@@ -153,13 +113,32 @@ BlockInvalidationTable Invalidations;
                 Cached->InvalidateStamp = Stamp;
             }
         }
-        if (Unchanged && (Cached->ReservedSerial == Serial || Vk::KeepUploadSpanAlive(Cached->Span))) {
-            Cached->ReservedSerial = Serial;
-            Cached->Epoch = Epoch;
-            return Cached->Span;
+        if (Unchanged) {
+            if (Cached->Slab) {
+                Cached->ReservedSerial = Serial;
+                Cached->Epoch = Epoch;
+                return {Cached->Slab.Buffer, Cached->Slab.Offset, Bytes, nullptr, UINT64_MAX};
+            }
+            const bool RingAlive = (Cached->ReservedSerial == Serial) || Vk::KeepUploadSpanAlive(Cached->Span);
+            if (!RingAlive || Cached->StableHits >= 16u) {
+                Cached->Slab = Vk::AllocateBufferSlab(Mem + Addr, Size, Bytes, Align);
+                if (Cached->Slab) {
+                    Cached->Span = {Cached->Slab.Buffer, Cached->Slab.Offset, Bytes, nullptr, UINT64_MAX};
+                    Cached->ReservedSerial = Serial;
+                    Cached->Epoch = Epoch;
+                    return Cached->Span;
+                }
+            }
+            if (RingAlive) {
+                ++Cached->StableHits;
+                Cached->ReservedSerial = Serial;
+                Cached->Epoch = Epoch;
+                return Cached->Span;
+            }
         }
     }
 
+    if (Cached && Cached->Slab) Vk::FreeBufferSlab(Cached->Slab, Cached->ReservedSerial);
     const Vk::UploadSpan Span = Vk::AllocateUpload(Bytes, Align);
     if (!Span.Data) return {};
     if (!Unchanged) {
@@ -170,17 +149,21 @@ BlockInvalidationTable Invalidations;
     if (Bytes > Size) std::memset(Span.Data + Size, 0, Bytes - Size);
     if (Span.ChunkId) {
         if (UboCacheDetail::Chunk != Span.ChunkId) {
-            std::erase_if(UboCacheDetail::Spans,
-                          [](const auto& Item) { return !Vk::IsUploadSpanResident(Item.second.Span); });
             UboCacheDetail::Chunk = Span.ChunkId;
-            UboCacheDetail::Mru.fill({});
-            UboCacheDetail::LastKey = {};
-            UboCacheDetail::LastEntry = nullptr;
-            Cached = nullptr;
+            if (UboCacheDetail::Spans.size() > 4096u) {
+                std::erase_if(UboCacheDetail::Spans, [](const auto& Item) {
+                    return !Item.second.Slab && !Vk::IsUploadSpanResident(Item.second.Span);
+                });
+                UboCacheDetail::Mru.fill({});
+                UboCacheDetail::LastKey = {};
+                UboCacheDetail::LastEntry = nullptr;
+                Cached = nullptr;
+            }
         }
         if (!Cached) Cached = &UboCacheDetail::Spans[Key];
         if (Untracked && !HasHash) Hash = Utils::HashBytes(Mem + Addr, Size);
         Cached->Span = Span;
+        Cached->StableHits = 0u;
         Cached->Written = Written;
         Cached->Hash = Hash;
         Cached->ReservedSerial = Serial;
@@ -197,9 +180,13 @@ BlockInvalidationTable Invalidations;
 
 void InvalidateUniformCache(uint32_t Addr, uint32_t Size) {
     UboCacheDetail::Invalidations.Invalidate(Addr, Size);
+    ++State().UboInvalidationGen;
 }
 
 void ResetUniformSpanCache() {
+    for (auto& [Key, Entry] : UboCacheDetail::Spans) {
+        ::SplatPortEngine::Renderer::Vulkan::FreeBufferSlab(Entry.Slab, Entry.ReservedSerial);
+    }
     UboCacheDetail::Spans.clear();
     UboCacheDetail::Mru.fill({});
     UboCacheDetail::LastKey = {};

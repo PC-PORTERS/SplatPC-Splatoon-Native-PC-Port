@@ -63,7 +63,9 @@ extern thread_local uint64_t ThreadPerfWaitNs;
 
 const char* PerfSlotName(PerfSlot Slot);
 void SetPerfLive(bool On);
+void SetSimplePerfLive(bool On);
 bool IsPerfEnabled();
+bool IsRenderBusyEnabled();
 void CountGpuDraw();
 void RecordPerfBytes(PerfBytes Slot, uint64_t Bytes);
 void RecordPerfCount(PerfSlot Slot);

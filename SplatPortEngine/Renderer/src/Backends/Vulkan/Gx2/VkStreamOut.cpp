@@ -1,10 +1,6 @@
 #include "Gx2/RenderApi.hpp"
-#include "Gx2/Perf.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
-#include "Utils.hpp"
-#include "Backends/Vulkan/VkDevice.hpp"
-#include "Backends/Vulkan/VkMemory.hpp"
-#include "Backends/Vulkan/VkSync.hpp"
+#include "Backends/Vulkan/Gx2/VkStreamOutRing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,110 +8,102 @@
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
-namespace StreamOutDetail {
-constexpr size_t MaxBatch = 16;
-
-struct BatchEntry {
-    std::array<::SplatPortEngine::Renderer::Vulkan::Buffer, 4> Data{};
-    std::array<::SplatPortEngine::Renderer::Vulkan::Buffer, 4> Counter{};
-    std::array<uint32_t, 4> Addresses{};
-    std::array<uint32_t, 4> Sizes{};
-    std::array<uint32_t, 4> Offsets{};
-    std::array<uint32_t, 4> Expected{};
-    uint32_t Mask{0};
-    uint32_t Count{0};
-    const R700TranslationInfo* Info{nullptr};
-};
-
-std::array<BatchEntry, MaxBatch> Entries{};
-std::array<std::array<::SplatPortEngine::Renderer::Vulkan::Buffer, 4>, MaxBatch> PoolData{};
-std::array<std::array<::SplatPortEngine::Renderer::Vulkan::Buffer, 4>, MaxBatch> PoolCounter{};
-size_t PendingCount{0};
-uint8_t* LastMem{nullptr};
-VkPhysicalDeviceTransformFeedbackPropertiesEXT TfLimits{};
-bool TfLimitsValid{false};
-} // namespace StreamOutDetail
-
 bool HasPendingStreamouts() {
-    return StreamOutDetail::PendingCount > 0;
+    return StreamOutDetail::RingState().ActiveCount != 0u;
 }
 
 void FlushStreamouts(uint8_t* Mem) {
-    if (!StreamOutDetail::PendingCount) return;
-    if (!Mem) Mem = StreamOutDetail::LastMem;
-    if (!Mem || !::SplatPortEngine::Renderer::Vulkan::FinishCommands()) return;
-    auto& S = State();
+    namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
+    auto& R = StreamOutDetail::RingState();
+    if (R.ActiveCount == 0u) return;
+    if (!Mem) Mem = R.LastMem;
+    if (!Mem) return;
 
-    for (size_t B = 0; B < StreamOutDetail::PendingCount; ++B) {
-        auto& E = StreamOutDetail::Entries[B];
-        for (unsigned I = 0; I < E.Count; ++I) {
+    const bool DirectMapped = (R.XfbRing.Memory.Mapped != nullptr);
+    std::array<std::array<VkDeviceSize, 4>, StreamOutDetail::MaxBatch> ScratchOffsets{};
+    const VkDeviceSize ScratchTotal = DirectMapped ? 0u : StreamOutDetail::PrepareReadbackScratch(ScratchOffsets);
+    if (!Vk::FinishCommands()) return;
+    auto& S = State();
+    if (DirectMapped) Vk::InvalidateMappedMemory(R.XfbRing.Memory);
+    if (!DirectMapped && ScratchTotal > 0u) Vk::InvalidateMappedMemory(R.ReadbackScratch.Memory);
+    Vk::InvalidateMappedMemory(R.CounterRing.Memory);
+
+    for (size_t Idx = 0u; Idx < StreamOutDetail::MaxBatch; ++Idx) {
+        auto& E = R.Entries[Idx];
+        if (!E.Active) continue;
+        for (unsigned I = 0u; I < E.Count; ++I) {
             if (!(E.Mask & (1u << I))) continue;
-            if (!::SplatPortEngine::Renderer::Vulkan::InvalidateMappedMemory(E.Counter[I].Memory) ||
-                !::SplatPortEngine::Renderer::Vulkan::InvalidateMappedMemory(E.Data[I].Memory)) {
-                continue;
+            uint32_t Written = 0u;
+            const VkDeviceSize CtrOff = (Idx * 4u + I) * StreamOutDetail::CounterStride;
+            std::memcpy(&Written, R.CounterRing.Memory.Mapped + CtrOff, 4u);
+            const VkDeviceSize Cap = E.Oversize[I].Handle ? E.Oversize[I].Size : E.RingBytes[I];
+            if (Written < E.Offsets[I] || Written > Cap) continue;
+            const uint8_t* Mapped = nullptr;
+            if (E.Oversize[I].Handle) {
+                if (!Vk::InvalidateMappedMemory(E.Oversize[I].Memory)) continue;
+                Mapped = E.Oversize[I].Memory.Mapped;
+            } else if (DirectMapped) {
+                Mapped = R.XfbRing.Memory.Mapped + E.RingOffset[I];
+            } else if (R.ReadbackScratch.Memory.Mapped) {
+                Mapped = R.ReadbackScratch.Memory.Mapped + ScratchOffsets[Idx][I];
             }
-            uint32_t Written = 0;
-            std::memcpy(&Written, E.Counter[I].Memory.Mapped, 4);
-            if (Written < E.Offsets[I] || Written > E.Data[I].Size) continue;
+            if (!Mapped) continue;
             const uint32_t End = std::min(Written, E.Sizes[I]);
-            const uint32_t Stride = E.Info->StreamoutStrides[I];
-            const auto& Words = E.Info->StreamoutWrittenWords[I];
-            for (uint32_t Byte = E.Offsets[I]; Byte < End;) {
-                const uint32_t Word = ((Byte - E.Offsets[I]) % Stride) / 4u;
-                if (Word >= Words.size() || !Words[Word]) {
-                    Byte += 4u;
-                    continue;
-                }
-                const uint32_t Start = Byte;
-                Byte += 4u;
-                while (Byte < End) {
-                    const uint32_t Next = ((Byte - E.Offsets[I]) % Stride) / 4u;
-                    if (Next >= Words.size() || !Words[Next]) break;
-                    Byte += 4u;
-                }
-                WriteGuestMemory(Mem, E.Addresses[I] + Start, E.Data[I].Memory.Mapped + Start, Byte - Start);
-            }
+            WritebackStreamoutEntry(Mem, E.Addresses[I], E.Offsets[I], End, E.Info->StreamoutStrides[I],
+                                    E.Info->StreamoutWrittenWords[I], Mapped);
             if (End > E.Offsets[I]) Invalidate(0xC7u, E.Addresses[I] + E.Offsets[I], End - E.Offsets[I]);
             if (S.Regs[0xA2B7u + I * 4u] == E.Expected[I]) S.Regs[0xA2B7u + I * 4u] = Written;
         }
+        StreamOutDetail::RetireEntry(E);
     }
-    StreamOutDetail::PendingCount = 0;
 }
 
-void FlushStreamoutsIfOverlaps(uint8_t* Mem, uint32_t Address, uint64_t Size) {
-    if (!StreamOutDetail::PendingCount || !Address || !Size) return;
+bool OverlapsPendingStreamout(uint32_t Address, uint64_t Size) {
+    const auto& R = StreamOutDetail::RingState();
+    if (!Address || !Size || R.ActiveCount == 0u) return false;
     const uint64_t End = uint64_t(Address) + Size;
-    for (size_t B = 0; B < StreamOutDetail::PendingCount; ++B) {
-        const auto& E = StreamOutDetail::Entries[B];
-        for (unsigned I = 0; I < E.Count; ++I) {
+    for (const auto& E : R.Entries) {
+        if (!E.Active) continue;
+        for (unsigned I = 0u; I < E.Count; ++I) {
             if ((E.Mask & (1u << I)) && E.Sizes[I] && uint64_t(E.Addresses[I]) < End &&
                 uint64_t(E.Addresses[I]) + E.Sizes[I] > Address) {
-                FlushStreamouts(Mem);
-                return;
+                return true;
             }
         }
     }
+    return false;
+}
+
+void FlushStreamoutsIfOverlaps(uint8_t* Mem, uint32_t Address, uint64_t Size) {
+    if (OverlapsPendingStreamout(Address, Size)) FlushStreamouts(Mem);
 }
 
 bool DrawWithStreamout(VkCommandBuffer Cb, uint8_t* Mem, Program& Prog, VkPrimitiveTopology Topology, uint32_t Vertices,
                        uint32_t Instances, const IndexStream& Indices, uint32_t FirstVertex, bool Xfb) {
-    StreamOutDetail::LastMem = Mem;
+    namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
+    auto& R = StreamOutDetail::RingState();
+    R.LastMem = Mem;
     const uint32_t Mask = Prog.Info[0].StreamoutMask;
     auto& S = State();
-    if (!Mask || !(S.Regs[0xA2ACu] & 1u) || Xfb || Prog.Rect ||
-        !::SplatPortEngine::Renderer::Vulkan::GetCaps().TransformFeedback)
-        return false;
-    if ((S.Regs[0xA2C8u] & Mask) != Mask) return false;
-    if (StreamOutDetail::PendingCount >= StreamOutDetail::MaxBatch) FlushStreamouts(Mem);
+    if (!Mask || !(S.Regs[0xA2ACu] & 1u) || Xfb || Prog.Rect || !Vk::GetCaps().TransformFeedback) return false;
+    if ((S.Regs[0xA2C8u] & Mask) != Mask || !StreamOutDetail::EnsureRings()) return false;
 
-    if (!StreamOutDetail::TfLimitsValid) {
-        StreamOutDetail::TfLimits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_PROPERTIES_EXT;
-        VkPhysicalDeviceProperties2 Props{};
-        Props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-        Props.pNext = &StreamOutDetail::TfLimits;
-        vkGetPhysicalDeviceProperties2(::SplatPortEngine::Renderer::Vulkan::GetPhysicalDevice(), &Props);
-        StreamOutDetail::TfLimitsValid = true;
+    if (R.ActiveCount > 0u) StreamOutDetail::RetireBySerial(Vk::GetKnownCompletedSerial());
+    if (R.ActiveCount >= StreamOutDetail::MaxBatch) {
+        StreamOutDetail::RetireBySerial(Vk::GetCompletedSerial());
+        if (R.ActiveCount >= StreamOutDetail::MaxBatch) FlushStreamouts(Mem);
     }
+
+    size_t Idx = StreamOutDetail::MaxBatch;
+    for (size_t K = 0u; K < StreamOutDetail::MaxBatch; ++K) {
+        const size_t Cand = (R.NextSlot + K) % StreamOutDetail::MaxBatch;
+        if (!R.Entries[Cand].Active) {
+            Idx = Cand;
+            break;
+        }
+    }
+    if (Idx == StreamOutDetail::MaxBatch) return false;
+    R.NextSlot = (Idx + 1u) % StreamOutDetail::MaxBatch;
 
     uint64_t Assembled = Vertices;
     if (Topology == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP)
@@ -123,69 +111,74 @@ bool DrawWithStreamout(VkCommandBuffer Cb, uint8_t* Mem, Program& Prog, VkPrimit
     else if (Topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || Topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN)
         Assembled = Vertices > 2u ? uint64_t(Vertices - 2u) * 3u : 0u;
 
-    const size_t Idx = StreamOutDetail::PendingCount;
-    auto& Entry = StreamOutDetail::Entries[Idx];
+    auto& Entry = R.Entries[Idx];
     Entry.Mask = Mask;
-    Entry.Count = 0;
+    Entry.Count = 0u;
     Entry.Info = &Prog.Info[0];
-
-    std::array<VkBuffer, 4> Buffers{};
-    std::array<VkDeviceSize, 4> ZeroOff{};
-    std::array<VkDeviceSize, 4> Ranges{};
-    std::array<VkBuffer, 4> Counters{};
-    unsigned First = 0;
-    for (unsigned I = 0; I < 4u; ++I) {
+    std::array<VkBuffer, 4> Buffers{}, Counters{};
+    std::array<VkDeviceSize, 4> BufOffsets{}, Ranges{}, CtrOffsets{};
+    for (unsigned I = 0u; I < 4u; ++I) {
         if (!(Mask & (1u << I))) continue;
-        if (!Entry.Count) First = I;
         Entry.Count = I + 1u;
-        const uint32_t Addr = S.Regs[0xA2B6u + I * 4u] << 8;
-        const uint32_t Size = S.Regs[0xA2B4u + I * 4u] << 2;
-        const uint32_t Off = S.Regs[0xA2B7u + I * 4u];
-        const uint32_t Stride = Entry.Info->StreamoutStrides[I];
+        const uint32_t Addr = S.Regs[0xA2B6u + I * 4u] << 8, Size = S.Regs[0xA2B4u + I * 4u] << 2;
+        const uint32_t Off = S.Regs[0xA2B7u + I * 4u], Stride = Entry.Info->StreamoutStrides[I];
         const uint64_t Cap = std::max<uint64_t>(Size, uint64_t(Off) + Assembled * Instances * Stride);
+        const VkDeviceSize CapAligned = (Cap + 255u) & ~VkDeviceSize(255u);
         if (!Addr || !Size || !MemoryAccessible(Mem, Addr, Size) || (Off & 3u) || !Stride ||
-            Stride > StreamOutDetail::TfLimits.maxTransformFeedbackBufferDataStride ||
-            Cap > StreamOutDetail::TfLimits.maxTransformFeedbackBufferSize || Cap > UINT32_MAX) {
+            Stride > R.TfLimits.maxTransformFeedbackBufferDataStride ||
+            CapAligned > R.TfLimits.maxTransformFeedbackBufferSize || CapAligned > UINT32_MAX) {
             return false;
         }
-        auto& BData = StreamOutDetail::PoolData[Idx][I];
-        auto& BCtr = StreamOutDetail::PoolCounter[Idx][I];
-        if (BData.Size < Cap) {
-            ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(BData);
-            BData = ::SplatPortEngine::Renderer::Vulkan::CreateBuffer(
-                Cap, VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT,
-                ::SplatPortEngine::Renderer::Vulkan::MemoryUse::Readback);
+        const VkDeviceSize CtrOff = (Idx * 4u + I) * StreamOutDetail::CounterStride;
+        std::memcpy(R.CounterRing.Memory.Mapped + CtrOff, &Off, 4u);
+        if (!Vk::FlushMappedMemory(R.CounterRing.Memory, CtrOff, 4u)) return false;
+
+        if (CapAligned > (StreamOutDetail::XfbRingBytes - StreamOutDetail::RingGuardBytes)) {
+            Entry.Oversize[I] = Vk::CreateBuffer(
+                CapAligned, VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                Vk::MemoryUse::Readback);
+            if (!Entry.Oversize[I].Handle) return false;
+            Entry.RingOffset[I] = 0u;
+            Entry.RingBytes[I] = CapAligned;
+            Buffers[I] = Entry.Oversize[I].Handle;
+        } else {
+            if (R.XfbCursor + CapAligned > StreamOutDetail::XfbRingBytes) R.XfbCursor = StreamOutDetail::RingGuardBytes;
+            const VkDeviceSize Start = R.XfbCursor, End = Start + CapAligned;
+            if (StreamOutDetail::RangeOverlapsActive(Start, End)) {
+                StreamOutDetail::RetireBySerial(Vk::GetCompletedSerial());
+                if (StreamOutDetail::RangeOverlapsActive(Start, End)) FlushStreamouts(Mem);
+            }
+            R.XfbCursor = End;
+            Entry.RingOffset[I] = Start;
+            Entry.RingBytes[I] = CapAligned;
+            Buffers[I] = R.XfbRing.Handle;
         }
-        if (!BCtr.Handle) {
-            BCtr = ::SplatPortEngine::Renderer::Vulkan::CreateBuffer(
-                4, VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT,
-                ::SplatPortEngine::Renderer::Vulkan::MemoryUse::Readback);
-        }
-        if (!BData.Memory.Mapped || !BCtr.Memory.Mapped) return false;
-        std::memcpy(BCtr.Memory.Mapped, &Off, 4);
-        if (!::SplatPortEngine::Renderer::Vulkan::FlushMappedMemory(BCtr.Memory, 0, 4)) return false;
-        Entry.Data[I] = BData;
-        Entry.Counter[I] = BCtr;
+        BufOffsets[I] = Entry.RingOffset[I];
+        Ranges[I] = CapAligned;
         Entry.Addresses[I] = Addr;
         Entry.Sizes[I] = Size;
         Entry.Offsets[I] = Off;
-        Counters[I] = BCtr.Handle;
+        Counters[I] = R.CounterRing.Handle;
+        CtrOffsets[I] = CtrOff;
     }
-    for (unsigned I = 0; I < Entry.Count; ++I) {
-        const unsigned B = (Mask & (1u << I)) ? I : First;
-        Buffers[I] = Entry.Data[B].Handle;
-        Ranges[I] = Entry.Data[B].Size;
+    for (unsigned I = 0u; I < Entry.Count; ++I) {
+        if (Mask & (1u << I)) continue;
+        Buffers[I] = R.XfbRing.Handle;
+        BufOffsets[I] = VkDeviceSize(I) * 256u;
+        Ranges[I] = 256u;
+        Counters[I] = R.CounterRing.Handle;
+        CtrOffsets[I] = (Idx * 4u + I) * StreamOutDetail::CounterStride;
     }
 
-    vkCmdBindTransformFeedbackBuffersEXT(Cb, 0, Entry.Count, Buffers.data(), ZeroOff.data(), Ranges.data());
-    vkCmdBeginTransformFeedbackEXT(Cb, 0, Entry.Count, Counters.data(), ZeroOff.data());
+    vkCmdBindTransformFeedbackBuffersEXT(Cb, 0u, Entry.Count, Buffers.data(), BufOffsets.data(), Ranges.data());
+    vkCmdBeginTransformFeedbackEXT(Cb, 0u, Entry.Count, Counters.data(), CtrOffsets.data());
     if (Indices.Indexed) {
         BindIndexStream(Cb, Indices.Span.BufferHandle, Indices.Span.Offset, Indices.Type);
-        vkCmdDrawIndexed(Cb, Indices.Count, Instances, 0, int32_t(FirstVertex), 0);
+        vkCmdDrawIndexed(Cb, Indices.Count, Instances, 0u, int32_t(FirstVertex), 0u);
     } else {
-        vkCmdDraw(Cb, Vertices, Instances, FirstVertex, 0);
+        vkCmdDraw(Cb, Vertices, Instances, FirstVertex, 0u);
     }
-    vkCmdEndTransformFeedbackEXT(Cb, 0, Entry.Count, Counters.data(), ZeroOff.data());
+    vkCmdEndTransformFeedbackEXT(Cb, 0u, Entry.Count, Counters.data(), CtrOffsets.data());
     EndRendering();
 
     VkMemoryBarrier2 MemBar{};
@@ -193,41 +186,45 @@ bool DrawWithStreamout(VkCommandBuffer Cb, uint8_t* Mem, Program& Prog, VkPrimit
     MemBar.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFORM_FEEDBACK_BIT_EXT;
     MemBar.srcAccessMask =
         VK_ACCESS_2_TRANSFORM_FEEDBACK_WRITE_BIT_EXT | VK_ACCESS_2_TRANSFORM_FEEDBACK_COUNTER_WRITE_BIT_EXT;
-    MemBar.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
-    MemBar.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    MemBar.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    MemBar.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
     VkDependencyInfo Dep{};
     Dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    Dep.memoryBarrierCount = 1;
+    Dep.memoryBarrierCount = 1u;
     Dep.pMemoryBarriers = &MemBar;
     vkCmdPipelineBarrier2(Cb, &Dep);
 
-    for (unsigned I = 0; I < Entry.Count; ++I) {
-        if (Mask & (1u << I)) {
-            const uint32_t Exp = Entry.Offsets[I] + uint32_t(Assembled * Instances * Entry.Info->StreamoutStrides[I]);
-            S.Regs[0xA2B7u + I * 4u] = Entry.Expected[I] = std::min(Exp, Entry.Sizes[I]);
-        }
+    for (unsigned I = 0u; I < Entry.Count; ++I) {
+        if (!(Mask & (1u << I))) continue;
+        const uint32_t Exp = Entry.Offsets[I] + uint32_t(Assembled * Instances * Entry.Info->StreamoutStrides[I]);
+        S.Regs[0xA2B7u + I * 4u] = Entry.Expected[I] = std::min(Exp, Entry.Sizes[I]);
+        const uint32_t CopyBytes = Entry.Expected[I] > Entry.Offsets[I] ? Entry.Expected[I] - Entry.Offsets[I] : 0u;
+        const VkBuffer SrcBuf = Entry.Oversize[I].Handle ? Entry.Oversize[I].Handle : R.XfbRing.Handle;
+        CopyStreamoutToGpuMirror(Cb, Mem, Entry.Addresses[I], Entry.Sizes[I], Entry.Offsets[I], CopyBytes, SrcBuf,
+                                 Entry.RingOffset[I]);
     }
-    ++StreamOutDetail::PendingCount;
-    if (StreamOutDetail::PendingCount >= StreamOutDetail::MaxBatch) FlushStreamouts(Mem);
+    Entry.SubmitSerial = Vk::GetRecordingSerial();
+    Entry.Active = true;
+    ++R.ActiveCount;
     return true;
 }
 
 void ShutdownStreamouts() {
-    StreamOutDetail::PendingCount = 0;
-    for (auto& Row : StreamOutDetail::PoolData) {
-        for (auto& B : Row) ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(B);
-    }
-    for (auto& Row : StreamOutDetail::PoolCounter) {
-        for (auto& B : Row) ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(B);
-    }
+    auto& R = StreamOutDetail::RingState();
+    for (auto& E : R.Entries) StreamOutDetail::RetireEntry(E);
+    R.NextSlot = 0u;
+    R.ActiveCount = 0u;
+    R.XfbCursor = StreamOutDetail::RingGuardBytes;
+    ShutdownGpuStreamoutMirrors();
+    ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(R.XfbRing);
+    ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(R.CounterRing);
+    ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(R.ReadbackScratch);
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal
 
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
-
 void FlushPendingStreamouts(uint8_t* Mem) {
     if (Internal::HasPendingStreamouts()) Internal::FlushStreamouts(Mem);
 }
-
 } // namespace SplatPortEngine::Renderer::Backends::Gx2

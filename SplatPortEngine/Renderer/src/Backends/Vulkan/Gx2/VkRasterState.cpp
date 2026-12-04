@@ -147,6 +147,7 @@ void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count) {
         S.Raster.OffsetUnits = ReadF(ScaleReg + 1u);
         S.Raster.OffsetClamp = ReadF(0xA37Fu);
     }
+    ++S.RegGeneration;
 }
 
 void UpdateViewportFromRegisters() {
@@ -222,6 +223,7 @@ void SetBlendControl(bool BlendEnable, uint32_t SrcColor, uint32_t DstColor, uin
                      uint32_t DstAlpha, uint32_t AlphaCombine) {
     auto& S = Internal::State();
     auto& R = S.Raster;
+    ++S.RegGeneration;
     R.Blend = BlendEnable;
     R.BlendMask = BlendEnable ? 1u : 0u;
     S.Regs[0xA202u] = (S.Regs[0xA202u] & ~0xFF00u) | (uint32_t(R.BlendMask) << 8);
@@ -229,12 +231,9 @@ void SetBlendControl(bool BlendEnable, uint32_t SrcColor, uint32_t DstColor, uin
     S.Regs[0xA1E0u] = (SrcColor & 0x1Fu) | ((ColorCombine & 7u) << 5) | ((DstColor & 0x1Fu) << 8) | (1u << 29) |
                       ((SrcAlpha & 0x1Fu) << 16) | ((AlphaCombine & 7u) << 21) | ((DstAlpha & 0x1Fu) << 24);
     auto& B = R.TargetBlends[0];
-    B.SrcRgb = Internal::Gx2BlendFactorToVk(SrcColor);
-    B.DstRgb = Internal::Gx2BlendFactorToVk(DstColor);
-    B.EqRgb = Internal::Gx2BlendOpToVk(ColorCombine);
-    B.SrcAlpha = Internal::Gx2BlendFactorToVk(SrcAlpha);
-    B.DstAlpha = Internal::Gx2BlendFactorToVk(DstAlpha);
-    B.EqAlpha = Internal::Gx2BlendOpToVk(AlphaCombine);
+    B.SrcRgb = Internal::Gx2BlendFactorToVk(SrcColor), B.DstRgb = Internal::Gx2BlendFactorToVk(DstColor);
+    B.EqRgb = Internal::Gx2BlendOpToVk(ColorCombine), B.SrcAlpha = Internal::Gx2BlendFactorToVk(SrcAlpha);
+    B.DstAlpha = Internal::Gx2BlendFactorToVk(DstAlpha), B.EqAlpha = Internal::Gx2BlendOpToVk(AlphaCombine);
 }
 
 void SetColorWrite(bool Enable) {
@@ -242,6 +241,7 @@ void SetColorWrite(bool Enable) {
     S.ColorWrite = Enable;
     S.Regs[0xA202u] = (S.Regs[0xA202u] & ~(7u << 4)) | (Enable ? 0u : (1u << 4));
     Internal::ApplyChannelMasks();
+    ++S.RegGeneration;
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2

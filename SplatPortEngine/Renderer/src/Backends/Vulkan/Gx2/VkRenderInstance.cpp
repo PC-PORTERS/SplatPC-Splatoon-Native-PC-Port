@@ -1,5 +1,6 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/VkGpuProfile.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
@@ -15,6 +16,8 @@ void ResetDynamicCaches();
 namespace InstanceDetail {
 bool Rendering{false};
 bool StreamoutOnly{false};
+uint8_t ActiveColorWrittenMask{0};
+bool ActiveDepthWritten{false};
 FramebufferState ActiveFb{};
 VkRect2D RenderArea{};
 uint64_t DynamicSerial{0};
@@ -62,7 +65,23 @@ void EndRendering() {
     vkCmdEndRendering(Cb);
     ::SplatPortEngine::Renderer::Vulkan::EndGpuPass(Cb);
     InstanceDetail::Rendering = false;
-    ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite();
+    RecordEndedRenderPassWrites(InstanceDetail::ActiveFb, InstanceDetail::ActiveColorWrittenMask,
+                                InstanceDetail::ActiveDepthWritten, InstanceDetail::StreamoutOnly);
+    InstanceDetail::ActiveColorWrittenMask = 0u;
+    InstanceDetail::ActiveDepthWritten = false;
+}
+
+void NoteActiveRenderPassWrite(uint8_t ColorMask, bool DepthWritten) {
+    InstanceDetail::ActiveColorWrittenMask |= ColorMask;
+    InstanceDetail::ActiveDepthWritten = InstanceDetail::ActiveDepthWritten || DepthWritten;
+}
+
+uint8_t ActiveRenderPassColorWriteMask() {
+    return InstanceDetail::ActiveColorWrittenMask;
+}
+
+bool ActiveRenderPassDepthWritten() {
+    return InstanceDetail::ActiveDepthWritten;
 }
 
 void BeforeSubmit() {
@@ -98,14 +117,11 @@ bool EnsureRendering(bool StreamoutOnly) {
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
     if (InstanceDetail::DynamicSerial != ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial())
         ResetCommandTracking();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
-        VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
-            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    PrepareRenderPassTargetHazards(Fb, StreamoutOnly);
 
     VkRenderingAttachmentInfo Colors[8]{};
-    bool ClearedAny = false;
+    uint8_t ClearedColorMask = 0u;
+    bool ClearedDepth = false;
     for (unsigned I = 0; I < 8u; ++I) {
         Colors[I].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         if (!Fb.Colors[I]) continue;
@@ -118,8 +134,8 @@ bool EnsureRendering(bool StreamoutOnly) {
             Colors[I].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             Colors[I].clearValue.color = Fb.Colors[I]->PendingClearColor;
             Fb.Colors[I]->PendingClear = false;
-            ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Fb.Colors[I]->Img);
-            ClearedAny = true;
+            ++Fb.Colors[I]->Img.ContentGeneration;
+            ClearedColorMask |= static_cast<uint8_t>(1u << I);
         } else {
             Colors[I].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         }
@@ -137,7 +153,7 @@ bool EnsureRendering(bool StreamoutOnly) {
             Depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             Depth.clearValue.depthStencil.depth = Fb.Depth->PendingClearDepth;
             Fb.Depth->PendingDepthClear = false;
-            ClearedAny = true;
+            ClearedDepth = true;
         } else {
             Depth.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         }
@@ -148,13 +164,13 @@ bool EnsureRendering(bool StreamoutOnly) {
                 Stencil.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
                 Stencil.clearValue.depthStencil.stencil = Fb.Depth->PendingClearStencil;
                 Fb.Depth->PendingStencilClear = false;
-                ClearedAny = true;
+                ClearedDepth = true;
             } else {
                 Stencil.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
             }
             Stencil.clearValue.depthStencil.depth = Depth.clearValue.depthStencil.depth;
         }
-        if (ClearedAny) ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Fb.Depth->Img);
+        if (ClearedDepth) ++Fb.Depth->Img.ContentGeneration;
     }
 
     VkRenderingInfo Info{};
@@ -172,6 +188,8 @@ bool EnsureRendering(bool StreamoutOnly) {
     vkCmdBeginRendering(Cb, &Info);
     InstanceDetail::Rendering = true;
     InstanceDetail::StreamoutOnly = StreamoutOnly;
+    InstanceDetail::ActiveColorWrittenMask = ClearedColorMask;
+    InstanceDetail::ActiveDepthWritten = ClearedDepth;
     InstanceDetail::ActiveFb = Fb;
     InstanceDetail::RenderArea = Info.renderArea;
     ResetDynamicTrackingState(StreamoutOnly, Info.renderArea);

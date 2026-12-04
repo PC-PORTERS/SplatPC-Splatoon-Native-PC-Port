@@ -85,7 +85,7 @@ static void RenderLoop() {
     while (PopBatch(Batch)) {
         std::lock_guard RenderLock(RenderMutex);
         WriteWatchBeginBatch();
-        const bool PerfOn = IsPerfEnabled();
+        const bool PerfOn = IsRenderBusyEnabled();
         const uint64_t BatchStart = PerfOn ? NowNs() : 0u;
         for (QueueEntry& Entry : Batch) {
             FrameInterp::BeforeQueueItem();
@@ -139,7 +139,7 @@ void ExecuteOnRenderThread(bool Gpu, RenderTaskFn Task, void* Context, void* Cor
     (void)Gpu;
     if (!IsRenderThreadRunning() || std::this_thread::get_id() == AsyncDetail::RenderThreadId) {
         RenderLockScope Scope;
-        const uint64_t Start = IsPerfEnabled() ? AsyncDetail::NowNs() : 0u;
+        const uint64_t Start = IsRenderBusyEnabled() ? AsyncDetail::NowNs() : 0u;
         if (AsyncDetail::CoreSlotHook && CoreSlot) AsyncDetail::CoreSlotHook(CoreSlot);
         Task(Context);
         if (Start != 0u) AsyncDetail::RecordRenderBusyNs(AsyncDetail::NowNs() - Start);
@@ -171,7 +171,7 @@ void PostAsyncWork(std::unique_ptr<AsyncWork> Work, void* CoreSlot) {
     if (!Work) return;
     if (!IsRenderThreadRunning()) {
         RenderLockScope Scope;
-        const uint64_t Start = IsPerfEnabled() ? AsyncDetail::NowNs() : 0u;
+        const uint64_t Start = IsRenderBusyEnabled() ? AsyncDetail::NowNs() : 0u;
         if (AsyncDetail::CoreSlotHook && CoreSlot) AsyncDetail::CoreSlotHook(CoreSlot);
         Work->Run();
         FrameInterp::KeepWork(std::move(Work));

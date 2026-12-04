@@ -1,6 +1,7 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/Surface.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -149,8 +150,10 @@ void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const u
         if (SrcImg->Handle && DstImg.Handle) {
             Internal::EndRendering();
             VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-            ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
-                VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(*SrcImg, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                  VK_ACCESS_2_TRANSFER_READ_BIT);
+            ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(DstImg, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                   VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
             const VkImageAspectFlags Aspect = SrcDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
             const uint32_t SwMax = std::max(1u, Sk[2] >> SrcMip), ShMax = std::max(1u, Sk[3] >> SrcMip);
             const uint32_t DwMax = std::max(1u, Dk[2] >> DstMip), DhMax = std::max(1u, Dk[3] >> DstMip);
@@ -193,7 +196,8 @@ void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const u
                 vkCmdBlitImage(Cb, SrcImg->Handle, VK_IMAGE_LAYOUT_GENERAL, DstImg.Handle, VK_IMAGE_LAYOUT_GENERAL, 1,
                                &Blit, VK_FILTER_NEAREST);
             }
-            ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(DstImg);
+            ::SplatPortEngine::Renderer::Vulkan::NoteImageWriteStage(DstImg, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                     VK_ACCESS_2_TRANSFER_WRITE_BIT);
         }
     }
 
