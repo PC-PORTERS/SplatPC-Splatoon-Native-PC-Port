@@ -165,7 +165,7 @@ jobs:
           SPLATPC_TOOLS_DIR: ${{ runner.temp }}\splatpc-userspace-tools
           SPLATPC_USERSPACE_ONLY: "1"
         run: |
-          .\build\splatport\bin\Release\SplatPortRecompiler.exe manifest verify --manifest Manifest/Gambit_v16.manifest
+          .\build\splatport\bin\SplatPortRecompiler.exe manifest verify --manifest Manifest/Gambit_v16.manifest
           if ($LASTEXITCODE -ne 0) { throw "Manifest verify failed" }
           & "$env:SPLATPC_TOOLS_DIR\cmake\bin\ctest.exe" --test-dir build/splatport -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw "CTest failed" }
