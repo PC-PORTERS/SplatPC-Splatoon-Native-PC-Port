@@ -1,4 +1,7 @@
 # Splatoon 1 🦑 PC Port
+
+## We are doing a BIG rewrite of the code, so pr to [MajorRewrite](https://github.com/PC-PORTERS/SplatPC-Splatoon-Native-PC-Port/tree/MajorRewrite) instead of the main branch (and respect the new Code of conduct in this branch), and send review / feedback in https://github.com/PC-PORTERS/SplatPC-Splatoon-Native-PC-Port/pull/107
+
 [![contributions - welcome](https://img.shields.io/badge/contributions-welcome-blue)](/CODE_OF_CONDUCT.md "Go to contributions doc")  [![OS - Linux](https://img.shields.io/badge/OS-Linux-blue?logo=linux&logoColor=white)](https://www.linux.org/ "Go to Linux homepage") [![OS - Windows](https://img.shields.io/badge/OS-Windows-blue?logo=windows&logoColor=white)](https://www.microsoft.com/ "Go to Microsoft homepage") [![Licence - Mozilla Public License 2.0](https://img.shields.io/badge/Licence-Mozilla_Public_License_2.0-2ea44f)](https://) [![Youtube - Demo](https://img.shields.io/badge/Youtube-Demo-FF0000?logo=youtube)](https://www.youtube.com/watch?v=TY3kYmz3RQM) [![Discord](https://img.shields.io/badge/Join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/a3HkVuuufx)
 ## The original repo is https://github.com/ApfelTeeSaft/RebrewU , Our Splatoon 1 PC Port is simply a continuation of ApfelTeeSaft's RebrewU Project
 
