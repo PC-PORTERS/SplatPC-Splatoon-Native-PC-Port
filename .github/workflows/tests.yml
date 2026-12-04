@@ -1,4 +1,4 @@
-name: Tests (no game needed)
+name: Tests
 
 on:
   push:
@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   test-linux:
-    name: Tests Linux (no game)
+    name: Linux
     runs-on: ubuntu-24.04
 
     steps:
@@ -60,8 +60,9 @@ jobs:
 
       - name: Run Python unit tests
         run: |
+          # Only tracked suites: test_prereview.py is a local-only tool
+          # (gitignored with prereview.py) and never exists in CI checkouts.
           python3 -m unittest discover -s scripts/tests -p "test_update_scripts.py" -v
-          python3 -m unittest discover -s scripts/tests -p "test_prereview.py" -v
 
       - name: Build SplatPC-Builder CLI
         run: |
@@ -91,7 +92,7 @@ jobs:
           "$SPLATPC_TOOLS_DIR/cmake/bin/ctest" --test-dir build/splatport --output-on-failure
 
   test-windows:
-    name: Tests Windows (no game)
+    name: Windows
     runs-on: windows-2022
 
     steps:
@@ -125,8 +126,9 @@ jobs:
       - name: Run Python unit tests
         shell: pwsh
         run: |
+          # Only tracked suites: test_prereview.py is a local-only tool
+          # (gitignored with prereview.py) and never exists in CI checkouts.
           python -m unittest discover -s scripts/tests -p "test_update_scripts.py" -v
-          python -m unittest discover -s scripts/tests -p "test_prereview.py" -v
 
       - name: Build SplatPC-Builder CLI
         shell: pwsh
