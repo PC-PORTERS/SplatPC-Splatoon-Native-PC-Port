@@ -27,7 +27,7 @@ target_link_libraries(SplatPortRuntime
 if(NOT WIN32)
     target_link_libraries(SplatPortRuntime PRIVATE CURL::libcurl dl)
 else()
-    target_link_libraries(SplatPortRuntime PRIVATE ws2_32 winhttp crypt32)
+    target_link_libraries(SplatPortRuntime PRIVATE ws2_32 winhttp crypt32 bcrypt)
 endif()
 set(_splatport_app_version "")
 if(SPLATPORT_APP_VERSION MATCHES "([0-9]+(\\.[0-9]+)+)")

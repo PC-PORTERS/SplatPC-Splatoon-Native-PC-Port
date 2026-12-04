@@ -1,6 +1,5 @@
 #include <SDL3/SDL.h>
 
-// Linker stubs for imgui_impl_sdl3.cpp when SDL3 is built in Vulkan-only profile.
 extern "C" {
 
 SDL_GLContext SDL_GL_GetCurrentContext(void) {

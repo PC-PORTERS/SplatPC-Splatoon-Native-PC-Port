@@ -201,9 +201,10 @@ var (
 	curlDependency = curlDependencyFor(runtime.GOOS)
 )
 
-// vulkanOnlyMarkers proves the audited static Vulkan-only profile was built.
-// SplatPortEngine/cmake/Dependencies.cmake looks for SDL3VulkanOnly.cmake
-// next to the SDL3 package config to enable the OpenGL stubs.
+// vulkanOnlyMarkers proves the audited static Vulkan-only profile was built,
+// so prefixes predating the markers are rebuilt once with the current profile.
+// (Dependencies.cmake probes the SDL3 library itself to decide whether the
+// OpenGL stubs are needed.)
 var vulkanOnlyMarkers = map[string]string{
 	"sdl3-vulkan":    "SDL3VulkanOnly.cmake",
 	"glslang-vulkan": "GlslangVulkanOnly.cmake",
