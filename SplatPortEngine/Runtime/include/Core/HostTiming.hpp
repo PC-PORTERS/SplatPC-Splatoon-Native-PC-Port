@@ -14,9 +14,10 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <windows.h>
+
 #include <immintrin.h>
 #include <timeapi.h>
-#include <windows.h>
 #if defined(_MSC_VER)
 #pragma comment(lib, "winmm.lib")
 #endif

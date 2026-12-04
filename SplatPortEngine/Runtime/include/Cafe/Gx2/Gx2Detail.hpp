@@ -36,6 +36,7 @@ void RegisterStateBuffers(CPUState* Cpu);
 void RegisterStateMasks(CPUState* Cpu);
 void RegisterSurfaces(CPUState* Cpu);
 void RegisterShaders(CPUState* Cpu);
+void RegisterTexturesSamplers(CPUState* Cpu);
 void RegisterUniforms(CPUState* Cpu);
 void RegisterQueries(CPUState* Cpu);
 

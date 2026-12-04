@@ -36,11 +36,17 @@ func LaunchGame(gameDir string, cfg settings.Configuration, log func(string, ...
 		return nil, fmt.Errorf("executable not found: %s", exePath)
 	}
 
-	// Persist latest settings.ini before launching directly into the binary
+	// Persist latest settings.ini and mods/AtmosphereMod.ini before launching directly into the binary
 	_ = settings.WriteSettingsIni(cfg, gameDir)
+	_ = settings.WriteAtmosphereIni(cfg, gameDir)
 
 	cmd := exec.Command(exePath)
 	cmd.Dir = gameDir
+
+	plaza60Val := "0"
+	if cfg.Plaza60FPS {
+		plaza60Val = "1"
+	}
 
 	// Inherit process environment and pass game configuration
 	cmd.Env = os.Environ()
@@ -49,6 +55,7 @@ func LaunchGame(gameDir string, cfg settings.Configuration, log func(string, ...
 		fmt.Sprintf("SPLATPORT_MII_NAME=%s", cfg.PlayerName),
 		fmt.Sprintf("SPLATPORT_CONSOLE_LANGUAGE=%d", cfg.LanguageID),
 		fmt.Sprintf("SPLATPORT_CONSOLE_REGION=%s", settings.RegionMask(cfg.ConsoleRegion)),
+		fmt.Sprintf("SPLATPORT_PLAZA_60FPS=%s", plaza60Val),
 	)
 
 	if cfg.UpscaleTextures {

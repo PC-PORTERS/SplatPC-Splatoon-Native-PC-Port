@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -18,9 +17,6 @@ func TestRunPrepareNeedsAGameFolder(t *testing.T) {
 }
 
 func TestRunPrepareRejectsAnUnsupportedCopy(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 not in PATH")
-	}
 	dump := t.TempDir()
 	for _, folder := range []string{"code", "content", "meta"} {
 		if err := os.MkdirAll(filepath.Join(dump, folder), 0755); err != nil {
@@ -36,6 +32,19 @@ func TestRunPrepareRejectsAnUnsupportedCopy(t *testing.T) {
 	}
 	if got := runPrepare("..", false, dump); got != exitUnsupportedROM {
 		t.Errorf("Expected exit code %d for an unsupported copy, got %d", exitUnsupportedROM, got)
+	}
+}
+
+func TestRunPrepareRejectsAnInvalidOverlay(t *testing.T) {
+	dump := t.TempDir()
+	for _, folder := range []string{"code", "content", "meta"} {
+		if err := os.MkdirAll(filepath.Join(dump, folder), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missingOverlay := filepath.Join(t.TempDir(), "does-not-exist")
+	if got := runPrepareWithOverlays("..", false, dump, []string{missingOverlay}, false, false); got != exitUnsupportedROM {
+		t.Errorf("Expected exit code %d for an invalid overlay, got %d", exitUnsupportedROM, got)
 	}
 }
 

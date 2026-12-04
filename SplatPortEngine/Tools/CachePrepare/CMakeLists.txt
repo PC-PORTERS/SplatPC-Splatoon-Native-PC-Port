@@ -12,3 +12,6 @@ target_link_libraries(SplatPortCachePrepare
         SplatPortCommon
         volk::volk_headers
 )
+if(MSVC)
+    target_link_options(SplatPortCachePrepare PRIVATE /STACK:8388608)
+endif()

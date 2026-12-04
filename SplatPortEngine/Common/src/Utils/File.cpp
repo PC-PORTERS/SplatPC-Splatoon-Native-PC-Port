@@ -51,6 +51,8 @@ bool WriteTextFile(const std::string& Path, std::string_view Content, std::strin
         return false;
     }
     File.write(Content.data(), static_cast<std::streamsize>(Content.size()));
+    File.flush();
+    File.close();
     if (!File) {
         if (OutError) *OutError = "Write error: " + Path;
         return false;

@@ -66,6 +66,7 @@ if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME)
 endif()
 
 if(SPLATPORT_BUILD_RUNTIME)
+    find_package(Threads REQUIRED)
     if(NOT WIN32)
         find_package(CURL REQUIRED)
     endif()

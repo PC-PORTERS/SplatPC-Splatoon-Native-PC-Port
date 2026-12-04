@@ -12,6 +12,7 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
 #include <vector>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::PresentDetail {
@@ -59,18 +60,24 @@ void SavePhotoPpm(const std::vector<uint8_t>& Rgba, uint32_t W, uint32_t H) {
     std::filesystem::create_directories(Dir, Ec);
     const std::time_t Now = std::time(nullptr);
     std::tm Tm{};
+#if defined(_WIN32)
+    localtime_s(&Tm, &Now);
+#else
     localtime_r(&Now, &Tm);
+#endif
     char Name[64]{};
     std::snprintf(Name, sizeof(Name), "Splatoon_%04d-%02d-%02d_%02d-%02d-%02d.ppm", Tm.tm_year + 1900, Tm.tm_mon + 1,
                   Tm.tm_mday, Tm.tm_hour, Tm.tm_min, Tm.tm_sec);
     const std::filesystem::path OutPath = Dir / Name;
-    if (std::FILE* File = std::fopen(OutPath.c_str(), "wb")) {
-        std::fprintf(File, "P6\n%u %u\n255\n", W, H);
+    if (std::ofstream File(OutPath, std::ios::binary); File) {
+        char Header[64]{};
+        const int HeaderLen = std::snprintf(Header, sizeof(Header), "P6\n%u %u\n255\n", W, H);
+        if (HeaderLen > 0) File.write(Header, HeaderLen);
         std::vector<uint8_t> Rgb(size_t(W) * H * 3u);
         for (size_t I = 0, J = 0; I < size_t(W) * H * 4u; I += 4u, J += 3u) std::memcpy(&Rgb[J], &Rgba[I], 3u);
-        std::fwrite(Rgb.data(), 1, Rgb.size(), File);
-        std::fclose(File);
-        Utils::TraceLog(Utils::LogLevel::Info, "photo", "Saved screenshot %s (%ux%u)\n", OutPath.c_str(), W, H);
+        File.write(reinterpret_cast<const char*>(Rgb.data()), std::streamsize(Rgb.size()));
+        Utils::TraceLog(Utils::LogLevel::Info, "photo", "Saved screenshot %s (%ux%u)\n", OutPath.string().c_str(), W,
+                        H);
     }
 }
 

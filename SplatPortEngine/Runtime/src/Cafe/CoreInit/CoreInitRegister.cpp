@@ -4,6 +4,10 @@
 #include <limits>
 #include <stdexcept>
 
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
+
 namespace SplatPortEngine::Runtime::Cafe {
 
 namespace CoreInitDetail {
@@ -50,8 +54,28 @@ std::chrono::steady_clock::time_point TimeoutDeadline(uint64_t Ticks, uint64_t C
                                                       std::chrono::steady_clock::time_point Origin) {
     if (!ClockHz) return Origin;
     const uint64_t MaxNs = static_cast<uint64_t>((std::chrono::steady_clock::duration::max)().count());
+#if defined(__SIZEOF_INT128__)
     const unsigned __int128 Whole = (static_cast<unsigned __int128>(Ticks) * NanosPerSecond) / ClockHz;
     const uint64_t Clamped = Whole > MaxNs ? MaxNs : static_cast<uint64_t>(Whole);
+#elif defined(_MSC_VER) && defined(_M_X64)
+    uint64_t High = 0;
+    const uint64_t Low = _umul128(Ticks, NanosPerSecond, &High);
+    uint64_t Clamped = MaxNs;
+    if (High < ClockHz) {
+        uint64_t Rem = 0;
+        const uint64_t Quot = _udiv128(High, Low, ClockHz, &Rem);
+        Clamped = Quot > MaxNs ? MaxNs : Quot;
+    }
+#else
+    const uint64_t Q = Ticks / ClockHz;
+    const uint64_t R = Ticks % ClockHz;
+    uint64_t Clamped = MaxNs;
+    if (Q <= MaxNs / NanosPerSecond) {
+        const uint64_t Base = Q * NanosPerSecond;
+        const uint64_t RemNs = (R * NanosPerSecond) / ClockHz;
+        Clamped = (RemNs > MaxNs - Base) ? MaxNs : Base + RemNs;
+    }
+#endif
     return Origin + std::chrono::nanoseconds(Clamped);
 }
 
