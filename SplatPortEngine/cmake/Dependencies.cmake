@@ -56,7 +56,7 @@ if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME)
         "${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp"
     )
     # Only build the GL stubs when SDL3 itself lacks the SDL_GL_* symbols.
-    include(CheckCSourceCompiles)
+    include(CheckCXXSourceCompiles)
     include(CMakePushCheckState)
     cmake_push_check_state(RESET)
     get_target_property(_splatport_sdl3_inc ${SPLATPORT_SDL3_TARGET} INTERFACE_INCLUDE_DIRECTORIES)
@@ -64,7 +64,7 @@ if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME)
         set(CMAKE_REQUIRED_INCLUDES ${_splatport_sdl3_inc})
     endif()
     set(CMAKE_REQUIRED_LIBRARIES ${SPLATPORT_SDL3_TARGET})
-    check_c_source_compiles("
+    check_cxx_source_compiles("
 #include <stddef.h>
 #include <SDL3/SDL.h>
 int main(void) { return (int)(size_t)&SDL_GL_CreateContext; }
