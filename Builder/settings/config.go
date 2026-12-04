@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -181,26 +180,17 @@ func CalculateDefaultJobs() int {
 		cpus = 1
 	}
 
-	if runtime.GOOS == "linux" {
-		// Parse /proc/meminfo to calculate memory-safe jobs
-		if data, err := os.ReadFile("/proc/meminfo"); err == nil {
-			lines := strings.Split(string(data), "\n")
-			for _, line := range lines {
-				if strings.HasPrefix(line, "MemAvailable:") {
-					fields := strings.Fields(line)
-					if len(fields) >= 2 {
-						var kb int
-						fmt.Sscanf(fields[1], "%d", &kb)
-						memJobs := kb / (3 * 1024 * 1024)
-						if memJobs < 1 {
-							memJobs = 1
-						}
-						if cpus > memJobs {
-							return memJobs
-						}
-					}
-				}
-			}
+	if avail := availableMemoryBytes(); avail > 0 {
+		bytesPerJob := uint64(3) * 1024 * 1024 * 1024
+		if runtime.GOOS == "windows" {
+			bytesPerJob = 4 * 1024 * 1024 * 1024
+		}
+		memJobs := int(avail / bytesPerJob)
+		if memJobs < 1 {
+			memJobs = 1
+		}
+		if cpus > memJobs {
+			return memJobs
 		}
 	}
 	return cpus

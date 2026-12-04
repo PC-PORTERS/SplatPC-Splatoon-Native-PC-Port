@@ -107,7 +107,6 @@ static void GX2InitFetchShaderEx(CPUState* Cpu) {
 }
 
 void RegisterShaders(CPUState* Cpu) {
-    void RegisterTexturesSamplers(CPUState * Cpu);
     RegisterTexturesSamplers(Cpu);
 #define GX2_NONE(name) OsRegister(Cpu, ADDR_##name, Gx2Call<name, false, false, true, false>)
 #define GX2_CMD(name) OsRegister(Cpu, ADDR_##name, Gx2Call<name, true, false, false, false>)

@@ -117,6 +117,144 @@ func LoadSettingsIni(filePath string, cfg *Configuration) error {
 	return nil
 }
 
+// LoadAtmosphereIni reads mods/AtmosphereMod.ini inside outFolder if present and
+// populates AtmosphereMod-backed Configuration fields.
+func LoadAtmosphereIni(outFolder string, cfg *Configuration) error {
+	filePath := filepath.Join(outFolder, "mods", "AtmosphereMod.ini")
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return err
+	}
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		val = strings.TrimSpace(val)
+		switch key {
+		case "quality":
+			if n, err := strconv.Atoi(val); err == nil {
+				cfg.ShaderQuality = n
+			}
+		case "day_cycle":
+			cfg.DayCycle = (val != "0")
+		case "clouds":
+			cfg.Clouds = (val != "0")
+		case "sun_rays":
+			cfg.SunRays = (val != "0")
+		case "bloom":
+			if n, err := strconv.Atoi(val); err == nil {
+				cfg.Bloom = n
+			}
+		}
+	}
+	return nil
+}
+
+// WriteAtmosphereIni writes AtmosphereMod's configuration to mods/AtmosphereMod.ini
+// inside outFolder, preserving any unmanaged keys (weather, time_of_day, looks, etc.).
+func WriteAtmosphereIni(cfg Configuration, outFolder string) error {
+	modsDir := filepath.Join(outFolder, "mods")
+	if err := os.MkdirAll(modsDir, 0755); err != nil {
+		return err
+	}
+	filePath := filepath.Join(modsDir, "AtmosphereMod.ini")
+	managedValues := map[string]string{
+		"quality":   strconv.Itoa(cfg.ShaderQuality),
+		"day_cycle": strconv.Itoa(boolToInt(cfg.DayCycle)),
+		"clouds":    strconv.Itoa(boolToInt(cfg.Clouds)),
+		"sun_rays":  strconv.Itoa(boolToInt(cfg.SunRays)),
+		"bloom":     strconv.Itoa(cfg.Bloom),
+	}
+	if data, err := os.ReadFile(filePath); err == nil {
+		return os.WriteFile(filePath, []byte(mergeIniContent(string(data), managedValues)), 0644)
+	}
+	content := fmt.Sprintf(`quality=%d
+weather=0
+time_of_day=780
+day_cycle=%d
+day_length=24
+real_time=0
+clouds=%d
+cloud_amount=-1
+wind_direction=0
+cloud_speed=100
+big_cloud=1
+cumulus_amount=-1
+fog=0
+saturation=100
+contrast=100
+exposure=0
+gamma=100
+shadow_lift=0
+highlight_softness=0
+sharpness=100
+clarity=100
+white_balance=0
+vignette=0
+focus_blur=0
+sun_rays=%d
+bloom=%d
+antialiasing=1
+motion_blur=1
+realistic_look=0
+film_look=0
+camera_motion=0
+sway_strength=100
+cinema_mode=0
+`,
+		cfg.ShaderQuality,
+		boolToInt(cfg.DayCycle),
+		boolToInt(cfg.Clouds),
+		boolToInt(cfg.SunRays),
+		cfg.Bloom,
+	)
+	return os.WriteFile(filePath, []byte(content), 0644)
+}
+
+func mergeIniContent(existing string, managedValues map[string]string) string {
+	existingLines := strings.Split(existing, "\n")
+	updatedLines := make([]string, 0, len(existingLines)+len(managedValues))
+	seenKeys := make(map[string]bool)
+
+	for _, rawLine := range existingLines {
+		line := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			updatedLines = append(updatedLines, line)
+			continue
+		}
+		eqIdx := strings.Index(line, "=")
+		if eqIdx < 0 {
+			updatedLines = append(updatedLines, line)
+			continue
+		}
+		key := strings.TrimSpace(line[:eqIdx])
+		if newVal, ok := managedValues[key]; ok {
+			updatedLines = append(updatedLines, fmt.Sprintf("%s=%s", key, newVal))
+			seenKeys[key] = true
+		} else {
+			updatedLines = append(updatedLines, line)
+		}
+	}
+
+	for key, val := range managedValues {
+		if !seenKeys[key] {
+			updatedLines = append(updatedLines, fmt.Sprintf("%s=%s", key, val))
+		}
+	}
+	outputContent := strings.Join(updatedLines, "\n")
+	if !strings.HasSuffix(outputContent, "\n") {
+		outputContent += "\n"
+	}
+	return outputContent
+}
+
 // WriteSettingsIni writes configuration to settings.ini.
 // If an existing file is present, it preserves comments, custom keybindings, looks,
 // and all other non-default/unmanaged settings while updating only the managed keys.

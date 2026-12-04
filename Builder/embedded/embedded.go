@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 )
 
@@ -37,10 +39,10 @@ func IsRepoRoot(path string) bool {
 		return false
 	}
 	manifestDir := filepath.Join(path, "Manifest")
-	recompilerCMake := filepath.Join(path, "recompiler", "CMakeLists.txt")
+	engineCMake := filepath.Join(path, "SplatPortEngine", "CMakeLists.txt")
 	licensesDir := filepath.Join(path, "LICENSES")
 
-	return fileExists(manifestDir) && fileExists(recompilerCMake) && fileExists(licensesDir)
+	return fileExists(manifestDir) && fileExists(engineCMake) && fileExists(licensesDir)
 }
 
 func fileExists(p string) bool {
@@ -88,12 +90,15 @@ func ExtractEmbeddedAssets(targetDir string) error {
 	if len(assetsZip) <= 1024 {
 		return fmt.Errorf("no embedded assets in builder")
 	}
+	return extractAssetsZip(assetsZip, targetDir)
+}
 
+func extractAssetsZip(assetsZip []byte, targetDir string) error {
 	hash := sha256.Sum256(assetsZip)
 	hashStr := hex.EncodeToString(hash[:])
 	hashFile := filepath.Join(targetDir, ".assets_hash")
 
-	// Check if already extracted and matching hash
+	// Fast path if already extracted and matching hash.
 	if currentHash, err := os.ReadFile(hashFile); err == nil {
 		if strings.TrimSpace(string(currentHash)) == hashStr && IsRepoRoot(targetDir) {
 			return nil
@@ -109,20 +114,31 @@ func ExtractEmbeddedAssets(targetDir string) error {
 		return fmt.Errorf("reading embedded zip archive: %w", err)
 	}
 
+	seenFiles := make(map[string]struct{}, len(zipReader.File))
+	managedRoots := make(map[string]struct{})
+
 	for _, f := range zipReader.File {
 		cleanName := filepath.Clean(f.Name)
-		if strings.HasPrefix(cleanName, "..") || filepath.IsAbs(cleanName) {
+		if cleanName == "." || strings.HasPrefix(cleanName, "..") || filepath.IsAbs(cleanName) {
 			continue
 		}
 
-		destPath := filepath.Join(targetDir, cleanName)
+		slashRel := filepath.ToSlash(cleanName)
+		if idx := strings.IndexByte(slashRel, '/'); idx > 0 {
+			managedRoots[slashRel[:idx]] = struct{}{}
+		} else if f.FileInfo().IsDir() && slashRel != "" {
+			managedRoots[slashRel] = struct{}{}
+		}
 
+		destPath := filepath.Join(targetDir, cleanName)
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(destPath, 0755); err != nil {
 				return fmt.Errorf("creating directory %s: %w", destPath, err)
 			}
 			continue
 		}
+
+		seenFiles[slashRel] = struct{}{}
 
 		if err := os.MkdirAll(filepath.Dir(destPath), 0755); err != nil {
 			return fmt.Errorf("creating parent directory for %s: %w", destPath, err)
@@ -132,39 +148,91 @@ func ExtractEmbeddedAssets(targetDir string) error {
 		if err != nil {
 			return fmt.Errorf("opening file inside zip: %w", err)
 		}
+		data, readErr := io.ReadAll(rc)
+		rc.Close()
+		if readErr != nil {
+			return fmt.Errorf("reading file %s inside zip: %w", cleanName, readErr)
+		}
 
 		mode := f.Mode()
 		if mode == 0 {
 			mode = 0644
 		}
-		// Ensure executability for Python helper tools
+		// Ensure executability for Python helper tools.
 		if strings.HasSuffix(cleanName, ".py") {
 			mode |= 0755
 		}
 
-		outFile, err := os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
-		if err != nil {
-			rc.Close()
-			return fmt.Errorf("creating destination file %s: %w", destPath, err)
+		// Preserve existing file mtime when contents are byte-identical so incremental
+		// CMake/Ninja/MSBuild builds do not recompile unchanged sources across releases.
+		if info, statErr := os.Lstat(destPath); statErr == nil && info.Mode().IsRegular() && info.Size() == int64(len(data)) {
+			if existing, err := os.ReadFile(destPath); err == nil && bytes.Equal(existing, data) {
+				if runtime.GOOS != "windows" && strings.HasSuffix(cleanName, ".py") && info.Mode().Perm()&0111 == 0 {
+					_ = os.Chmod(destPath, mode)
+				}
+				continue
+			}
 		}
 
-		_, copyErr := io.Copy(outFile, rc)
-		closeErr := outFile.Close()
-		rc.Close()
-
-		if copyErr != nil {
-			return fmt.Errorf("writing file %s: %w", destPath, copyErr)
-		}
-		if closeErr != nil {
-			return fmt.Errorf("closing file %s: %w", destPath, closeErr)
+		if err := os.WriteFile(destPath, data, mode); err != nil {
+			return fmt.Errorf("writing file %s: %w", destPath, err)
 		}
 		_ = os.Chmod(destPath, mode)
+	}
+
+	if err := pruneRemovedManagedFiles(targetDir, managedRoots, seenFiles); err != nil {
+		return fmt.Errorf("pruning removed assets: %w", err)
 	}
 
 	if err := os.WriteFile(hashFile, []byte(hashStr), 0644); err != nil {
 		return fmt.Errorf("writing assets hash: %w", err)
 	}
 
+	return nil
+}
+
+func pruneRemovedManagedFiles(targetDir string, managedRoots, seenFiles map[string]struct{}) error {
+	roots := make([]string, 0, len(managedRoots))
+	for root := range managedRoots {
+		roots = append(roots, root)
+	}
+	sort.Strings(roots)
+
+	for _, root := range roots {
+		rootPath := filepath.Join(targetDir, root)
+		if _, err := os.Stat(rootPath); os.IsNotExist(err) {
+			continue
+		}
+		var dirs []string
+		err := filepath.WalkDir(rootPath, func(p string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				dirs = append(dirs, p)
+				return nil
+			}
+			rel, relErr := filepath.Rel(targetDir, p)
+			if relErr != nil {
+				return relErr
+			}
+			if _, ok := seenFiles[filepath.ToSlash(rel)]; !ok {
+				if rmErr := os.Remove(p); rmErr != nil && !os.IsNotExist(rmErr) {
+					return rmErr
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		// Remove empty directories bottom-up while preserving root itself if needed.
+		for i := len(dirs) - 1; i >= 0; i-- {
+			if entries, readErr := os.ReadDir(dirs[i]); readErr == nil && len(entries) == 0 {
+				_ = os.Remove(dirs[i])
+			}
+		}
+	}
 	return nil
 }
 

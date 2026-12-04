@@ -38,7 +38,7 @@ class ClientHashTests(unittest.TestCase):
     def setUp(self):
         self.dir = pathlib.Path(tempfile.mkdtemp(prefix="integrity-"))
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
-        self.root, self.text = make_install(self.dir, {"recompiler/a.cpp": b"int a;\nint b;\n", "scripts/x.py": b"print(1)\n"})
+        self.root, self.text = make_install(self.dir, {"SplatPortEngine/a.cpp": b"int a;\nint b;\n", "scripts/x.py": b"print(1)\n"})
 
     def test_a_clean_install_proves_the_release_hash(self):
         proof = integrity.attestation(str(self.root), tag="online-v0.1.3")
@@ -47,17 +47,17 @@ class ClientHashTests(unittest.TestCase):
         self.assertEqual(integrity.differing(str(self.root)), [])
 
     def test_line_endings_do_not_change_the_hash(self):
-        (self.root / "recompiler" / "a.cpp").write_bytes(b"int a;\r\nint b;\r\n")
+        (self.root / "SplatPortEngine" / "a.cpp").write_bytes(b"int a;\r\nint b;\r\n")
         self.assertEqual(integrity.attestation(str(self.root))["code"], integrity.release_hash(self.text))
 
     def test_an_edited_or_missing_file_changes_the_hash(self):
         good = integrity.release_hash(self.text)
-        (self.root / "recompiler" / "a.cpp").write_bytes(b"int a;\nint cheat;\n")
+        (self.root / "SplatPortEngine" / "a.cpp").write_bytes(b"int a;\nint cheat;\n")
         self.assertNotEqual(integrity.attestation(str(self.root))["code"], good)
-        self.assertEqual(integrity.differing(str(self.root)), ["recompiler/a.cpp"])
-        (self.root / "recompiler" / "a.cpp").unlink()
+        self.assertEqual(integrity.differing(str(self.root)), ["SplatPortEngine/a.cpp"])
+        (self.root / "SplatPortEngine" / "a.cpp").unlink()
         self.assertNotEqual(integrity.attestation(str(self.root))["code"], good)
-        self.assertIn("recompiler/a.cpp", integrity.differing(str(self.root)))
+        self.assertIn("SplatPortEngine/a.cpp", integrity.differing(str(self.root)))
 
     def test_tag_parsing(self):
         self.assertEqual(integrity.parse_tag_version("v0.1.5"), "0.1.5")
@@ -72,7 +72,7 @@ class ClientHashTests(unittest.TestCase):
         self.assertEqual(integrity.attestation(str(self.root))["code"], "")
 
     def test_what_is_covered(self):
-        for yes in ("recompiler/port/os/x.cpp", "scripts/integrity.py", "profiles/agmp-v288.json"):
+        for yes in ("SplatPortEngine/Runtime/src/Main.cpp", "scripts/integrity.py", "Manifest/Gambit_v288.manifest"):
             self.assertTrue(integrity.covered(yes), yes)
         for no in ("docs/x.md", "scripts/tests/t.py", "scripts/integrity-manifest.txt", "scripts/server.txt",
                    "tools/nexlab/social.py", "tools/boss/make_vssetting.py", "VERSION", "scripts/__pycache__/x.pyc"):

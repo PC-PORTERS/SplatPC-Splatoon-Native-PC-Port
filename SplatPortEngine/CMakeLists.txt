@@ -35,6 +35,7 @@ set(SPLATPORT_MANIFEST "" CACHE FILEPATH "Optional explicit manifest path overri
 set(SPLATPORT_MANIFEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Manifest" CACHE PATH "Directory containing *.manifest files")
 set(SPLATPORT_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated/Gambit" CACHE PATH "Directory containing generated Gambit C++")
 set(SPLATPORT_TITLE_METADATA "" CACHE FILEPATH "Optional meta.xml override for console region profile")
+set(SPLATPORT_APP_VERSION "" CACHE STRING "Client release version injected from release tag")
 set(SPLATPORT_BUILD_VERSION "" CACHE STRING "Build version string displayed in the window title")
 
 include(cmake/CompilerOptions.cmake)

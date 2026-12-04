@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -28,10 +26,14 @@ const (
 // runPrepare builds the port without a window, for the launcher's setup
 // screen: it prints progress lines as it goes and returns the exit code.
 func runPrepare(repoRoot string, standalone bool, gamePath string) int {
-	return runPrepareWithOptions(repoRoot, standalone, gamePath, false, false)
+	return runPrepareWithOverlays(repoRoot, standalone, gamePath, nil, false, false)
 }
 
 func runPrepareWithOptions(repoRoot string, standalone bool, gamePath string, autoDeps, cleanupDeps bool) int {
+	return runPrepareWithOverlays(repoRoot, standalone, gamePath, nil, autoDeps, cleanupDeps)
+}
+
+func runPrepareWithOverlays(repoRoot string, standalone bool, gamePath string, overlayPaths []string, autoDeps, cleanupDeps bool) int {
 	fmt.Println("progress 0.00 Checking your copy of the game")
 	if gamePath == "" {
 		fmt.Fprintln(os.Stderr, "No game folder given; pass --game <path>.")
@@ -42,11 +44,29 @@ func runPrepareWithOptions(repoRoot string, standalone bool, gamePath string, au
 		fmt.Fprintln(os.Stderr, info.ErrorMessage)
 		return exitUnsupportedROM
 	}
+
+	var overlays []roms.RomLayer
+	effectiveDumpPath := gamePath
+	for _, p := range overlayPaths {
+		if p == "" {
+			continue
+		}
+		layer, err := roms.NewLayerFromPath(p)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Invalid update/overlay folder: %v\n", err)
+			return exitUnsupportedROM
+		}
+		if layer.IsV288 && layer.HasRPX {
+			effectiveDumpPath = layer.Path
+		}
+		overlays = append(overlays, layer)
+	}
+
 	// The build matches code/Gambit.rpx against the sealed manifests too; do
 	// it here so a wrong copy fails the setup with a clear exit code instead
 	// of hours into the build.
-	if out, err := selectManifest(repoRoot, gamePath); err != nil && !errors.Is(err, exec.ErrNotFound) {
-		fmt.Fprintf(os.Stderr, "Unsupported game version:\n%s\n", out)
+	if _, err := roms.SelectManifest(filepath.Join(repoRoot, "Manifest"), filepath.Join(effectiveDumpPath, "code", "Gambit.rpx")); err != nil {
+		fmt.Fprintf(os.Stderr, "Unsupported game version:\n%v\n", err)
 		return exitUnsupportedROM
 	}
 
@@ -79,9 +99,10 @@ func runPrepareWithOptions(repoRoot string, standalone bool, gamePath string, au
 	// A rebuild keeps what the player set in the launcher: settings.ini is
 	// rewritten from the configuration below, so start from the current file.
 	_ = settings.LoadSettingsIni(filepath.Join(cfg.OutputDir, "settings.ini"), &cfg)
+	_ = settings.LoadAtmosphereIni(cfg.OutputDir, &cfg)
 
 	exit := exitSetupFailed
-	engine.RunBuild(context.Background(), repoRoot, cfg, nil, engine.BuildCallbacks{
+	engine.RunBuild(context.Background(), repoRoot, cfg, overlays, engine.BuildCallbacks{
 		OnProgress: func(step engine.StepInfo) {
 			fmt.Printf("progress %.2f %s - %s\n", step.Progress, step.Title, step.Description)
 		},
@@ -109,6 +130,7 @@ func runPlay(repoRoot string, standalone bool) int {
 	cfg := settings.DefaultConfiguration(repoRoot)
 	cfg.OutputDir = settings.OutputDirFor(repoRoot, standalone)
 	_ = settings.LoadSettingsIni(filepath.Join(cfg.OutputDir, "settings.ini"), &cfg)
+	_ = settings.LoadAtmosphereIni(cfg.OutputDir, &cfg)
 
 	exeName := "Splatoon"
 	if runtime.GOOS == "windows" {
@@ -202,17 +224,4 @@ func runCleanupDeps(repoRoot string, standalone bool) int {
 	}
 	fmt.Printf("Freed %s.\n", engine.FormatBytes(freed))
 	return 0
-}
-
-// selectManifest asks plt_resolver.py which manifest describes the dump's
-// code/Gambit.rpx, the same call the build makes in its first step.
-func selectManifest(repoRoot, gamePath string) ([]byte, error) {
-	python, _, ok := prereq.FindPython()
-	if !ok {
-		return nil, exec.ErrNotFound
-	}
-	cmd := python.Command(context.Background(), filepath.Join(repoRoot, "recompiler", "tools", "plt_resolver.py"),
-		"select", "--rpx", filepath.Join(gamePath, "code", "Gambit.rpx"),
-		"--manifest-dir", filepath.Join(repoRoot, "Manifest"))
-	return cmd.CombinedOutput()
 }

@@ -84,12 +84,12 @@ func RunChecks() CheckReport {
 	checkCMake(&cmakeItem, toolsRoot)
 	report.Items = append(report.Items, cmakeItem)
 
-	// 2. Python 3
+	// 2. Python 3 (optional: only used for Real-ESRGAN HD texture upscaling)
 	pyItem := CheckItem{
 		ID:           "python3",
-		Name:         "Python 3 (>= 3.12)",
+		Name:         "Python 3 (>= 3.12, optional)",
 		Category:     "Tool",
-		Required:     true,
+		Required:     false,
 		Downloadable: true,
 	}
 	if python, versionLine, ok := FindPython(); ok {
@@ -97,7 +97,7 @@ func RunChecks() CheckReport {
 		v := parseVersion(versionLine)
 		pyItem.Version = v
 		if isVersionOlder(v, "3.12") {
-			pyItem.ErrorMsg = fmt.Sprintf("Python %s is too old (>= 3.12 required for tar filters)", v)
+			pyItem.ErrorMsg = fmt.Sprintf("Python %s is older than 3.12 (optional; >= 3.12 recommended for HD texture upscaling)", v)
 		} else {
 			pyItem.Found = true
 			if isUnderDir(python[0], toolsRoot) {
@@ -106,7 +106,7 @@ func RunChecks() CheckReport {
 			}
 		}
 	} else {
-		pyItem.ErrorMsg = "Python 3 is not installed or not in PATH (python3, python and py -3 were tried)"
+		pyItem.ErrorMsg = "Optional (only needed for HD texture upscaling)"
 	}
 	report.Items = append(report.Items, pyItem)
 
@@ -224,7 +224,7 @@ func RunChecks() CheckReport {
 		if fileExists("/usr/include/X11/Xlib.h") || fileExists("/usr/include/wayland-client.h") {
 			displayItem.Found = true
 		} else {
-			displayItem.ErrorMsg = "Missing X11/Wayland headers; SDL2 may build without a window backend"
+			displayItem.ErrorMsg = "Missing X11/Wayland headers; SDL3 may build without a window backend"
 		}
 		report.Items = append(report.Items, displayItem)
 	}
@@ -383,22 +383,27 @@ func setCompilerFound(item *CheckItem, path, cmdName string, userspace bool) {
 	}
 }
 
-// HasSystemVulkan reports whether Vulkan headers are available from the OS or VULKAN_SDK.
+// HasSystemVulkan reports whether a CMake VulkanHeaders config package is
+// available from the OS or VULKAN_SDK (matching find_package(VulkanHeaders CONFIG)).
 func HasSystemVulkan() bool {
 	if runtime.GOOS == "windows" || UserspaceOnly() {
 		return false
 	}
-	if os.Getenv("VULKAN_SDK") != "" {
-		return true
-	}
-	if pkgConfigExists("vulkan") || pkgConfigExists("VulkanHeaders") {
-		return true
+	if sdk := os.Getenv("VULKAN_SDK"); sdk != "" {
+		for _, sub := range []string{
+			filepath.Join(sdk, "share", "cmake", "VulkanHeaders", "VulkanHeadersConfig.cmake"),
+			filepath.Join(sdk, "lib", "cmake", "VulkanHeaders", "VulkanHeadersConfig.cmake"),
+		} {
+			if fileExists(sub) {
+				return true
+			}
+		}
 	}
 	paths := []string{
-		"/usr/include/vulkan/vulkan.h",
-		"/usr/local/include/vulkan/vulkan.h",
 		"/usr/share/cmake/VulkanHeaders/VulkanHeadersConfig.cmake",
 		"/usr/lib/cmake/VulkanHeaders/VulkanHeadersConfig.cmake",
+		"/usr/local/share/cmake/VulkanHeaders/VulkanHeadersConfig.cmake",
+		"/usr/local/lib/cmake/VulkanHeaders/VulkanHeadersConfig.cmake",
 	}
 	for _, p := range paths {
 		if fileExists(p) {
@@ -432,23 +437,18 @@ func checkVulkan(item *CheckItem) {
 		item.Version = "built by the Builder (userspace)"
 		return
 	}
-	if !UsingUserspaceCompiler() {
-		if os.Getenv("VULKAN_SDK") != "" {
+	if !UsingUserspaceCompiler() && HasSystemVulkan() {
+		if sdk := os.Getenv("VULKAN_SDK"); sdk != "" {
 			item.Found = true
-			item.Path = os.Getenv("VULKAN_SDK")
+			item.Path = sdk
 			item.Version = "SDK"
 			return
 		}
-		if pkgConfigExists("vulkan") || pkgConfigExists("VulkanHeaders") {
-			item.Found = true
-			item.Version = "System Headers"
-			return
-		}
 		paths := []string{
-			"/usr/include/vulkan/vulkan.h",
-			"/usr/local/include/vulkan/vulkan.h",
 			"/usr/share/cmake/VulkanHeaders/VulkanHeadersConfig.cmake",
 			"/usr/lib/cmake/VulkanHeaders/VulkanHeadersConfig.cmake",
+			"/usr/local/share/cmake/VulkanHeaders/VulkanHeadersConfig.cmake",
+			"/usr/local/lib/cmake/VulkanHeaders/VulkanHeadersConfig.cmake",
 		}
 		for _, p := range paths {
 			if fileExists(p) {

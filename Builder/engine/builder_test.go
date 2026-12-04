@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -127,5 +129,51 @@ func TestVersionDefines(t *testing.T) {
 	}
 	if got, want := versionDefines(" v1.0.10 "), []string{"-DSPLATPORT_APP_VERSION=v1.0.10", "-DSPLATPORT_BUILD_VERSION=v1.0.10"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("release tag: got %v, want %v", got, want)
+	}
+}
+
+func TestEngineBaseDefinesUsesSDL3AndVulkanBackend(t *testing.T) {
+	depsDir := t.TempDir()
+	sdlCfgDir := filepath.Join(depsDir, "sdl3-vulkan", "cmake")
+	glslangCfgDir := filepath.Join(depsDir, "glslang-vulkan", "lib", "cmake", "glslang")
+	writeDummy(t, filepath.Join(sdlCfgDir, "SDL3Config.cmake"))
+	writeDummy(t, filepath.Join(glslangCfgDir, "glslang-config.cmake"))
+
+	defines := strings.Join(engineBaseDefines(depsDir, "/volk/cmake", "/volk", bundledLibraries{
+		gameDefines: []string{"-DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui"},
+		prefixes:    []string{"/nlohmann"},
+	}), " ")
+	for _, want := range []string{
+		"-DSPLATPORT_RENDERER_BACKEND=Vulkan",
+		"-DSDL3_DIR=" + sdlCfgDir,
+		"-Dglslang_DIR=" + glslangCfgDir,
+		"-Dvolk_DIR=/volk/cmake",
+		"-DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui",
+	} {
+		if !strings.Contains(defines, want) {
+			t.Errorf("expected %q in engineBaseDefines: %s", want, defines)
+		}
+	}
+}
+
+func TestCopyBuiltModsCopiesSharedLibraries(t *testing.T) {
+	dir := t.TempDir()
+	srcMods := filepath.Join(dir, "src", "mods", buildConfig)
+	dstMods := filepath.Join(dir, "Game", "mods")
+	ext := ".so"
+	if runtime.GOOS == "windows" {
+		ext = ".dll"
+	}
+	writeDummy(t, filepath.Join(srcMods, "AtmosphereMod"+ext))
+	writeDummy(t, filepath.Join(srcMods, "AtmosphereMod.lib"))
+
+	if err := copyBuiltMods(filepath.Join(dir, "src", "mods"), dstMods, nil); err != nil {
+		t.Fatalf("copyBuiltMods failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dstMods, "AtmosphereMod"+ext)); err != nil {
+		t.Errorf("expected AtmosphereMod%s to be copied: %v", ext, err)
+	}
+	if _, err := os.Stat(filepath.Join(dstMods, "AtmosphereMod.lib")); !os.IsNotExist(err) {
+		t.Errorf("expected non-mod .lib file not to be copied")
 	}
 }
