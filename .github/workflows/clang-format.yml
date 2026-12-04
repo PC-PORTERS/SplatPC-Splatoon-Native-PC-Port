@@ -1,0 +1,32 @@
+name: Clang-Format
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: ['**']
+
+jobs:
+  check-format:
+    name: Check C/C++ formatting
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format
+          clang-format --version
+
+      - name: Check formatting (dry-run)
+        run: |
+          FILES=$(git ls-files '*.c' '*.cpp' '*.cc' '*.cxx' '*.h' '*.hpp' '*.inl' | grep -v -E '^(SplatPortEngine/External/|build/|Game/)' || true)
+          if [ -z "$FILES" ]; then
+            echo "No C/C++ files to check."
+            exit 0
+          fi
+          echo "$FILES"
+          echo "$FILES" | xargs clang-format --dry-run --Werror

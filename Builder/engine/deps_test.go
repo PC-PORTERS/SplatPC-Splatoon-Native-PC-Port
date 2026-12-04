@@ -48,7 +48,7 @@ func TestVolkUsesTheBundledVulkanHeaders(t *testing.T) {
 
 func TestSDL3AndGlslangProfilesAreStaticAndVulkanOnly(t *testing.T) {
 	sdlOpts := strings.Join(sdl3Dependency.options, " ")
-	for _, want := range []string{"-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_OPENGL=OFF", "-DSDL_VULKAN=ON", "-DSDL_WAYLAND=OFF", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"} {
+	for _, want := range []string{"-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_OPENGL=OFF", "-DSDL_VULKAN=ON", "-DSDL_WAYLAND=OFF", "-DSDL_UNIX_CONSOLE_BUILD=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"} {
 		if !strings.Contains(sdlOpts, want) {
 			t.Errorf("expected %s in SDL3 options: %s", want, sdlOpts)
 		}
