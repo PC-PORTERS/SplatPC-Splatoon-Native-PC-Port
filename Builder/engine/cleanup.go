@@ -33,6 +33,12 @@ func dependencyPaths(repoRoot string) []string {
 		filepath.Join(buildDir, "deps-build"),
 		filepath.Join(buildDir, "cache"),
 		filepath.Join(buildDir, "imgui-source"),
+		filepath.Join(buildDir, "miniaudio-source"),
+		filepath.Join(buildDir, "catch2-source"),
+		filepath.Join(buildDir, "sdl3-vulkan-source"),
+		filepath.Join(buildDir, "sdl3-vulkan-build"),
+		filepath.Join(buildDir, "glslang-vulkan-source"),
+		filepath.Join(buildDir, "glslang-vulkan-build"),
 		filepath.Join(buildDir, "volk-source"),
 		filepath.Join(buildDir, "volk-build"),
 		filepath.Join(buildDir, "vulkan-headers-source"),
@@ -41,6 +47,7 @@ func dependencyPaths(repoRoot string) []string {
 		filepath.Join(buildDir, "zlib-build"),
 		filepath.Join(buildDir, "curl-source"),
 		filepath.Join(buildDir, "curl-build"),
+		// Legacy pre-rewrite third_party locations, cleaned if left over
 		filepath.Join(repoRoot, "recompiler", "third_party", "nlohmann"),
 		filepath.Join(repoRoot, "recompiler", "third_party", "miniaudio.h"),
 	}
@@ -49,6 +56,7 @@ func dependencyPaths(repoRoot string) []string {
 func buildArtifactPaths(repoRoot string) []string {
 	buildDir := filepath.Join(repoRoot, "build")
 	return []string{
+		filepath.Join(buildDir, "splatport"),
 		filepath.Join(buildDir, "rebrewu"),
 		filepath.Join(buildDir, "game"),
 		filepath.Join(buildDir, "port"),

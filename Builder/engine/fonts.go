@@ -95,7 +95,7 @@ func PrepareWiiUResourcesContext(ctx context.Context, gameFolder, repoRoot, cach
 		}
 
 		// Copy to game folder
-		if err := copySingleFile(destFile, filepath.Join(fontDest, name)); err != nil {
+		if _, err := copyFileIfDifferent(destFile, filepath.Join(fontDest, name)); err != nil {
 			return err
 		}
 	}
@@ -105,7 +105,7 @@ func PrepareWiiUResourcesContext(ctx context.Context, gameFolder, repoRoot, cach
 	licenseDestDir := filepath.Join(gameFolder, "licenses")
 	_ = os.MkdirAll(licenseDestDir, 0755)
 	if _, err := os.Stat(licenseSrc); err == nil {
-		_ = copySingleFile(licenseSrc, filepath.Join(licenseDestDir, "cemu-shared-fonts-OFL-1.1.txt"))
+		_, _ = copyFileIfDifferent(licenseSrc, filepath.Join(licenseDestDir, "cemu-shared-fonts-OFL-1.1.txt"))
 	}
 
 	log("Replacement fonts and Wii U folder structure ready.")

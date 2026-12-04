@@ -1,6 +1,7 @@
 include_guard(GLOBAL)
 
 option(SPLATPORT_NATIVE_MARCH "Optimize Release builds for host CPU (-march=native)" ON)
+set(SPLATPORT_MSVC_JOBS "" CACHE STRING "Optional /MP process limit per MSVC target")
 
 function(SplatPortSetCompilerOptions Target)
     set_target_properties(${Target} PROPERTIES
@@ -11,12 +12,24 @@ function(SplatPortSetCompilerOptions Target)
     )
 
     if(MSVC)
+        set(_splatport_mp_flag "/MP")
+        if(DEFINED SPLATPORT_MSVC_JOBS AND NOT "${SPLATPORT_MSVC_JOBS}" STREQUAL "")
+            if(SPLATPORT_MSVC_JOBS LESS 2)
+                set(_splatport_mp_flag "")
+            else()
+                set(_splatport_mp_flag "/MP${SPLATPORT_MSVC_JOBS}")
+            endif()
+        endif()
+        set(_splatport_warn_flag "/W4")
+        if(Target STREQUAL "SplatPortGambit")
+            set(_splatport_warn_flag "/W0")
+        endif()
         target_compile_options(${Target} PRIVATE
-            /W4
+            ${_splatport_warn_flag}
             /permissive-
             /Zc:__cplusplus
             /utf-8
-            /MP
+            ${_splatport_mp_flag}
             $<$<CONFIG:Debug>:/Od>
             $<$<CONFIG:Debug>:/Zi>
             $<$<CONFIG:Release>:/O2>

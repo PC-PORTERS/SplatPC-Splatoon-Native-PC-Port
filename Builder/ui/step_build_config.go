@@ -83,7 +83,7 @@ func (v *StepBuildConfigView) initUI() {
 			widget.NewLabelWithStyle("Removes previous build/ directory to recompile every module from scratch.", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
 			widget.NewSeparator(),
 			v.cleanupDepsCheck,
-			widget.NewLabelWithStyle("Automatically deletes downloaded userspace tools, dependency sources, and temporary build files once the game is ready.", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
+			widget.NewLabelWithStyle("Automatically deletes downloaded userspace tools, dependency sources, and temporary build files once the game is ready. Keeping the build cache lets future releases skip recompiling unchanged game code.", fyne.TextAlignLeading, fyne.TextStyle{Italic: true}),
 		),
 	)
 

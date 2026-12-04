@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestInstalledDirNeedsTheReleaseStamp(t *testing.T) {
@@ -37,8 +38,42 @@ func TestVolkUsesTheBundledVulkanHeaders(t *testing.T) {
 	if !strings.Contains(options, `-DVULKAN_HEADERS_INSTALL_DIR=C:\deps\vulkan-headers`) {
 		t.Errorf("expected volk to be pointed at the Vulkan headers, got %s", options)
 	}
+	if !strings.Contains(options, `-DCMAKE_POSITION_INDEPENDENT_CODE=ON`) {
+		t.Errorf("expected PIC enabled for volk so shared mods can link it, got %s", options)
+	}
 	if strings.Contains(strings.Join(volkDependency("").options, " "), "VULKAN_HEADERS") {
 		t.Errorf("expected no Vulkan headers option without bundled headers")
+	}
+}
+
+func TestSDL3AndGlslangProfilesAreStaticAndVulkanOnly(t *testing.T) {
+	sdlOpts := strings.Join(sdl3Dependency.options, " ")
+	for _, want := range []string{"-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_OPENGL=OFF", "-DSDL_VULKAN=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"} {
+		if !strings.Contains(sdlOpts, want) {
+			t.Errorf("expected %s in SDL3 options: %s", want, sdlOpts)
+		}
+	}
+	glslangOpts := strings.Join(glslangDependency.options, " ")
+	for _, want := range []string{"-DBUILD_SHARED_LIBS=OFF", "-DGLSLANG_ENABLE_INSTALL=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"} {
+		if !strings.Contains(glslangOpts, want) {
+			t.Errorf("expected %s in glslang options: %s", want, glslangOpts)
+		}
+	}
+}
+
+func TestWriteNlohmannConfig(t *testing.T) {
+	dir := t.TempDir()
+	prefix := filepath.Join(dir, "nlohmann_json")
+	cfgDir, err := writeNlohmannConfig(prefix)
+	if err != nil {
+		t.Fatalf("writeNlohmannConfig failed: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(cfgDir, "nlohmann_jsonConfig.cmake"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "nlohmann_json::nlohmann_json") {
+		t.Errorf("expected nlohmann_json::nlohmann_json target in config:\n%s", string(data))
 	}
 }
 
@@ -112,5 +147,29 @@ func TestBuildLogWritesTheFile(t *testing.T) {
 	}
 	if strings.TrimSpace(string(data)) != "=== Step 5/8 ===" || len(shown) != 1 {
 		t.Errorf("expected the line in the file and the UI, got %q and %v", data, shown)
+	}
+}
+
+func TestWriteNlohmannConfigPreservesMtime(t *testing.T) {
+	prefix := t.TempDir()
+	cfgDir, err := writeNlohmannConfig(prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(cfgDir, "nlohmann_jsonConfig.cmake")
+	oldTime := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(cfgPath, oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := writeNlohmannConfig(prefix); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Truncate(time.Second).Equal(oldTime) {
+		t.Errorf("expected nlohmann_jsonConfig.cmake mtime to be preserved: got %v, want %v", info.ModTime(), oldTime)
 	}
 }
