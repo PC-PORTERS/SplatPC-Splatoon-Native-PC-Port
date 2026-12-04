@@ -169,6 +169,7 @@ var (
 			"-DSDL_RENDER_D3D=OFF", "-DSDL_RENDER_D3D11=OFF", "-DSDL_RENDER_D3D12=OFF",
 			"-DSDL_RENDER_GPU=OFF", "-DSDL_RENDER_METAL=OFF", "-DSDL_RENDER_VULKAN=OFF",
 			"-DSDL_GPU=OFF", "-DSDL_DISABLE_INSTALL_DOCS=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+			"-DSDL_WAYLAND=OFF",
 		},
 		installed: []string{"SDL3Config.cmake", "sdl3-config.cmake"},
 	}
@@ -200,13 +201,61 @@ var (
 	curlDependency = curlDependencyFor(runtime.GOOS)
 )
 
+// vulkanOnlyMarkers proves the audited static Vulkan-only profile was built.
+// SplatPortEngine/cmake/Dependencies.cmake looks for SDL3VulkanOnly.cmake
+// next to the SDL3 package config to enable the OpenGL stubs.
+var vulkanOnlyMarkers = map[string]string{
+	"sdl3-vulkan":    "SDL3VulkanOnly.cmake",
+	"glslang-vulkan": "GlslangVulkanOnly.cmake",
+}
+
+func ensureVulkanOnlyMarker(prefix, configDir, marker string) {
+	if configDir == "" || marker == "" {
+		return
+	}
+	path := filepath.Join(configDir, marker)
+	if _, err := os.Stat(path); err == nil {
+		return
+	}
+	_ = os.MkdirAll(configDir, 0755)
+	_ = os.WriteFile(path, []byte("# Audited static Vulkan-only profile.\n"), 0644)
+}
+
 func installGraphicsDependencies(b dependencyBuilder) error {
-	if _, err := b.install(sdl3Dependency); err != nil {
+	// Prefixes installed before the Vulkan-only markers existed (notably SDL
+	// built with Wayland ON) are rebuilt once with the current profile.
+	for _, dep := range []sourceDependency{sdl3Dependency, glslangDependency} {
+		prefix := b.prefix(dep)
+		if _, err := os.Stat(prefix); err != nil {
+			continue
+		}
+		if _, ok := findConfigDir(prefix, dep.installed...); !ok {
+			continue
+		}
+		marker := vulkanOnlyMarkers[dep.name]
+		found := false
+		_ = filepath.WalkDir(prefix, func(path string, entry os.DirEntry, err error) error {
+			if err == nil && !entry.IsDir() && entry.Name() == marker {
+				found = true
+			}
+			return nil
+		})
+		if !found {
+			b.log("Rebuilding %s with the current Vulkan-only profile...", dep.name)
+			_ = os.RemoveAll(prefix)
+			_ = os.RemoveAll(filepath.Join(b.buildDir, dep.name+"-build"))
+		}
+	}
+	sdlDir, err := b.install(sdl3Dependency)
+	if err != nil {
 		return err
 	}
-	if _, err := b.install(glslangDependency); err != nil {
+	ensureVulkanOnlyMarker(b.prefix(sdl3Dependency), sdlDir, vulkanOnlyMarkers[sdl3Dependency.name])
+	glslangDir, err := b.install(glslangDependency)
+	if err != nil {
 		return err
 	}
+	ensureVulkanOnlyMarker(b.prefix(glslangDependency), glslangDir, vulkanOnlyMarkers[glslangDependency.name])
 	return nil
 }
 
