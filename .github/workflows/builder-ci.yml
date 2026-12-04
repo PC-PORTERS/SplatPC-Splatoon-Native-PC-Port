@@ -225,7 +225,7 @@ jobs:
           .\Builder\splatpc-builder-cli.exe --build-runtime
           if ($LASTEXITCODE -ne 0) { throw "--build-runtime failed" }
 
-          .\build\splatport\bin\Release\SplatPortRecompiler.exe manifest verify --manifest Manifest/Gambit_v16.manifest
+          .\build\splatport\bin\SplatPortRecompiler.exe manifest verify --manifest Manifest/Gambit_v16.manifest
           if ($LASTEXITCODE -ne 0) { throw "Manifest verify failed" }
           & "$env:SPLATPC_TOOLS_DIR\cmake\bin\ctest.exe" --test-dir build/splatport -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw "CTest failed" }
