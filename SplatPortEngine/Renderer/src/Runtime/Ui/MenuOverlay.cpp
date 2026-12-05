@@ -74,8 +74,8 @@ void BuildSettingsMenuWindow(OverlayState& S) {
     const ImGuiViewport* Viewport = ImGui::GetMainViewport();
     const ImVec2 Center(Viewport->WorkPos.x + Viewport->WorkSize.x * 0.5f,
                         Viewport->WorkPos.y + Viewport->WorkSize.y * 0.5f);
-    ImGui::SetNextWindowPos(Center, ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(560.0f, 640.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(Center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(560.0f, 640.0f), ImGuiCond_Always);
 
     std::vector<ExtensionPage> Tabs, Mods;
     std::string ReqTab, TogTab, GameTitle;
@@ -112,7 +112,7 @@ void BuildSettingsMenuWindow(OverlayState& S) {
 
     bool Open = true;
     const std::string Title = GameTitle + " Settings###settings";
-    if (!ImGui::Begin(Title.c_str(), &Open)) {
+    if (!ImGui::Begin(Title.c_str(), &Open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize)) {
         ImGui::End();
         return;
     }
