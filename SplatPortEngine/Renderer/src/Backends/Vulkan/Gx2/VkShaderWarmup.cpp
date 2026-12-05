@@ -5,6 +5,7 @@
 #include "Utils.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
+#include "Backends/Vulkan/VkShader.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -27,6 +28,8 @@ std::unordered_set<uint64_t> SeenPipelines;
 std::vector<WarmPipeRec> PendingPipelines;
 std::atomic<bool> HasPending{false};
 bool Started{false};
+std::thread WarmThread;
+uint32_t PendingWrites{0};
 
 static std::string WarmFilePath() {
     const std::string Dir = TranslationCacheDir();
@@ -51,7 +54,17 @@ static void AppendRecord(uint32_t Tag, const void* Data, uint32_t Size) {
     const uint32_t Header[2] = {Tag, Size};
     std::fwrite(Header, 4, 2, WarmFile);
     std::fwrite(Data, 1, Size, WarmFile);
-    std::fflush(WarmFile);
+    if (++PendingWrites >= 64u) {
+        std::fflush(WarmFile);
+        PendingWrites = 0u;
+    }
+}
+
+static void FlushRecords() {
+    if (WarmFile && PendingWrites) {
+        std::fflush(WarmFile);
+        PendingWrites = 0u;
+    }
 }
 } // namespace WarmDetail
 
@@ -120,13 +133,11 @@ void WarmPoll() {
     for (const auto& Spec : Ready) EnqueueWarmPipeline(Spec);
 }
 
-void WarmStart(void (*Progress)(double)) {
-    if (WarmDetail::Started) return;
-    WarmDetail::Started = true;
+static bool ParseWarmFile(std::vector<WarmDetail::WarmProgRec>& OutPrograms) {
+    OutPrograms.clear();
     const std::string Path = WarmDetail::WarmFilePath();
-    if (Path.empty()) return;
+    if (Path.empty()) return false;
 
-    std::vector<WarmDetail::WarmProgRec> Programs;
     std::unordered_set<uint64_t> SeenKeys;
     bool ValidFile = false;
     if (std::FILE* F = std::fopen(Path.c_str(), "rb")) {
@@ -140,7 +151,7 @@ void WarmStart(void (*Progress)(double)) {
                     WarmDetail::WarmProgRec Rec{};
                     if (std::fread(&Rec, 1, sizeof(Rec), F) == sizeof(Rec) && SeenKeys.insert(Rec.Key).second) {
                         WarmDetail::SeenPrograms.insert(Rec.Key);
-                        Programs.push_back(Rec);
+                        OutPrograms.push_back(Rec);
                     }
                 } else if (RecHdr[0] == WarmDetail::TagPipeline && RecHdr[1] == sizeof(WarmDetail::WarmPipeRec)) {
                     WarmDetail::WarmPipeRec Rec{};
@@ -155,44 +166,12 @@ void WarmStart(void (*Progress)(double)) {
         std::fclose(F);
     }
     WarmDetail::HasPending.store(!WarmDetail::PendingPipelines.empty(), std::memory_order_release);
+    return ValidFile;
+}
 
-    if (!Programs.empty()) {
-        std::atomic<size_t> Next{0}, Done{0};
-        const unsigned Workers = std::clamp(std::thread::hardware_concurrency(), 2u, 12u);
-        std::vector<std::thread> Pool;
-        for (unsigned W = 0; W < Workers; ++W) {
-            Pool.emplace_back([&] {
-                for (size_t I; (I = Next.fetch_add(1, std::memory_order_relaxed)) < Programs.size();) {
-                    const auto& P = Programs[I];
-                    std::string Vs, Ps;
-                    std::array<R700TranslationInfo, 2> Info{};
-                    if (LoadTranslation(P.Key, Vs, Ps, Info)) {
-                        std::lock_guard Lock(WarmDetail::WarmMutex);
-                        if (!FindCachedProgram(P.Key)) {
-                            bool Reused = false;
-                            if (Program* Prog =
-                                    LinkProgram(Vs.c_str(), Ps.c_str(), Info, P.Rect, P.Points, false, Reused, true)) {
-                                if (!Prog->WarmKey) Prog->WarmKey = P.Key;
-                                StoreCachedProgram(P.Key, Prog);
-                            }
-                        }
-                    }
-                    Done.fetch_add(1, std::memory_order_relaxed);
-                }
-            });
-        }
-        // Progress invokes Vulkan splash presentation, which must run only on this owner thread.
-        while (Done.load(std::memory_order_relaxed) < Programs.size()) {
-            WarmPoll();
-            if (Progress) Progress(double(Done.load(std::memory_order_relaxed)) / double(Programs.size()));
-            std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        }
-        for (auto& T : Pool) T.join();
-        WarmPoll();
-        Utils::TraceLog(Utils::LogLevel::Info, "warm", "Warmed %zu programs and queued %zu pipelines\n",
-                        Programs.size(), WarmDetail::SeenPipelines.size());
-    }
-
+static void OpenWarmFileForAppend(bool ValidFile) {
+    const std::string Path = WarmDetail::WarmFilePath();
+    if (Path.empty()) return;
     if (ValidFile) {
         WarmDetail::WarmFile = std::fopen(Path.c_str(), "ab");
     } else if (std::FILE* F = std::fopen(Path.c_str(), "wb")) {
@@ -202,8 +181,78 @@ void WarmStart(void (*Progress)(double)) {
     }
 }
 
+static void LinkProgramList(std::vector<WarmDetail::WarmProgRec> Programs, std::atomic<size_t>* Done) {
+    const unsigned Workers = std::clamp(std::thread::hardware_concurrency(), 2u, 12u);
+    std::atomic<size_t> Next{0};
+    std::vector<std::thread> Pool;
+    for (unsigned W = 0; W < Workers; ++W) {
+        Pool.emplace_back([&] {
+            for (size_t I; (I = Next.fetch_add(1, std::memory_order_relaxed)) < Programs.size();) {
+                const auto& P = Programs[I];
+                std::string Vs, Ps;
+                std::array<R700TranslationInfo, 2> Info{};
+                if (LoadTranslation(P.Key, Vs, Ps, Info) && !FindCachedProgram(P.Key)) {
+                    bool Reused = false;
+                    if (Program* Prog =
+                            LinkProgram(Vs.c_str(), Ps.c_str(), Info, P.Rect, P.Points, false, Reused, true)) {
+                        if (!Prog->WarmKey) Prog->WarmKey = P.Key;
+                        StoreCachedProgram(P.Key, Prog);
+                    }
+                }
+                if (Done) Done->fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+    for (auto& T : Pool) T.join();
+}
+
+void WarmStart(void (*Progress)(double)) {
+    {
+        std::lock_guard Lock(WarmDetail::WarmMutex);
+        if (WarmDetail::Started) return;
+        WarmDetail::Started = true;
+    }
+    // First-frame call from the render thread: parse quickly, then warm the cached programs on a background
+    // thread so the game starts rendering immediately. WarmPoll (called each presented frame) promotes the
+    // ready programs to pipelines as they complete.
+    if (Progress == nullptr) {
+        std::vector<WarmDetail::WarmProgRec> Programs;
+        const bool ValidFile = ParseWarmFile(Programs);
+        OpenWarmFileForAppend(ValidFile);
+        if (Programs.empty()) return;
+        WarmDetail::WarmThread = std::thread([Programs = std::move(Programs)]() mutable {
+            (void)::SplatPortEngine::Renderer::Vulkan::GetPipelineCache();
+            LinkProgramList(std::move(Programs), nullptr);
+        });
+        return;
+    }
+
+    std::vector<WarmDetail::WarmProgRec> Programs;
+    const bool ValidFile = ParseWarmFile(Programs);
+    if (!Programs.empty()) {
+        const size_t Total = Programs.size();
+        std::atomic<size_t> Done{0};
+        std::thread Linker(
+            [Programs = std::move(Programs), &Done]() mutable { LinkProgramList(std::move(Programs), &Done); });
+        // Progress invokes Vulkan splash presentation, which must run only on this owner thread.
+        while (Done.load(std::memory_order_relaxed) < Total) {
+            WarmPoll();
+            Progress(double(Done.load(std::memory_order_relaxed)) / double(Total));
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        Linker.join();
+        WarmPoll();
+        Utils::TraceLog(Utils::LogLevel::Info, "warm", "Warmed %zu programs and queued %zu pipelines\n", Total,
+                        WarmDetail::SeenPipelines.size());
+    }
+
+    OpenWarmFileForAppend(ValidFile);
+}
+
 void ShutdownWarmup() {
+    if (WarmDetail::WarmThread.joinable()) WarmDetail::WarmThread.join();
     std::lock_guard Lock(WarmDetail::WarmMutex);
+    WarmDetail::FlushRecords();
     WarmDetail::PendingPipelines.clear();
     WarmDetail::SeenPrograms.clear();
     WarmDetail::SeenPipelines.clear();

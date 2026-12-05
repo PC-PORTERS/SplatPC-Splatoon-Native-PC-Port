@@ -15,6 +15,7 @@ inline constexpr uint32_t CacheRevision = 2u;
 inline constexpr uint64_t MagicHeader = (0x52425350ull << 32) | CacheRevision; // "RBSP" | revision
 
 std::string GlobalCacheDir;
+std::string SpirvDir;
 std::atomic<uint64_t> CompileCount{0};
 std::atomic<uint64_t> DiskHitCount{0};
 
@@ -39,39 +40,48 @@ std::string SpirvDiskPath(const ShaderModuleKey& Key) {
     char Name[64];
     std::snprintf(Name, sizeof(Name), "%016llx%016llx.spv", static_cast<unsigned long long>(Key.A),
                   static_cast<unsigned long long>(Key.B));
-    return (std::filesystem::path(GlobalCacheDir) / "spirv" / Name).string();
+    std::string Path;
+    Path.reserve(SpirvDir.size() + 1u + sizeof(Name));
+    Path += SpirvDir;
+    Path += '/';
+    Path += Name;
+    return Path;
 }
 
 bool LoadSpirvFromDisk(const std::string& Path, size_t SourceSize, std::vector<uint32_t>& OutSpirv) {
-    std::ifstream File(Path, std::ios::binary | std::ios::ate);
+    std::FILE* File = std::fopen(Path.c_str(), "rb");
     if (!File) return false;
-    const auto Bytes = File.tellg();
-    File.seekg(0, std::ios::beg);
-    uint64_t Header[2]{};
-    if (!File.read(reinterpret_cast<char*>(Header), sizeof(Header))) return false;
-    if (Header[0] != MagicHeader || Header[1] == 0u || (Header[1] >> 32) != SourceSize) return false;
-
-    const auto Words = static_cast<uint32_t>(Header[1]);
-    if (Bytes < 0 || static_cast<uint64_t>(Bytes) != sizeof(Header) + uint64_t(Words) * 4u) return false;
-
-    OutSpirv.resize(Words);
-    if (!File.read(reinterpret_cast<char*>(OutSpirv.data()), std::streamsize(OutSpirv.size() * 4u))) return false;
-    return !OutSpirv.empty() && OutSpirv[0] == 0x07230203u;
+    bool Ok = false;
+    if (std::fseek(File, 0, SEEK_END) == 0) {
+        const long Bytes = std::ftell(File);
+        if (Bytes >= long(sizeof(uint64_t) * 2u) && std::fseek(File, 0, SEEK_SET) == 0) {
+            uint64_t Header[2]{};
+            if (std::fread(Header, 1, sizeof(Header), File) == sizeof(Header) && Header[0] == MagicHeader &&
+                Header[1] != 0u && (Header[1] >> 32) == SourceSize) {
+                const uint32_t Words = static_cast<uint32_t>(Header[1]);
+                if (uint64_t(Bytes) == sizeof(Header) + uint64_t(Words) * 4u && Words > 0u) {
+                    OutSpirv.resize(Words);
+                    Ok = std::fread(OutSpirv.data(), 4u, Words, File) == Words && OutSpirv[0] == 0x07230203u;
+                    if (!Ok) OutSpirv.clear();
+                }
+            }
+        }
+    }
+    std::fclose(File);
+    return Ok;
 }
 
 void StoreSpirvToDisk(const std::string& Path, size_t SourceSize, const std::vector<uint32_t>& Spirv) {
     std::error_code Error;
     const std::string TempPath = Path + ".tmp";
-    {
-        std::ofstream File(TempPath, std::ios::binary | std::ios::trunc);
-        if (!File) return;
-        const uint64_t Header[2] = {MagicHeader, (uint64_t(SourceSize) << 32) | Spirv.size()};
-        File.write(reinterpret_cast<const char*>(Header), sizeof(Header));
-        File.write(reinterpret_cast<const char*>(Spirv.data()), std::streamsize(Spirv.size() * 4u));
-        File.close();
-        if (!File) return;
-    }
-    std::filesystem::rename(TempPath, Path, Error);
+    std::FILE* File = std::fopen(TempPath.c_str(), "wb");
+    if (!File) return;
+    const uint64_t Header[2] = {MagicHeader, (uint64_t(SourceSize) << 32) | Spirv.size()};
+    const bool Written = std::fwrite(Header, 1, sizeof(Header), File) == sizeof(Header) &&
+                         std::fwrite(Spirv.data(), 4u, Spirv.size(), File) == Spirv.size();
+    const bool Closed = std::fclose(File) == 0;
+    if (Written && Closed) std::filesystem::rename(TempPath, Path, Error);
+    if (!Written || !Closed || Error) std::filesystem::remove(TempPath, Error);
 }
 
 bool CompileGlslCached(VkShaderStageFlagBits Stage, const std::string& Source, const ShaderModuleKey& Key,
@@ -97,9 +107,11 @@ bool CompileGlslCached(VkShaderStageFlagBits Stage, const std::string& Source, c
 
 void SetShaderCacheDir(const std::string& Directory) {
     Detail::GlobalCacheDir = Directory;
+    Detail::SpirvDir.clear();
     if (!Directory.empty()) {
+        Detail::SpirvDir = Directory + "/spirv";
         std::error_code Ignored;
-        std::filesystem::create_directories(std::filesystem::path(Directory) / "spirv", Ignored);
+        std::filesystem::create_directories(Detail::SpirvDir, Ignored);
     }
 }
 

@@ -12,6 +12,7 @@
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal::LinkerDetail {
 
 std::mutex& LayoutMutex();
+std::mutex& LinkerMutex();
 std::unordered_map<std::string, std::shared_ptr<ProgramLayouts>>& ProgramLayoutCache();
 std::unordered_map<uint64_t, std::unique_ptr<Program>>& ProgramsBySource();
 std::unordered_map<uint64_t, Program*>& ProgCache();

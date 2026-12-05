@@ -91,10 +91,18 @@ static void EnsureWriterThread() {
 std::string TranslationCacheDir() {
     const std::string& Base = ::SplatPortEngine::Renderer::Vulkan::GetShaderCacheDir();
     if (Base.empty()) return {};
+    static std::mutex DirMutex;
+    static std::string CachedBase;
+    static std::string CachedDir;
+    std::lock_guard Lock(DirMutex);
+    if (!CachedDir.empty() && CachedBase == Base) return CachedDir;
     const std::string Dir = Base + "/translated";
     std::error_code Ec;
     std::filesystem::create_directories(Dir, Ec);
-    return Ec ? std::string{} : Dir;
+    if (Ec) return {};
+    CachedBase = Base;
+    CachedDir = Dir;
+    return CachedDir;
 }
 
 bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs,
@@ -105,9 +113,19 @@ bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs,
     if (!F) return false;
 
     std::vector<uint8_t> Bytes;
-    uint8_t Chunk[32768];
-    for (size_t N = 0; (N = std::fread(Chunk, 1, sizeof(Chunk), F)) > 0;) Bytes.insert(Bytes.end(), Chunk, Chunk + N);
+    if (std::fseek(F, 0, SEEK_END) != 0) {
+        std::fclose(F);
+        return false;
+    }
+    const long Size = std::ftell(F);
+    if (Size <= 0 || Size > (64 << 20) || std::fseek(F, 0, SEEK_SET) != 0) {
+        std::fclose(F);
+        return false;
+    }
+    Bytes.resize(static_cast<size_t>(Size));
+    const bool ReadOk = std::fread(Bytes.data(), 1, Bytes.size(), F) == Bytes.size();
     std::fclose(F);
+    if (!ReadOk) return false;
 
     size_t Pos = 0;
     bool Ok = true;
@@ -183,6 +201,7 @@ void StoreTranslation(uint64_t Key, const std::string& Vs, const std::string& Ps
     if (Dir.empty()) return;
 
     std::vector<uint8_t> Out;
+    Out.reserve(Vs.size() + Ps.size() + Info.size() * 512u + 64u);
     auto Write = [&](const void* Src, size_t Size) {
         const auto* Ptr = static_cast<const uint8_t*>(Src);
         Out.insert(Out.end(), Ptr, Ptr + Size);

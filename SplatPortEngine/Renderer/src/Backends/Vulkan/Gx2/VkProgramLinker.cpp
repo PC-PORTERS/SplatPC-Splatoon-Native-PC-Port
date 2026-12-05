@@ -20,6 +20,10 @@ std::mutex& LayoutMutex() {
     static std::mutex M;
     return M;
 }
+std::mutex& LinkerMutex() {
+    static std::mutex M;
+    return M;
+}
 std::unordered_map<std::string, std::shared_ptr<ProgramLayouts>>& ProgramLayoutCache() {
     static std::unordered_map<std::string, std::shared_ptr<ProgramLayouts>> M;
     return M;

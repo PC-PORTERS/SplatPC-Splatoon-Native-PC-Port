@@ -15,6 +15,7 @@
 
 #include <cstring>
 #include <future>
+#include <mutex>
 #include <span>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
@@ -36,12 +37,14 @@ static Program* EnsureProgramCompiled(Program* Prog) {
 }
 
 Program* FindCachedProgram(uint64_t Key) {
+    std::lock_guard Lock(LinkerDetail::LinkerMutex());
     const auto& Cache = LinkerDetail::ProgCache();
     const auto It = Cache.find(Key);
     return It != Cache.end() ? It->second : nullptr;
 }
 
 void StoreCachedProgram(uint64_t Key, Program* Prog) {
+    std::lock_guard Lock(LinkerDetail::LinkerMutex());
     LinkerDetail::ProgCache()[Key] = Prog;
 }
 
@@ -65,51 +68,61 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
         Mix(H, Utils::HashBytes(Stage.TextureCompare.data(), Stage.TextureCompare.size()));
     }
 
-    auto& Linked = LinkerDetail::ProgramsBySource()[H];
-    OutReused = (Linked != nullptr);
-    if (!OutReused) {
-        Linked = std::make_unique<Program>();
-        auto& P = *Linked;
-        P.Id = LinkerDetail::NextProgramId()++;
-        P.Info = Info;
-        P.VsSource = VsGlsl;
-        P.PsSource = PsGlsl;
-        P.Rect = Rect;
-        P.Points = (Points != 0u);
-        if (Rect) P.GsSource = BuildRectGeometryShader(VsGlsl, Rect == 2u);
-        ++Counters().UniformLookups;
-        P.Compiled = LinkerDetail::GetQueue().Post(
-            [Prog = &P, Background] {
-                std::future<VkShaderModule> Pixel;
-                if (!Background) {
-                    Pixel = std::async(std::launch::async, [Prog] {
-                        return ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
-                            VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource);
-                    });
-                }
-                Prog->Vs = ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(VK_SHADER_STAGE_VERTEX_BIT,
-                                                                                        Prog->VsSource);
-                if (Prog->Rect)
-                    Prog->Gs = ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
-                        VK_SHADER_STAGE_GEOMETRY_BIT, Prog->GsSource);
-                const VkShaderModule Ps = Pixel.valid() ? Pixel.get()
-                                                        : ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
-                                                              VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource);
-                Prog->Valid = Prog->Vs && Ps && (!Prog->Rect || Prog->Gs) && LinkerDetail::CreateProgramLayouts(*Prog);
-                if (!Prog->Valid) {
-                    Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg", "LinkInvalid id=%u vs=%d ps=%d rect=%u gs=%d",
-                                    Prog->Id, Prog->Vs != VK_NULL_HANDLE, Ps != VK_NULL_HANDLE, Prog->Rect,
-                                    Prog->Gs != VK_NULL_HANDLE);
-                }
-                return Prog->Valid;
-            },
-            Background);
+    // Keep the miss path under lock so entries are fully built before reuse.
+    Program* LinkedPtr = nullptr;
+    {
+        std::lock_guard Lock(LinkerDetail::LinkerMutex());
+        auto& Linked = LinkerDetail::ProgramsBySource()[H];
+        if (Linked != nullptr) {
+            OutReused = true;
+            LinkedPtr = Linked.get();
+        } else {
+            Linked = std::make_unique<Program>();
+            auto& P = *Linked;
+            P.Id = LinkerDetail::NextProgramId()++;
+            P.Info = Info;
+            P.VsSource = VsGlsl;
+            P.PsSource = PsGlsl;
+            P.Rect = Rect;
+            P.Points = (Points != 0u);
+            if (Rect) P.GsSource = BuildRectGeometryShader(VsGlsl, Rect == 2u);
+            ++Counters().UniformLookups;
+            P.Compiled = LinkerDetail::GetQueue().Post(
+                [Prog = &P, Background] {
+                    std::future<VkShaderModule> Pixel;
+                    if (!Background) {
+                        Pixel = std::async(std::launch::async, [Prog] {
+                            return ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
+                                VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource);
+                        });
+                    }
+                    Prog->Vs = ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(VK_SHADER_STAGE_VERTEX_BIT,
+                                                                                            Prog->VsSource);
+                    if (Prog->Rect)
+                        Prog->Gs = ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
+                            VK_SHADER_STAGE_GEOMETRY_BIT, Prog->GsSource);
+                    const VkShaderModule Ps = Pixel.valid()
+                                                  ? Pixel.get()
+                                                  : ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
+                                                        VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource);
+                    Prog->Valid =
+                        Prog->Vs && Ps && (!Prog->Rect || Prog->Gs) && LinkerDetail::CreateProgramLayouts(*Prog);
+                    if (!Prog->Valid) {
+                        Utils::TraceLog(
+                            Utils::LogLevel::Warning, "vkdbg", "LinkInvalid id=%u vs=%d ps=%d rect=%u gs=%d", Prog->Id,
+                            Prog->Vs != VK_NULL_HANDLE, Ps != VK_NULL_HANDLE, Prog->Rect, Prog->Gs != VK_NULL_HANDLE);
+                    }
+                    return Prog->Valid;
+                },
+                Background);
+            LinkedPtr = &P;
+        }
     }
     if (CountStats) ++(OutReused ? Counters().ProgramsReused : Counters().ProgramsLinked);
-    if (!Background && !Linked->Compiled.Ready()) {
-        if (!Linked->Compiled.Get([](const auto& J) { return LinkerDetail::GetQueue().Get(J); })) return nullptr;
+    if (!Background && !LinkedPtr->Compiled.Ready()) {
+        if (!LinkedPtr->Compiled.Get([](const auto& J) { return LinkerDetail::GetQueue().Get(J); })) return nullptr;
     }
-    return Linked.get();
+    return LinkedPtr;
 }
 
 static ShaderProgramInfo ActiveShaderProgram(RenderState& S, uint8_t* Mem, bool Pixel) {
