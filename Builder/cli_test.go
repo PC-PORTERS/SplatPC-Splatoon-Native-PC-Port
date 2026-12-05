@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -68,5 +69,29 @@ func TestRunPlayReturnsTheGameExitCode(t *testing.T) {
 	}
 	if got := runPlay(repoRoot, false); got != 7 {
 		t.Errorf("Expected the game's exit code 7, got %d", got)
+	}
+}
+
+func TestPathTooLongLine(t *testing.T) {
+	short := `C:\Users\sam\Games\RecompLauncher\splatpc\recompdata\b`
+	long := `C:\Users\samantha.longname\Games\RecompLauncher\Library\Nintendo\splatpc\recompdata\b`
+	cases := []struct {
+		dir, output string
+		want        bool
+	}{
+		{short, "Gambit_part0001.cpp: error: expected ';'", false},
+		{long, "Gambit_part0001.cpp: error: expected ';'", true},
+		{short, "ninja: fatal: CreateProcess: The filename or extension is too long.", true},
+		{short, "System.IO.PathTooLongException: The specified path, file name, or both are too long.", true},
+		{short, "error: unable to open output file: File name too long", true},
+	}
+	for _, c := range cases {
+		line := pathTooLongLine(c.dir, c.output)
+		if got := line != ""; got != c.want {
+			t.Errorf("pathTooLongLine(%q, %q) = %q, expected a line: %v", c.dir, c.output, line, c.want)
+		}
+		if line != "" && (!strings.Contains(line, "The filename or extension is too long") || !strings.Contains(line, c.dir)) {
+			t.Errorf("pathTooLongLine line %q must name the error text and %s", line, c.dir)
+		}
 	}
 }

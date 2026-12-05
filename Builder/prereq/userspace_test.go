@@ -191,6 +191,21 @@ func TestCreateZigWrappers(t *testing.T) {
 	}
 }
 
+func TestUserToolsDirUnderRecompLauncher(t *testing.T) {
+	data := filepath.Join(t.TempDir(), "recompdata")
+	t.Setenv("SPLATPC_TOOLS_DIR", "")
+	t.Setenv("RECOMPLAUNCHER_DATA", data)
+	if got, want := UserToolsDir(), filepath.Join(data, "cache", "tools"); got != want {
+		t.Errorf("UserToolsDir = %s, expected %s", got, want)
+	}
+
+	override := t.TempDir()
+	t.Setenv("SPLATPC_TOOLS_DIR", override)
+	if got := UserToolsDir(); got != override {
+		t.Errorf("UserToolsDir = %s, expected the SPLATPC_TOOLS_DIR override %s", got, override)
+	}
+}
+
 func TestUserspaceOnlyIgnoresSystemTools(t *testing.T) {
 	t.Setenv("SPLATPC_TOOLS_DIR", t.TempDir())
 	t.Setenv("SPLATPC_USERSPACE_ONLY", "1")

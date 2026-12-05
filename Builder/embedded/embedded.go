@@ -52,6 +52,10 @@ func fileExists(p string) bool {
 
 // GetBuildEnvDir returns the user-level persistent cache directory for building.
 func GetBuildEnvDir() (string, error) {
+	// Short name: CMake object paths repeat this path and Windows caps paths at 260 characters.
+	if data := os.Getenv("RECOMPLAUNCHER_DATA"); data != "" {
+		return filepath.Join(data, "b"), nil
+	}
 	if runtime.GOOS == "windows" {
 		localAppData := os.Getenv("LOCALAPPDATA")
 		if localAppData == "" {

@@ -15,14 +15,13 @@
   "prepare": {
     "program": ["SplatPC-Builder.exe", "SplatPC-Builder-x86_64.AppImage"],
     "args": ["--prepare", "--game", "{game}"],
-    "label": "Recompiler, fonts and game files from your dump",
-    "timeout": 10800
+    "label": "Recompiler, fonts and game files from your dump"
   },
   "config": [
     {
       "id": "main",
       "format": "ini",
-      "file": [{ "path": "{install}/Game/settings.ini" }],
+      "file": [{ "path": "{data}/Game/settings.ini" }],
       "new": {
         "resolution": "720p",
         "plaza_60fps": "1",
@@ -37,12 +36,8 @@
     }
   ],
   "folders": {
-    "saves": [
-      { "path": "{install}/Game/save", "if": "{install}/Game/save" },
-      { "path": "{install}/usr/bin/Game/save", "if": "{install}/usr/bin/Game/save" },
-      { "path": "{install}/Game/save" }
-    ],
-    "game": [{ "path": "{install}/Game" }]
+    "saves": [{ "path": "{data}/Game/save" }],
+    "game": [{ "path": "{data}/Game" }]
   },
   "exit_codes": {
     "2": "The setup needs a few free tools on this PC (CMake, a C++ compiler, Python). Install them and set up again.",
@@ -139,7 +134,7 @@
       "defaults": { "antialiasing": "1" }
     }
   ],
-  "saves": ["{install}/Game/save", "{install}/Game/settings.ini", "{install}/usr/bin/Game/save", "{install}/usr/bin/Game/settings.ini"],
+  "saves": ["{data}/Game/save", "{data}/Game/settings.ini"],
   "looks": { "graphics": "vulkan" },
   "actions": [
     { "id": "saves", "label": "Saves", "help": "Your progress in the game.", "open": "saves" },

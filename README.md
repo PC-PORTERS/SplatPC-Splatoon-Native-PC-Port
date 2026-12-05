@@ -64,6 +64,8 @@ An unofficial native PC port of **Splatoon (Wii U)** for **Windows and Linux**, 
 
 > **Updating:** When a new release comes out, simply download the new builder from Releases and run it again. Your saves (`save/`) and shader cache are always preserved.
 
+> **RecompLauncher:** Started from [RecompLauncher](https://recomplauncher.com), the game, its saves, `settings.ini` and caches are kept in the launcher's data folder for it (`recompdata/Game` in the game's folder), on Windows and Linux.
+
 ---
 
 ### Optional: HD textures

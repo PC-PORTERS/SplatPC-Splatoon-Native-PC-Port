@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"time"
 
@@ -111,17 +112,33 @@ func runPrepareWithOverlays(repoRoot string, standalone bool, gamePath string, o
 		},
 		OnDone: func(success bool, err error, _ time.Duration, _ string) {
 			if success {
-				settings.RemoveOldBuild(repoRoot, cfg.OutputDir, func(format string, args ...interface{}) {
-					fmt.Printf(format+"\n", args...)
-				})
 				exit = 0
 				return
 			}
 			fmt.Fprintln(os.Stderr, err)
+			if runtime.GOOS == "windows" && os.Getenv("RECOMPLAUNCHER_DATA") != "" {
+				buildLog, _ := os.ReadFile(filepath.Join(repoRoot, "build", "build.log"))
+				if line := pathTooLongLine(repoRoot, err.Error()+"\n"+string(buildLog)); line != "" {
+					fmt.Fprintln(os.Stderr, line)
+				}
+			}
 			exit = exitSetupFailed
 		},
 	})
 	return exit
+}
+
+// longBuildDir is the build folder length past which Windows object paths can exceed 260 characters.
+const longBuildDir = 84
+
+var pathTooLongPattern = regexp.MustCompile(`(?i)filename or extension is too long|PathTooLongException|file ?name too long|path is too long|path, file name, or both are too long`)
+
+// pathTooLongLine returns a hint for RecompLauncher when a Windows build failed on a too-long path.
+func pathTooLongLine(buildDir, output string) string {
+	if len(buildDir) < longBuildDir && !pathTooLongPattern.MatchString(output) {
+		return ""
+	}
+	return fmt.Sprintf("The filename or extension is too long: the build folder %s needs a shorter path.", buildDir)
 }
 
 // runPlay starts the built game the way the launcher scripts do and waits for
