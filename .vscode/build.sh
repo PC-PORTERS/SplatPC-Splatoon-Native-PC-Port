@@ -245,10 +245,7 @@ fi
 echo "[SplatPC] Building Splatoon & native mods (incremental)..."
 cmake --build "$BUILD_DIR" --target \
     Splatoon \
-    SplatPortAtmosphereMod \
-    SplatPortCinemaCameraMod \
     SplatPortDiscordRpcMod \
-    SplatPortIdleLookAroundMod \
     SplatPortPlazaSixtyFpsMod
 
 sync_to_game_dir
