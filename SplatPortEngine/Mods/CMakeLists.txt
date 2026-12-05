@@ -1,5 +1,2 @@
 add_subdirectory(DiscordRpcMod)
-add_subdirectory(IdleLookAroundMod)
-add_subdirectory(CinemaCameraMod)
-add_subdirectory(AtmosphereMod)
 add_subdirectory(PlazaSixtyFpsMod)

@@ -22,10 +22,7 @@ import (
 var ReleaseTag string
 
 var firstPartyModTargets = []string{
-	"SplatPortAtmosphereMod",
-	"SplatPortCinemaCameraMod",
 	"SplatPortDiscordRpcMod",
-	"SplatPortIdleLookAroundMod",
 	"SplatPortPlazaSixtyFpsMod",
 }
 
