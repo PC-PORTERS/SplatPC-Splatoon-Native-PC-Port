@@ -17,7 +17,7 @@ Release component benchmarks, median of seven repeats on this host:
 | 2,000 module hits, 64 KiB source | 215.200 ms | 109.141 ms |
 | Load and verify a 16 MiB pipeline-cache file | 59.768 ms / 42 allocations | 12.154 ms / one allocation |
 
-The independent AddrLib comparison covers 680 tiling/depth/slice/element-size combinations, plus truncated and partial allocations. Tests also cover serial/parallel conversion, persistent cache filename/output compatibility, concurrent module requests, GPU texture/context reuse without reuploads, upload residency, queue ordering and compiler demand priority. Configure `-DRBREW_BUILD_TESTS=ON`; run CTest in `build/game` with Release. The final incremental Release rebuild succeeded and all 14 isolated regression tests passed. Component measurements and test logs are under `build/efficiency-*` and are intentionally untracked.
+The independent AddrLib comparison covers 680 tiling/depth/slice/element-size combinations, plus truncated and partial allocations. Tests also cover serial/parallel conversion, persistent cache filename/output compatibility, concurrent module requests, GPU texture/context reuse without reuploads, upload residency, queue ordering and compiler demand priority. Configure `-DSPLATPORT_BUILD_TESTS=ON`; run CTest in `build/game` with Release. The final incremental Release rebuild succeeded and all 14 isolated regression tests passed. Component measurements and test logs are under `build/efficiency-*` and are intentionally untracked.
 
 Earlier 65-second probes covered startup/loading only; screenshots did not establish plaza gameplay. The longer passive run reached the title screen and waited for input. These intervals provide no plaza FPS or 1% low result. The owner subsequently prohibited game launches: the active isolated probe was stopped, and all temporary recording/input hooks were removed. Further validation uses builds and Nintendo-free automated tests only. The plaza's original 30 FPS timing is unchanged.
 
@@ -26,7 +26,7 @@ An earlier normal-close probe confirmed a 55,455,507-byte driver pipeline-cache 
 A submit-mutex removal experiment was rejected: its handoff benchmark was slower. Full gameplay, level transitions, audio under load and actual low-end/integrated-GPU hardware remain unverified. Vulkan validation layers are unavailable locally.
 
 
-The subsequent display-resolution update selects physical desktop pixels at launch (SDL desktop mode, per-monitor DPI awareness) and starts in borderless desktop fullscreen. Screen-sized TV color/depth attachments and their 1280x720 downsample chain allocate at the selected resolution; raster viewports/scissors, fragment-coordinate and texel-fetch scales, numeric depth transfers, aliases and scan encoding follow those physical sizes. Guest descriptors/CPU copies keep their original layout. Independent shadow maps, integer block encoders, asset textures and GamePad-sized resources retain their own dimensions. The game retains its existing camera/UI projection; this does not add alternate aspect-ratio/FOV logic. Resolution is selected at startup; moving a window or changing desktop modes during a running session does not recreate cached scene targets.
+The subsequent display-resolution update selects physical desktop pixels at launch (SDL desktop mode, per-monitor DPI awareness) and starts in a 1280×720 window. Screen-sized TV color/depth attachments and their 1280x720 downsample chain allocate at the selected resolution; raster viewports/scissors, fragment-coordinate and texel-fetch scales, numeric depth transfers, aliases and scan encoding follow those physical sizes. Guest descriptors/CPU copies keep their original layout. Independent shadow maps, integer block encoders, asset textures and GamePad-sized resources retain their own dimensions. The game retains its existing camera/UI projection; this does not add alternate aspect-ratio/FOV logic. Resolution is selected at startup; moving a window or changing desktop modes during a running session does not recreate cached scene targets.
 
 The new Nintendo-free GPU regression failed on the old allocation path, then passed at 960x540, 1024x768, 1280x720, 1366x768, 1920x1080, 2560x1440 and 3840x2160. It draws alternating physical-pixel rows/columns beyond the old console edges and verifies scissored clears, depth conversion, sampled target scales, GPU/CPU surface copies, array aliases and full-size sRGB scan-out. A window-free SDL query detected display 0 at 2560x1440 / 165 Hz and display 1 at 1920x1080 / 75 Hz. No game launch was used for this update. The plaza's 30 FPS timing is untouched.
 
@@ -404,9 +404,9 @@ are CPU translation-layer measurements, not game FPS. A cached SPSC ring tail wa
 reverted: it was not measurably faster.
 
 `gambit_render_profile` (MSVC) is the same benchmark with an opt-in sampler:
-`RBREW_BENCH_SAMPLE=1`, `RBREW_BENCH_SAMPLE_LINES=<function>`,
-`RBREW_BENCH_SAMPLE_CALLERS=1`, `RBREW_BENCH_FRAMES=<n>`. Configure
-`-DRBREW_GX2_DEBUG_INFO=ON` for renderer function and line names. All 45 tests
+`SPLATPORT_BENCH_SAMPLE=1`, `SPLATPORT_BENCH_SAMPLE_LINES=<function>`,
+`SPLATPORT_BENCH_SAMPLE_CALLERS=1`, `SPLATPORT_BENCH_FRAMES=<n>`. Configure
+`-DSPLATPORT_GX2_DEBUG_INFO=ON` for renderer function and line names. All 45 tests
 passed on both adapters, the render/streaming suite passed with serial recording,
 and `render_plaza`, `heavy`, `heavy_push`, `contracts`, `lifetime` and `geometry`
 passed Khronos synchronization validation on both. The game was not launched.
@@ -443,9 +443,9 @@ swapchain presentation. The text is rasterised on the CPU with a 5×7 font and
 copied into the top-left corner after the frame blit. It needs no shaders or
 render passes and costs one small buffer-to-image copy per frame. Text is
 scaled with window height. The overlay starts hidden, **F3** toggles it, and
-`RBREW_FPS_OVERLAY=1` starts it visible. The settings menu (Esc) can also show
+`SPLATPORT_FPS_OVERLAY=1` starts it visible. The settings menu (Esc) can also show
 a simple FPS / frame-time / max-FPS readout (`simple_overlay` in settings.ini,
-`RBREW_SIMPLE_OVERLAY=1`), which draws without window chrome and takes no
+`SPLATPORT_SIMPLE_OVERLAY=1`), which draws without window chrome and takes no
 input. Captured presents used by image
 tests omit it. `render_overlay` checks text, statistics and glyph
 rasterisation. `render_overlay_present` presents through a real hidden Vulkan
@@ -607,7 +607,7 @@ Changes:
   renderer dropped the begin, the synchronous path still answers.
 - Stream-out results are copied back only when a later draw reads an
   overlapping vertex, index, uniform or texture range, at `GX2Flush` /
-  `GX2DrawDone`, or when the 32-entry batch is full (`RBREW_STREAMOUT_EAGER=1`
+  `GX2DrawDone`, or when the 32-entry batch is full (`SPLATPORT_STREAMOUT_EAGER=1`
   restores the per-draw readback). Offsets that a newer export or a new
   `GX2SetStreamOutContext` already replaced are not overwritten by the late
   publication.
@@ -629,10 +629,10 @@ misbehaved, and the game ran at 90-100 FPS in menus and gameplay.
   it was presented, so the game, which paces on the flip counter, ran
   unthrottled and its logic and camera sped up. A swap now flips at the first
   vblank `interval` vblanks after the previous flip; a late frame flips at once
-  (no drop to 30 FPS). `RBREW_FRAME_PACING=0` restores the immediate flip.
-- Uniform cache (from the GitHub merge): `RBREW_UNIFORM_CACHE=0` compares guest
+  (no drop to 30 FPS). `SPLATPORT_FRAME_PACING=0` restores the immediate flip.
+- Uniform cache (from the GitHub merge): `SPLATPORT_UNIFORM_CACHE=0` compares guest
   bytes on every bind instead of trusting write-watch generations, and
-  `RBREW_WRITE_WATCH_DISABLE=1` (slow) now also works in release builds, for
+  `SPLATPORT_WRITE_WATCH_DISABLE=1` (slow) now also works in release builds, for
   A/B tests of the write-watch caches.
 
 ### Boot time, scene-change flashes, camera, overlay (2026-10-24, second recording)
@@ -643,30 +643,30 @@ character setup a steady 59.7 FPS. 53% of the game thread still waited in
 `GX2QueryGetOcclusionResult`.
 
 - Boot loading screen ~28 s. A loading-screen profile showed every thread
-  idle; `RBREW_IMPORT_TRACE` / `RBREW_SLEEP_TRACE` (new, release builds too)
+  idle; `SPLATPORT_IMPORT_TRACE` / `SPLATPORT_SLEEP_TRACE` (new, release builds too)
   showed `nn::ac::Connect` succeeding while `IsApplicationConnected` said
   offline, after which the game's NEX/Pia login (`AcquireNexServiceToken`,
   scheduler threads polling every 10 ms) ran until its 30 s timeout
   (`OSCancelAlarms` at 36.4 s). `Connect` now fails like a console without
   internet and `AcquireNexServiceToken` fails for the offline account: the
   character setup appears ~5 s after the first frame instead of ~33 s.
-  `RBREW_AC_CONNECT=ok` / `RBREW_NEX_TOKEN=stub` restore the old results.
+  `SPLATPORT_AC_CONNECT=ok` / `SPLATPORT_NEX_TOKEN=stub` restore the old results.
 - Black flashes on scene changes: the presented "scan buffer" was the game's
   colour buffer itself, so a frame without a new scan copy showed whatever the
   game was clearing/drawing. The scan copy is now a real copy, as on the
-  console (`RBREW_SCAN_COPY=0` restores the reference).
+  console (`SPLATPORT_SCAN_COPY=0` restores the reference).
 - Camera too fast horizontally: the right stick turned the camera through the
   game and again by yawing the virtual GamePad. Stick X no longer yaws the
-  virtual pad (`RBREW_STICK_GYRO_YAW=1` restores it); stick Y still pitches it.
+  virtual pad (`SPLATPORT_STICK_GYRO_YAW=1` restores it); stick Y still pitches it.
 - Occlusion queries, refined: Gambit's only caller (`027E99AC`) polls a ring
   and retries FALSE next frame. The first attempt also answered "not ready" for
   queries that were ever begun from a display list (sticky `listed` flag, no
   issue count) whenever the queue was busy, which stalled the ring. Now only
   immediate begins answer "not ready"; listed ones still wait.
-  `RBREW_QUERY_ASYNC=0` waits for all, `=1` is the broken first attempt.
+  `SPLATPORT_QUERY_ASYNC=0` waits for all, `=1` is the broken first attempt.
 - FPS overlay: an anti-aliased system-font panel (FPS in traffic-light colours,
   frame time, 1% low, max, frame-time graph with a 16.7 ms line) replaces the
-  5x7 text line (`RBREW_FPS_OVERLAY_STYLE=classic`).
+  5x7 text line (`SPLATPORT_FPS_OVERLAY_STYLE=classic`).
 
 To be confirmed with the next recording.
 
@@ -687,17 +687,17 @@ lists, and the render thread spent 22% publishing stream-out data on each
   COMB_FCN 3 (MAX); the port mapped GX2 blend combine 2/3/4 to
   reverse-subtract/MIN/MAX instead of MIN/MAX/reverse-subtract, so alpha
   stayed 0 and the encoder produced empty blocks. Fixed for every blend
-  (`RBREW_BLEND_COMBINE_OLD=1`). Also: the block copy into a non-multiple-of-4
+  (`SPLATPORT_BLEND_COMBINE_OLD=1`). Also: the block copy into a non-multiple-of-4
   BC texture now goes through a buffer (an image copy of whole blocks overran
-  the image; `RBREW_BLOCK_COPY_DIRECT=1`), and CB_BLEND0_CONTROL /
-  CB_COLOR_CONTROL written by display lists are applied (`RBREW_DL_BLEND=0`).
+  the image; `SPLATPORT_BLOCK_COPY_DIRECT=1`), and CB_BLEND0_CONTROL /
+  CB_COLOR_CONTROL written by display lists are applied (`SPLATPORT_DL_BLEND=0`).
 - GamePad (DRC) screen never reached the scan buffer: the game passes its DRC
   buffer with viewNumSlices 0 but renders it with 1, so the exact lookup always
   missed (`[scan] missing source target=4`). 0 and 1 slices now match
-  (`RBREW_SCAN_SLICE_MATCH=0`). This affects the GamePad view (TAB), the map
+  (`SPLATPORT_SCAN_SLICE_MATCH=0`). This affects the GamePad view (TAB), the map
   and GamePad pictures.
 - `GX2Flush` no longer publishes pending stream-out results; draws that read
-  them and `GX2DrawDone` still do (`RBREW_STREAMOUT_FLUSH_PUBLISH=1`).
+  them and `GX2DrawDone` still do (`SPLATPORT_STREAMOUT_FLUSH_PUBLISH=1`).
 - The black screen with the swimming squid after character setup is the game's
   own loading screen (~4 s).
 
@@ -710,30 +710,30 @@ P50 26.1 ms, P95 40.8 ms. Occlusion-query waits fell to 28% of the game thread.
 - Plaza: the console runs it at 30 FPS because a frame that misses a vblank
   flips at the next one. The first pacing flipped late frames at once, so
   ~26 ms frames alternated 26/33 ms (35.7 FPS average, uneven). Flips are now
-  vblank-quantized like the console's (`RBREW_FRAME_PACING=adaptive` restores
+  vblank-quantized like the console's (`SPLATPORT_FRAME_PACING=adaptive` restores
   the first version). Gambit sets the swap interval only at boot (02818190).
 - Tutorial entry: the user's video (previous build) showed ~4 frames of the
   half-loaded stage before the squid wipe; the black cover is a MIN blend,
   which the old blend-combine mapping ran as dst-src (fixed above).
 - Audio: `AXSetVoiceLpf`/`LpfCoefs`/`Biquad`/`BiquadCoefs`/`AXComputeLpfCoefs`
   were STUBs; voice filters are now applied after sample-rate conversion
-  (biquad drops itself if it turns unstable). `RBREW_AX_FILTERS=0` ignores them.
+  (biquad drops itself if it turns unstable). `SPLATPORT_AX_FILTERS=0` ignores them.
 - The playtest CPU profile is now taken in the plaza (scene 2) after a minute,
   else in scenes 3/5/6 after three minutes.
 
 ### Story level: input replay, asynchronous shaders (2026-10-25)
 
 Measured with an input recording of the user's own run (title, plaza, Octo
-Valley, mission 2 "Lair of the Octoballs") replayed by `RBREW_INPUT_REPLAY`.
+Valley, mission 2 "Lair of the Octoballs") replayed by `SPLATPORT_INPUT_REPLAY`.
 
-- Input recording/replay: `RBREW_INPUT_RECORD=<file>` stores every frame's
+- Input recording/replay: `SPLATPORT_INPUT_RECORD=<file>` stores every frame's
   pad (buttons, sticks, touch, controller gyro, motion step) plus marks for
   scene changes and for the end of each loading screen (the frame's guest draw
   count rises from 8-36 to thousands). The replay waits at each mark until the
-  game catches up, so load times do not shift inputs. `RBREW_SAVE_DIR` keeps
+  game catches up, so load times do not shift inputs. `SPLATPORT_SAVE_DIR` keeps
   the replay on a copy of the recorded save. In a level the run diverges after
   a while (enemy behaviour), which is fine for profiling.
-- Asynchronous shaders (`RBREW_ASYNC_SHADERS=0` restores waiting): a draw whose
+- Asynchronous shaders (`SPLATPORT_ASYNC_SHADERS=0` restores waiting): a draw whose
   program or pipeline is still compiling is skipped instead of stalling the
   render thread, and the game thread behind it, for the whole compile. Only
   draws into a render target already drawn before the last present qualify, so
@@ -766,13 +766,13 @@ The CPU profile includes 11.3% of the main thread in paired-single helpers.
   float loads/stores and common paired arithmetic. Quantized and other forms
   retain the interpreter; memory checks, write observers, ordered stores,
   register aliases and single-precision rounding are preserved.
-  `RBREW_PAIRED_INLINE=0` restores the interpreter for the same executable.
+  `SPLATPORT_PAIRED_INLINE=0` restores the interpreter for the same executable.
   The authored 25-character animation benchmark improved from 4.7956 to
   3.3623 ms with identical palette and state checksums. This is a CPU kernel
   benchmark, **not a game FPS result**. The new differential test compares
   11,008 instruction cases bit-for-bit against the interpreter.
 - The listed-query counting prototype really is off by default now
-  (`RBREW_QUERY_LIST_COUNT=1` opts into the earlier experimental behaviour).
+  (`SPLATPORT_QUERY_LIST_COUNT=1` opts into the earlier experimental behaviour).
   Published listed queries cannot bypass queued rendering without that count.
   A non-ready query clears its output instead of leaving an old sample count.
   The existing CPU-clear and queued-query regression tests pass.
@@ -788,7 +788,7 @@ The CPU profile includes 11.3% of the main thread in paired-single helpers.
 Final validation is limited to the plaza at the user's request. The canceled
 level graphics capture ran alongside compilation and is not a performance
 comparison. FPS measurements must run after the compiler has stopped and
-with `RBREW_FRAME_DUMP_EVERY=100000`; graphics comparisons use every sixth
+with `SPLATPORT_FRAME_DUMP_EVERY=100000`; graphics comparisons use every sixth
 frame. The installed game remains unchanged until those checks complete.
 
 ### Plaza and level, matched replays (2026-10-25, evening)
@@ -808,16 +808,16 @@ the only HUD-less shots are the iris wipe of a fall.
 Kept (defaults, each with a switch back):
 - Query-end submit batching, async shaders, conditional render without GPU
   wait, posted GX2Invalidate inside lists (see above).
-- `RBREW_LIST_QUERY_POLL=0`: long display-list replays publish finished
+- `SPLATPORT_LIST_QUERY_POLL=0`: long display-list replays publish finished
   occlusion results every 128 commands instead of only between render items.
-- `RBREW_VSYNC_WAIT_LATE=1`: GX2WaitForVsync waited for the next vblank even
+- `SPLATPORT_VSYNC_WAIT_LATE=1`: GX2WaitForVsync waited for the next vblank even
   when the last flip was already a vblank or more ago. Gambit's pacer
   (02796C4C) reads the frame timestamps it stores at 0x101C91B8/C0 in many
   places (frame deltas), so a late frame now continues at once.
-- Paired-single inlining by Codex (`RBREW_PAIRED_INLINE=0`).
+- Paired-single inlining by Codex (`SPLATPORT_PAIRED_INLINE=0`).
 
 Measured and dropped or left off:
-- `RBREW_QUERY_LIST_COUNT=1..3` (off): the plaza main thread waits ~10-12 ms
+- `SPLATPORT_QUERY_LIST_COUNT=1..3` (off): the plaza main thread waits ~10-12 ms
   per frame for the scene list (`ListCall`, ~11.6 ms to replay ~4800 draws).
   Answering the occlusion reads behind it without that wait (queued begin,
   or counters cleared by a newer recording) gave 37.5 FPS in the plaza, but
@@ -825,9 +825,9 @@ Measured and dropped or left off:
   shots). Each half alone gave no plaza gain. Waiting only until the read's
   own result is published (no full drain) was not faster either.
 - Posting GX2SetContextState instead of waiting: the game hung after ~20 s.
-- `RBREW_GAME_30FPS=0` (skip the pacer's 30 FPS-mode vblank wait): no gain;
+- `SPLATPORT_GAME_30FPS=0` (skip the pacer's 30 FPS-mode vblank wait): no gain;
   the time moved into game work.
-- Larger write-watch windows (`RBREW_WRITE_WATCH_WINDOW`, 256/2048 pages):
+- Larger write-watch windows (`SPLATPORT_WRITE_WATCH_WINDOW`, 256/2048 pages):
   no gain.
 
 Why the plaza is not at 60 yet: the game thread does ~14-15 ms of its own work
@@ -843,26 +843,26 @@ query without waiting.
 ### Plaza fast mode (2026-10-25, night, user's choice)
 
 The plaza now runs at ~55 FPS (was 30) with these defaults:
-- `RBREW_QUERY_ASSUME_VISIBLE` (on; `=0` waits): a busy listed occlusion
+- `SPLATPORT_QUERY_ASSUME_VISIBLE` (on; `=0` waits): a busy listed occlusion
   read answers "visible" (the query's last nonzero count, else 4096) instead
   of draining the render queue for the ~11.6 ms scene list.
 - GX2SetContextState is posted instead of waited for
-  (`RBREW_CONTEXT_STATE_SYNC=1` waits). Its shadow snapshot list is built in
+  (`SPLATPORT_CONTEXT_STATE_SYNC=1` waits). Its shadow snapshot list is built in
   a private builder slot of the render thread; built in the game core's slot,
   it captured the game's concurrent commands and hung the game.
 - Long scene lists are submitted every 300 draws so the GPU works alongside
-  (`RBREW_SUBMIT_EVERY_DRAWS=<n>`, `0` disables).
+  (`SPLATPORT_SUBMIT_EVERY_DRAWS=<n>`, `0` disables).
 - The pacer's 30 FPS-mode vblank wait and the late-frame vblank wait are
-  skipped (`RBREW_GAME_30FPS=1`, `RBREW_VSYNC_WAIT_LATE=1` restore them).
+  skipped (`SPLATPORT_GAME_30FPS=1`, `SPLATPORT_VSYNC_WAIT_LATE=1` restore them).
 - Large display lists (> 512 commands) are no longer hashed for reuse
-  (`RBREW_DL_HASH_ALL=1`).
+  (`SPLATPORT_DL_HASH_ALL=1`).
 
 Known consequence: the plaza's game logic runs too fast. Gambit's loop
 (02818E7C) steps the logic once per iteration; in the plaza's 30 FPS mode
 (bit 0 at +0x74 of the framework object) it draws every other iteration and
 the undrawn iteration does the rest of the frame. Displayed FPS x 2 = logic
 steps per second, so normal speed means exactly 30 displayed FPS. Tried:
-the game's 60 FPS mode (`RBREW_GAME_60FPS_MODE=1`): correct speed, but no
+the game's 60 FPS mode (`SPLATPORT_GAME_60FPS_MODE=1`): correct speed, but no
 NPCs appear; drawing every iteration: black plaza. Forcing write helpers
 inline: no FPS gain, build 43 instead of 23 minutes, reverted.
 
@@ -870,7 +870,7 @@ inline: no FPS gain, build 43 instead of 23 minutes, reverted.
 
 Replaces the "plaza fast mode" above.
 
-- `RBREW_PLAZA_60FPS` (default adaptive; `=1` always 60 FPS mode, `=0` the
+- `SPLATPORT_PLAZA_60FPS` (default adaptive; `=1` always 60 FPS mode, `=0` the
   game's 30 FPS plaza). Same idea as Exzap's Cemu pack "60FPS In Plaza", in
   own code for this build: Gambit_fn_02A092A8 (called through a vtable once
   per loop iteration) copies an object's 30 FPS request (bit 0 of +0x304)
@@ -881,14 +881,14 @@ Replaces the "plaza fast mode" above.
   (real time minus 1/60 s per iteration) lets one 30 FPS frame through (two
   logic steps, its undrawn iteration included) whenever the logic is half a
   step behind; the pacer's two-vblank wait is skipped for those frames.
-  Logic stays at ~60 steps/s (measured with RBREW_PLAZA_STATS).
+  Logic stays at ~60 steps/s (measured with SPLATPORT_PLAZA_STATS).
 - Plaza ~50 FPS in the replayed view (p50 19.4 ms), up to ~59 FPS when the
   camera looks at the ground; console: 30.
-- `RBREW_QUERY_ASSUME_VISIBLE` now applies only in the plaza (scene kind 2,
+- `SPLATPORT_QUERY_ASSUME_VISIBLE` now applies only in the plaza (scene kind 2,
   default; `=1` everywhere, `=0` never): Gambit also tests the ground under
   the player with occlusion queries, and answering "visible" everywhere made
   normal ground count as enemy ink in Octo Valley.
-- `RBREW_GAME_30FPS` and `RBREW_VSYNC_WAIT_LATE` are back to console timing by
+- `SPLATPORT_GAME_30FPS` and `SPLATPORT_VSYNC_WAIT_LATE` are back to console timing by
   default (outside the plaza a 30 FPS-mode scene must not run fast).
 - GX2SetContextState is posted only after 120 presented frames: posting it
   during boot hung the game before its first frame in rare runs.
@@ -904,7 +904,7 @@ read the framework's 30 FPS bit, so a faster clock (tested: tutorial 89 FPS,
 character creation 119 FPS) always speeds the game up.
 
 The 120 FPS mode (`os/gx2/gx2_frame_interp.cpp`, menu "120 FPS mode",
-`RBREW_FPS120=interp`) keeps 60 logic steps and has the render thread draw
+`SPLATPORT_FPS120=interp`) keeps 60 logic steps and has the render thread draw
 every frame twice:
 - Each frame's posted commands (`StreamCommand`, `ListCall`, `ScanCopy`) are
   kept, and every draw's uniform bytes (register block and guest uniform
@@ -920,19 +920,19 @@ every frame twice:
   same key the most similar previous one is used.
 - The replay never writes guest memory (queries, stream-out, readbacks) and
   answers write-watch checks from frame N's history.
-- A replay with exact frame-N data (`RBREW_INTERP_NOBLEND=1`) is pixel-equal
+- A replay with exact frame-N data (`SPLATPORT_INTERP_NOBLEND=1`) is pixel-equal
   to frame N (at most 0.1% of pixels), and so are the blended frames apart
   from the half-frame camera/object offset.
 - Off-screen depth-only passes must be redrawn: skipping them
-  (`RBREW_INTERP_SKIP_DEPTH=1`) made characters and balloons disappear.
+  (`SPLATPORT_INTERP_SKIP_DEPTH=1`) made characters and balloons disappear.
 - The game waits for the renderer at occlusion reads and at its swap, so a
   replay can slow the game even when render time fits. A controller lowers
   the share of replayed frames when the game's frame interval exceeds a 60 Hz
   frame (and raises it again), so the game speed never changes.
-  `RBREW_INTERP_ALWAYS=1` replays every frame (diagnostics),
-  `RBREW_INTERP_STATS=<file>` logs replays, skips and timings per second.
+  `SPLATPORT_INTERP_ALWAYS=1` replays every frame (diagnostics),
+  `SPLATPORT_INTERP_STATS=<file>` logs replays, skips and timings per second.
 - In this mode GX2DrawDone no longer waits for the GPU unless stream-out
-  exports are pending (`RBREW_DRAWDONE_GPU_WAIT=1` restores the wait).
+  exports are pending (`SPLATPORT_DRAWDONE_GPU_WAIT=1` restores the wait).
 
 Tutorial replay (your recording, `Game\Replays\Full`), 1440p:
 
@@ -961,7 +961,7 @@ earlier binding points at the draw that uploaded it. Queries, timestamps,
 readbacks, texture uploads, compute and stream-out draws are not captured;
 frame N's upload chunks and deferred destructions stay alive until the
 in-between frame's submission (`retain_until_current_submission`).
-`RBREW_INTERP_VK=0` falls back to the GX2 replay.
+`SPLATPORT_INTERP_VK=0` falls back to the GX2 replay.
 
 Found on the way:
 - The packed register block (the camera and object matrices) is host byte
@@ -987,7 +987,7 @@ Tutorial replay, 1440p, same recording:
 | 120 mode, Vulkan replay | 58.8 | 109.0 avg, **median 120**, 90% of seconds above 77 |
 
 In-between frame: 1.5-2.5 ms on the render thread (was ~7 ms). An exact
-replay (`RBREW_INTERP_NOBLEND=1`) is pixel-equal to frame N (<= 0.04%).
+replay (`SPLATPORT_INTERP_NOBLEND=1`) is pixel-equal to frame N (<= 0.04%).
 On a 180 Hz screen without variable refresh, 120 FPS alternates one and two
 refreshes per frame; G-Sync/FreeSync (or a 120 Hz mode) shows it evenly.
 
@@ -998,7 +998,7 @@ refreshes per frame; G-Sync/FreeSync (or a 120 Hz mode) shows it evenly.
   listed queries every frame and reads one right after, before the GPU has
   it, and the in-between frame's GPU work is queued ahead of it. In the 120
   FPS mode the read now returns that query's previous completed result (one
-  execution older) instead of waiting (`RBREW_INTERP_QUERY_FAST=0` waits).
+  execution older) instead of waiting (`SPLATPORT_INTERP_QUERY_FAST=0` waits).
   The normal mode is unchanged.
 - Flickering ink in play: the register block's vec4 after a 3x4 matrix is
   another parameter and was blended as a 4th row. The 4th row is now taken
@@ -1039,7 +1039,7 @@ real paint only; the broken run reached 69% with every surface blue).
 
 #### Update: exact occlusion reads, no dips below 90 (2026-10-27)
 
-Measured with presented-frame timestamps (`RBREW_PRESENT_LOG=<file>`,
+Measured with presented-frame timestamps (`SPLATPORT_PRESENT_LOG=<file>`,
 `tools/perf/presents.py`: half-second windows like the FPS overlay) instead
 of whole seconds. The tutorial still dipped to 50-60 FPS in its heavy scenes
 (2500-2800 draws): the game took 17 ms per frame there in the 120 mode
@@ -1047,14 +1047,14 @@ of whole seconds. The tutorial still dipped to 50-60 FPS in its heavy scenes
 the game thread waited in GX2QueryGetOcclusionResult for the render queue.
 
 - Listed queries are now counted when their list is posted (the existing
-  `RBREW_QUERY_LIST_COUNT` counting, from the start), and in the 120 mode a
+  `SPLATPORT_QUERY_LIST_COUNT` counting, from the start), and in the 120 mode a
   read whose newest counted begin is executed and published returns that
   result at once instead of draining the queue. It is the exact value:
-  `RBREW_QUERY_VERIFY=<file>` drains anyway and compared 5888 such reads in
+  `SPLATPORT_QUERY_VERIFY=<file>` drains anyway and compared 5888 such reads in
   Octo Valley and a level, 0 differed. Normal mode is unchanged
-  (`RBREW_QUERY_LIST_COUNT=0`: never count; `=4`: also in normal mode).
+  (`SPLATPORT_QUERY_LIST_COUNT=0`: never count; `=4`: also in normal mode).
 - The older-result shortcut of yesterday returned the wrong visibility in 28%
-  of its reads (`RBREW_QUERY_VERIFY_STALE=<file>`). A read whose query is
+  of its reads (`SPLATPORT_QUERY_VERIFY_STALE=<file>`). A read whose query is
   executed but not yet finished on the GPU now waits for exactly that query:
   the render thread, between its other work and while idle, submits the
   recorded work holding ended queries and publishes the finished ones
@@ -1062,9 +1062,9 @@ the game thread waited in GX2QueryGetOcclusionResult for the render queue.
   whole queue and the in-between frame. The game always gets the exact
   value. After 10 ms, or when a queued list may begin the query again, the
   read drains as before (a 3 ms limit sent most level reads to the drain
-  path: 5 FPS). `RBREW_INTERP_QUERY_FAST=1`: older result, `=0`: drain.
+  path: 5 FPS). `SPLATPORT_INTERP_QUERY_FAST=1`: older result, `=0`: drain.
 - Answering "not ready" instead (as the console does while that frame is in
-  flight, `RBREW_INTERP_QUERY_FAST=3`) was as fast in the tutorial but kept
+  flight, `SPLATPORT_INTERP_QUERY_FAST=3`) was as fast in the tutorial but kept
   Octo Valley black behind its fade.
 - Tried and dropped (the ground ink disappeared): answering with the older
   result while the query's end is still queued, or with the published result
@@ -1073,7 +1073,7 @@ the game thread waited in GX2QueryGetOcclusionResult for the render queue.
   controller's average; it used to drop the in-between frames for half a
   second. No in-between frame for 10 frames after a frame over 50 ms: those
   are loading frames that set up the ink map, and replaying them painted the
-  whole tutorial level pink (`RBREW_INTERP_HITCH_CLAMP=0`: old behaviour).
+  whole tutorial level pink (`SPLATPORT_INTERP_HITCH_CLAMP=0`: old behaviour).
 - Recording/replay sessions apply the tutorial motion policy every 6th frame
   instead of every 100 ms: the wall-clock step made replays drift apart and
   stop at the motion prompts ("Look left and right", "tilt upward").
@@ -1086,7 +1086,7 @@ the game thread waited in GX2QueryGetOcclusionResult for the render queue.
 
 Heavy tutorial frames (> 2300 draws): game 17 ms -> 11 ms (normal mode 14 ms).
 
-Octo Valley and level 1 (`Game\Replays\Level`, with `RBREW_PLAZA_60FPS=0`,
+Octo Valley and level 1 (`Game\Replays\Level`, with `SPLATPORT_PLAZA_60FPS=0`,
 the plaza mode it was recorded with): level 59.1 game steps/s, p10 110
 presents/s outside the plaza. In the level's heavy frames (> 1800 draws)
 the 120 mode needs 10.3 ms per frame, the normal mode 15.6 ms (it waits 38%
@@ -1100,15 +1100,15 @@ contact sheets show the HUD, ink and enemy ink intact.
 
 #### Update: the plaza, and flicker (2026-10-27, afternoon)
 
-Replays now keep the camera forward (`RBREW_GYRO=0`): the old recordings'
+Replays now keep the camera forward (`SPLATPORT_GYRO=0`): the old recordings'
 gyro tilted it to the ground, which made the plaza look easy. Facing the
 plaza centre the game draws ~3000 calls per frame.
 
-- 120 FPS in the plaza (`RBREW_INTERP_PLAZA=0`: not there). Its adaptive
+- 120 FPS in the plaza (`SPLATPORT_INTERP_PLAZA=0`: not there). Its adaptive
   time account (30 FPS frames when behind) tipped after the loading hitch
   into frames with twice the draws (~5900) and stayed at 46 FPS; in the
   120 FPS mode the plaza keeps its 60 FPS mode and the controller drops
-  in-between frames instead (`RBREW_PLAZA_ADAPTIVE_120=1`: account on).
+  in-between frames instead (`SPLATPORT_PLAZA_ADAPTIVE_120=1`: account on).
 - Which passes blend. The scene is drawn twice with depth (a pre-pass and
   the main pass). The "most draws" target was the GamePad image in the
   plaza (no motion at all in its in-between frames). The plaza now blends
@@ -1121,8 +1121,8 @@ plaza centre the game draws ~3000 calls per frame.
   from both neighbours although they agree. (The low tutorial numbers first
   measured with it came from in-between frames that were copies of N; see
   the evening update.)
-- Recording/replay: consecutive dumps `RBREW_FRAME_DUMP_FROM/_TO`, present
-  timestamps `RBREW_PRESENT_LOG`, pass list `RBREW_INTERP_PASS_LOG`.
+- Recording/replay: consecutive dumps `SPLATPORT_FRAME_DUMP_FROM/_TO`, present
+  timestamps `SPLATPORT_PRESENT_LOG`, pass list `SPLATPORT_INTERP_PASS_LOG`.
 
 | 1440p, 120 FPS mode | game steps/s | presented frames/s |
 |---|---|---|
@@ -1140,7 +1140,7 @@ plaza centre the game draws ~3000 calls per frame.
   correct motion, not flicker.
 - Both scene passes blend everywhere now (every full-size target except the
   HUD output), and a uniform block gets whatever the first draw with the same
-  bytes got (`RBREW_INTERP_CONTENT_CACHE=0`: per draw). The pre-pass and the
+  bytes got (`SPLATPORT_INTERP_CONTENT_CACHE=0`: per draw). The pre-pass and the
   main pass draw an object with the same bytes; matched separately, one pass
   could blend an object the other kept, and the depth test left holes (the
   green floor). Tutorial, 800 in-between frames: no area flicker (worst 0.84%,
@@ -1148,12 +1148,12 @@ plaza centre the game draws ~3000 calls per frame.
 - Tiny passes (128x1, 1x1: the eye adaptation) are not replayed: they blend
   the old luminance with the new one, so each replay sped the adaptation up,
   and with two in-between frames the second came out nearly black
-  (`RBREW_INTERP_REPLAY_TINY=1`: replay them).
-- 180 FPS (menu "Frame rate", `RBREW_FRAME_RATE=180`): two in-between frames
+  (`SPLATPORT_INTERP_REPLAY_TINY=1`: replay them).
+- 180 FPS (menu "Frame rate", `SPLATPORT_FRAME_RATE=180`): two in-between frames
   per step, blended at 1/3 and 2/3, both rendered right after frame N (the
   second kept like N) and presented a third of a frame apart. Not in the plaza
   (120 there). The controller's share covers both, so the second goes first.
-- 30 FPS for weak PCs (`RBREW_FRAME_RATE=30`): the game's own 30 FPS mode in
+- 30 FPS for weak PCs (`SPLATPORT_FRAME_RATE=30`): the game's own 30 FPS mode in
   every scene (the plaza sync hook sets the request bit, cleared again when
   left) and two vblanks per flip. Measured 30.0 frames and 60 logic steps per
   second in the tutorial; without the flip pacing it ran ~97 steps at 49 FPS.
@@ -1167,7 +1167,7 @@ plaza centre the game draws ~3000 calls per frame.
 
 Menu: "G-Sync / FreeSync" (`settings.ini` `gsync=`) presents with IMMEDIATE
 so a variable-refresh display follows each frame; off keeps MAILBOX.
-`RBREW_VK_PRESENT_MODE` still wins.
+`SPLATPORT_VK_PRESENT_MODE` still wins.
 
 ## 2026-10-29: plaza lighting, sky and time of day (work in progress)
 
@@ -1175,9 +1175,9 @@ so a variable-refresh display follows each frame; off keeps MAILBOX.
 - `Main` is re-blended each frame by guest function `0x0265E898` from the area lights (`MainPlaza`, `MainNews`): direction and intensity go to those sources, colours to `Main`.
 - The static depth shadow (object with the `Main` light pointer at +0x1198, cached direction at +0xF10) only rebuilds when its byte +0x47C is set; the driver sets it when the sun turns (0.2° steps).
 - Sun path: latitude 35.7°, declination 15° (sunrise 05:15, sunset 18:45); the game's own sun is reproduced at 14:34. Sunlight colour from Rayleigh/Mie/ozone transmittance; moonlight by night; lamps x2.6 and bloom at night; the lens flare off at night and under clouds.
-- Every write re-checks the parameter header (hash + vtable); a moved object triggers a new search. `RBREW_ENV_LIGHT=0`: original lights. Diagnostics: `RBREW_ENV_SCAN=<frame>` (dump all parameter objects), `RBREW_ENV_TRAP=<hex>,<frame>` (log the writer of a guest address).
+- Every write re-checks the parameter header (hash + vtable); a moved object triggers a new search. `SPLATPORT_ENV_LIGHT=0`: original lights. Diagnostics: `SPLATPORT_ENV_SCAN=<frame>` (dump all parameter objects), `SPLATPORT_ENV_TRAP=<hex>,<frame>` (log the writer of a guest address).
 
-**Sky** (`gx2_weather.cpp`, `gx2_weather_shaders.h`): the dome's colour draw into the HDR target is replaced by a full-screen sky at the far plane (Hillaire 2020 atmosphere LUTs, sun disc and glare, moon with phase, stars with sidereal rotation and a faint Milky Way, high cirrus). Volumetric clouds are ray-marched into a direction dome texture (2048x512 on High), one of 16 interleaved phases per frame. `RBREW_SKY=0`: the game's dome. `RBREW_ATMOSPHERE=0`: no sky/post work at all. `RBREW_SKY_DUMP=<n>`: raw dome and LUT dumps.
+**Sky** (`gx2_weather.cpp`, `gx2_weather_shaders.h`): the dome's colour draw into the HDR target is replaced by a full-screen sky at the far plane (Hillaire 2020 atmosphere LUTs, sun disc and glare, moon with phase, stars with sidereal rotation and a faint Milky Way, high cirrus). Volumetric clouds are ray-marched into a direction dome texture (2048x512 on High), one of 16 interleaved phases per frame. `SPLATPORT_SKY=0`: the game's dome. `SPLATPORT_ATMOSPHERE=0`: no sky/post work at all. `SPLATPORT_SKY_DUMP=<n>`: raw dome and LUT dumps.
 
 **Post (display space, before the HUD)**: half-resolution horizon AO, light shafts through silhouettes and clouds, wet ground with screen-space reflections and a sky fallback, bloom from the HDR scene target, contrast adaptive sharpening, filmic grade.
 
@@ -1202,41 +1202,41 @@ Not yet profiled with `dev analyze`; the frame time is CPU/guest-bound and grew 
 - Post: bloom is a 13-tap/tent chain from the HDR target (no more blocky pyramid), FXAA 3.11, lens fringes and fine grain ("Film look"), halation at low sun, stronger vibrance and contrast.
 - Wet ground rewritten: small soft-edged puddles in the noise minima, rough blurred reflections on asphalt (Fresnel capped), soaked surfaces darker and richer, paint and tiles less wet, raindrop rings only in puddles during rain.
 - Cinema mode (hides the HUD after the final scene pass; sway only there) exists but is not tuned yet. Screen-space rain streaks and weather sounds were removed again (to be redone).
-- Settings: `antialiasing`, `film_look`, `camera_motion`, `cinema_mode` in settings.ini; env: `RBREW_CINEMA=1`, `RBREW_LIGHTNING_TEST=1` (constant strike for screenshots), `RBREW_SHADER_ERRORS=1` (shader compiler log in release builds).
+- Settings: `antialiasing`, `film_look`, `camera_motion`, `cinema_mode` in settings.ini; env: `SPLATPORT_CINEMA=1`, `SPLATPORT_LIGHTNING_TEST=1` (constant strike for screenshots), `SPLATPORT_SHADER_ERRORS=1` (shader compiler log in release builds).
 
 Plaza replay, shaders High, 14:34 after rain (`ref4_874`): 49.9 FPS average, guest p50 18.1 ms (shaders off, same build: 50.7 in `prof_off`). With effects the render thread waits more on the GPU (wait_serial 13 % vs 3 %); the frame is still mostly bound by the render queue.
 
 ### 2026-10-30: realistic look (docs/graphics-plan.md, phases 1-3)
 
-- **Learned grade:** `tools/perf/fit_look.py` aligns our frames to the user's realistic reference sheet and fits a cubic colour transform per look (day, golden hour) from a distribution transfer (luminance histogram matching + Monge-Kantorovitch chroma transfer; plain regression flattened contrast because the AI reference is not pixel-aligned). The coefficients live in `gx2_weather_shaders.h` (`lookDay`, `lookGolden`); menu "Look: Realistic/Original", `RBREW_LOOK=0`. Fit only against the exact frames the reference was made from (`ref4_874`, `ref4_1112`): replays are not frame-exact across runs.
+- **Learned grade:** `tools/perf/fit_look.py` aligns our frames to the user's realistic reference sheet and fits a cubic colour transform per look (day, golden hour) from a distribution transfer (luminance histogram matching + Monge-Kantorovitch chroma transfer; plain regression flattened contrast because the AI reference is not pixel-aligned). The coefficients live in `gx2_weather_shaders.h` (`lookDay`, `lookGolden`); menu "Look: Realistic/Original", `SPLATPORT_LOOK=0`. Fit only against the exact frames the reference was made from (`ref4_874`, `ref4_1112`): replays are not frame-exact across runs.
 - **Air:** aerial perspective by depth with Mie in-scattering towards the sun, gated by the light-shaft mask; much weaker by day than at golden hour.
 - **Low sun:** tight veiling glare, diffraction spikes, four lens ghosts, dust motes lit only inside the shafts; the sun's light is boosted at low elevation (eye adaptation) and the evening sky light lowered, so lit sides read golden against darker shade; `BacksideColor` of the main light gives a golden rim at low sun.
-- **Temporal AA** after the composite: reprojection through depth and the previous camera, variance clipping in YCoCg, faster response under motion (`RBREW_TAA=0`). Plaza 48.3 FPS (`taa1_874`).
+- **Temporal AA** after the composite: reprojection through depth and the previous camera, variance clipping in YCoCg, faster response under motion (`SPLATPORT_TAA=0`). Plaza 48.3 FPS (`taa1_874`).
 
 ### 2026-10-30 (later): the game's final image is linear
 
 The TV image the composite reads (A2B10G10R10 UNORM) holds **linear** values; the scan-out encodes sRGB. The composite treated it as display-encoded (`linearColor(source)` ... `displayColor(out)`), so all post work ran on doubly-linearised values: the learned look raised blacks and washed colours out ("filter look"), and the aerial perspective covered almost every pixel. Fixed: the composite reads and writes linear; the look and histogram work on `displayColor(c)`. The aerial perspective density is now 0.000003/0.000018 per unit (day/golden), distant buildings only.
 
-Look fitted again (`tools/perf/fit_look.py`, `build/lookfit7`) on look-off frames against the higher-resolution reference. Luma percentiles at 14:34 (p5/p25/p50/p75/p95): reference 0.050/0.177/0.294/0.488/0.844, ours 0.046/0.210/0.345/0.587/0.844; saturation 0.276 vs 0.286. At 18:32: reference 0.079/0.194/0.298/0.440/0.789, ours 0.075/0.183/0.283/0.466/0.866; saturation 0.546 vs 0.599. An adaptive histogram tone match exists (`RBREW_TONE_MATCH=1`) but equalises dark views, so it is off.
+Look fitted again (`tools/perf/fit_look.py`, `build/lookfit7`) on look-off frames against the higher-resolution reference. Luma percentiles at 14:34 (p5/p25/p50/p75/p95): reference 0.050/0.177/0.294/0.488/0.844, ours 0.046/0.210/0.345/0.587/0.844; saturation 0.276 vs 0.286. At 18:32: reference 0.079/0.194/0.298/0.440/0.789, ours 0.075/0.183/0.283/0.466/0.866; saturation 0.546 vs 0.599. An adaptive histogram tone match exists (`SPLATPORT_TONE_MATCH=1`) but equalises dark views, so it is off.
 
 ### 2026-10-30 (evening): shadows, clouds, no filter look
 
-- Daytime sky fill reduced to 52 % of the game's ambient (`RBREW_ENV_AMBIENT_SCALE`), sun 15 % stronger: real shadow depth. The look adds a luma gamma about the 0.85 pivot (1.12 day, 1.06 golden).
+- Daytime sky fill reduced to 52 % of the game's ambient (`SPLATPORT_ENV_AMBIENT_SCALE`), sun 15 % stronger: real shadow depth. The look adds a luma gamma about the 0.85 pivot (1.12 day, 1.06 golden).
 - By day the look only scales saturation (no colour-balance shift); clarity 0.3, CAS much weaker, vignette almost off by day, grain 0.015: these were what read as a "filter".
 - Clouds: clear 0.44 coverage, sunlit cumulus x2.1 brighter, more sky light in the clouds; low sun fills the sky with warm light; the game's lens flare is off below 20 degrees of sun (cyan ghosts); warmer evening sky light.
 - Reference match at 14:34 (p5/p25/p50/p75/p95, saturation): reference 0.050/0.177/0.294/0.488/0.844, 0.276; ours 0.031/0.171/0.305/0.532/0.851, 0.266. Plaza 48.4 FPS (`q3_874`).
 - Daytime "sad/filter" fix: no sky mix on dry ground (it turned asphalt milky grey), ambient fill 68 % of the game's, bloom from 1.1 (neon signs glow), neon yellow-green paint tamed by 28 % in daylight. 14:34: p25 0.178 (ref 0.177), p50 0.304 (0.294), saturation 0.258 (0.276).
-- Plan phase 3/4 steps: far depth of field (blurred-minus-sharp difference by distance, 900-4500 units, `RBREW_DOF=0`), AO-driven weathering (dirt in corners and joints, world-space tone variation), sunset sky x2.7 warm fill. Plaza 49.4 FPS (`q6_874`); 14:34 p25 0.190 / p50 0.314, saturation 0.240 (reference 0.177 / 0.294 / 0.276).
+- Plan phase 3/4 steps: far depth of field (blurred-minus-sharp difference by distance, 900-4500 units, `SPLATPORT_DOF=0`), AO-driven weathering (dirt in corners and joints, world-space tone variation), sunset sky x2.7 warm fill. Plaza 49.4 FPS (`q6_874`); 14:34 p25 0.190 / p50 0.314, saturation 0.240 (reference 0.177 / 0.294 / 0.276).
 
 ### 2026-10-30 (night): texture packs, compare tool
 
-- **Texture packs work:** `Game\textures\<hash>.dds` (or `RBREW_TEXTURE_PACK=<dir>`) replaces level 0 of the texture with that content hash when DXGI format and size match the game texture; `RBREW_TEXTURE_DUMP=<dir>` writes the originals in exactly that layout. Verified with 40 BC1 textures recoloured red (ground, tower top and screen turned red).
+- **Texture packs work:** `Game\textures\<hash>.dds` (or `SPLATPORT_TEXTURE_PACK=<dir>`) replaces level 0 of the texture with that content hash when DXGI format and size match the game texture; `SPLATPORT_TEXTURE_DUMP=<dir>` writes the originals in exactly that layout. Verified with 40 BC1 textures recoloured red (ground, tower top and screen turned red).
 - **`tools/perf/compare_ref.py <prefix>`:** luma percentiles and saturation of `<prefix>_874`/`<prefix>_1112` frames 1800/2340 against the reference sheet, with a total error. p11 0.622 -> q6 0.434 -> q7 0.387 (day view error 0.013). Run-to-run noise is about 0.05 (clouds drift, camera varies), so smaller changes are not measurable this way.
 - Saturation: day chroma x1.02, golden x0.8; sunset sky x3.4 warm fill, less saturated.
 
 ### 2026-10-30: the big cumulus, cloud sliders
 
-- **Hero cloud:** one towering cumulus congestus ray-marched as its own volume (18 lobes: wide base at 1.5 km, towers narrowing to a crown of small domes at ~8.4 km, eroded by both noise volumes for cauliflower edges; own 6-step light march, multiple-scattering octaves, darker grey-blue underside). Starts 8.5 km from the plaza behind the tower (main view -z, slightly right) and drifts with the wind at 6 m/s along a 16 km path (about 45 min), dissolving at the end and building up again at the start; it slowly changes shape; fades out above 0.7 cloud cover and in rain. `RBREW_HERO_CLOUD=0`. Marched behind the layer clouds in the same dome texel pass (48/64/96 steps by quality).
+- **Hero cloud:** one towering cumulus congestus ray-marched as its own volume (18 lobes: wide base at 1.5 km, towers narrowing to a crown of small domes at ~8.4 km, eroded by both noise volumes for cauliflower edges; own 6-step light march, multiple-scattering octaves, darker grey-blue underside). Starts 8.5 km from the plaza behind the tower (main view -z, slightly right) and drifts with the wind at 6 m/s along a 16 km path (about 45 min), dissolving at the end and building up again at the start; it slowly changes shape; fades out above 0.7 cloud cover and in rain. `SPLATPORT_HERO_CLOUD=0`. Marched behind the layer clouds in the same dome texel pass (48/64/96 steps by quality).
 - Clear-weather layer coverage 0.30 (the big cloud stands against blue), far layer clouds melt into the haze sooner (no streaky horizon).
 - Menu: "Cloud amount" (Weather / 0-100 %) and "Big cumulus" on/off, live; settings.ini `cloud_amount`, `big_cloud`.
 
@@ -1245,38 +1245,38 @@ Look fitted again (`tools/perf/fit_look.py`, `build/lookfit7`) on look-off frame
 - **HD texture packs:** a replacement 2x/4x/8x the game texture's size (same DXGI format, its own mip chain) takes over the whole texture: storage is created at the HD size and every level in the file is uploaded; the game's own data is skipped. Same-size replacements still only replace level 0. Verified with 40 BC1 textures at 2x with full mip chains (49 FPS, no validation errors).
 - **Live weather** (Weather: "Live"): clear 6-14 min -> overcast 3-7 -> rain 3-7 (30 % thunderstorm 2-4) -> after the rain 5-10 -> clear, with the usual smooth transitions; a session starts clear.
 - **PC clock:** "Use the PC clock" sets the time of day from the local time.
-- **Fog** (0-100 %): exponential height fog (60-unit scale height above ground = camera - 25), lit by the sky and by the sun with a Mie phase, modulated by the light-shaft mask so shafts show in it. `RBREW_FOG`.
+- **Fog** (0-100 %): exponential height fog (60-unit scale height above ground = camera - 25), lit by the sky and by the sun with a Mie phase, modulated by the light-shaft mask so shafts show in it. `SPLATPORT_FOG`.
 - **Rays through cloud gaps:** shafts use the unattenuated sun (the shaft mask already contains the clouds), boosted up to 2.5x with broken clouds (cover 0.25-0.75); computed whenever it is not raining.
 - **Picture:** saturation, contrast (about mid grey), exposure in quarter stops, live. Menu pages longer than 16 rows scroll around the selection (a panel taller than the screen was not drawn).
-- Look strength now 0.3 by day (`RBREW_LOOK_STRENGTH`), up to 0.6 at golden hour: the full learned grade read as a global filter. The day picture keeps the game's own colours with deeper shadows.
+- Look strength now 0.3 by day (`SPLATPORT_LOOK_STRENGTH`), up to 0.6 at golden hour: the full learned grade read as a global filter. The day picture keeps the game's own colours with deeper shadows.
 - HD texture pipeline: `tools/textures/upscale_pack.py` (Real-ESRGAN x4plus, CPU: ~4 min per 1024² texture, ~8 min per 2048x1024) writes RGBA8 DDS with mips into `Game\textures`; BC colour textures accept RGBA8 HD replacements (no re-encoding loss). Model in `build\upscale\models` (downloaded with the user's OK, SHA-256 4fa0d389...82f1).
-- **Sun path turned** (`gx2_sky_model.h`): the sun now sets in the plaza's main view behind the tower (sunset azimuth +0.10/-0.995 in xz), as in the realistic reference, so evenings are backlit (tower in shade, silhouettes, warm sky, the glare and shafts can show). The afternoon sun no longer equals the game's own sun at 14:34; `RBREW_SUN_FRAME=game` restores that.
+- **Sun path turned** (`gx2_sky_model.h`): the sun now sets in the plaza's main view behind the tower (sunset azimuth +0.10/-0.995 in xz), as in the realistic reference, so evenings are backlit (tower in shade, silhouettes, warm sky, the glare and shafts can show). The afternoon sun no longer equals the game's own sun at 14:34; `SPLATPORT_SUN_FRAME=game` restores that.
 - **Contact shadows:** 14-step world-space march towards the sun per pixel against the depth buffer (feet, bollards, kerbs, props the game's shadow map is too coarse for), up to 60 % darkening on sunlit surfaces within 1200 units. No measurable cost (both A/B runs 20 FPS while the CPU upscaler was running in the background).
 - **Golden hour camera:** warm ground-bounce light on vertical surfaces (stronger on the side away from the sun), veiling glare whenever the camera faces roughly towards a low sun (lifts the darks to gold, strongest towards the sun), lens ghosts and glow also for a sun just outside the frame, bloom 2.8x and threshold 0.75 at golden hour so bright edges bleed. The reference's wall view has the sun in front as well; in the replay that view faces away from the sunset, so only the bounce applies there.
 - **No more yellow cast at golden hour:** the cast came from the raw transmittance colour of a low sun (deep orange) used for the game's sunlight and in every post effect. Both now apply a camera white balance (60 % towards golden white at the same luminance); the golden look no longer shifts the chroma mean; shade keys and the game's fog at low sun are neutral grey-blue. Shaded ground stays neutral, only directly sunlit surfaces are golden, as in the reference.
 - **Nothing hangs in the air near the camera:** aerial perspective starts 300 units out, the backlit darkening 150-600, height fog 120; the veiling glare only covers the part of the frame towards the sun.
-- **Camera motion blur** (180 degree shutter, 8 taps along the camera's screen motion from depth reprojection, in the TAA pass; menu "Camera motion blur", `RBREW_MOTION_BLUR`).
-- **HD textures:** 60 plaza colour textures upscaled (Real-ESRGAN 4x, resampled to 2x, RGBA8 with mips) in `Game\textures`; 3 skipped as normal/data maps. Benchmark runs copy only the exe, so they need `RBREW_TEXTURE_PACK=<Game\textures>` to test them.
-- Evening shadows: the game's shadow map smears a very low light into long streaks, so the light sent to the game casts shadows from at least 14 degrees (`RBREW_SHADOW_MIN_ELEVATION`); sky and light colour keep the real sun. Golden-hour depth gamma 1.16 (deeper blacks, slightly more contrast).
-- **Camera (in progress):** the player camera's field of view sits in degrees right before near/far (plaza: 55, 2, 20000, e.g. at 3EAE96AC); the game builds its sead::PerspectiveProjection (near, far, fovy rad, sin, cos, tan, aspect; e.g. 3CB40338) from it every frame. `find_fov` locates it by matching both. Writing it each frame fights the game's own zoom smoothing (written 70 gave an effective 67 and visible zoom pumping), so the writer only runs with `RBREW_CAMERA_FOV` set until the target value the game smooths towards is found. Day contrast slightly lower (depth gamma 1.07).
-- **Field of view works:** guest 0200F24C (agl camera: set field of view in degrees, then sead::PerspectiveProjection::setFovy) is a wrapped hook (`[hooks]` in `Manifest/Gambit_v16.manifest`, needs `dev setup`); the hook scales the angle by camera_fov/55 only when it equals the player camera's own field (found by `find_fov`), so the game's smoothing and run-widening stay intact. 62 degrees gives exactly a 62.0 degree projection; no pumping. Menu "Camera field of view" (default 62), `RBREW_CAMERA_FOV`, `RBREW_CAMERA_HOOK=0`.
+- **Camera motion blur** (180 degree shutter, 8 taps along the camera's screen motion from depth reprojection, in the TAA pass; menu "Camera motion blur", `SPLATPORT_MOTION_BLUR`).
+- **HD textures:** 60 plaza colour textures upscaled (Real-ESRGAN 4x, resampled to 2x, RGBA8 with mips) in `Game\textures`; 3 skipped as normal/data maps. Benchmark runs copy only the exe, so they need `SPLATPORT_TEXTURE_PACK=<Game\textures>` to test them.
+- Evening shadows: the game's shadow map smears a very low light into long streaks, so the light sent to the game casts shadows from at least 14 degrees (`SPLATPORT_SHADOW_MIN_ELEVATION`); sky and light colour keep the real sun. Golden-hour depth gamma 1.16 (deeper blacks, slightly more contrast).
+- **Camera (in progress):** the player camera's field of view sits in degrees right before near/far (plaza: 55, 2, 20000, e.g. at 3EAE96AC); the game builds its sead::PerspectiveProjection (near, far, fovy rad, sin, cos, tan, aspect; e.g. 3CB40338) from it every frame. `find_fov` locates it by matching both. Writing it each frame fights the game's own zoom smoothing (written 70 gave an effective 67 and visible zoom pumping), so the writer only runs with `SPLATPORT_CAMERA_FOV` set until the target value the game smooths towards is found. Day contrast slightly lower (depth gamma 1.07).
+- **Field of view works:** guest 0200F24C (agl camera: set field of view in degrees, then sead::PerspectiveProjection::setFovy) is a wrapped hook (`[hooks]` in `Manifest/Gambit_v16.manifest`, needs `dev setup`); the hook scales the angle by camera_fov/55 only when it equals the player camera's own field (found by `find_fov`), so the game's smoothing and run-widening stay intact. 62 degrees gives exactly a 62.0 degree projection; no pumping. Menu "Camera field of view" (default 62), `SPLATPORT_CAMERA_FOV`, `SPLATPORT_CAMERA_HOOK=0`.
 - Second hero cumulus across the plaza (behind the camera in the main view), rotated for a different shape, drifting the other way on its own cycle.
 
 ### 2026-10-30 (late): beginner menu, PC controls, camera, photo mode
 
 - **ESC menu for beginners:** "Graphics preset" at the top of the main page (Original = shaders off / Balanced / Realistic / Cinematic = realistic + cinema mode and sway; shows "Custom" once a single option differs). The long lighting page is split into "Graphics", "Weather & time" and "Camera & mouse"; a help line under the list explains the selected row in plain words. "Reset colours and brightness" resets saturation, contrast, exposure and fog.
-- **Mouse aiming like a PC game** (`mouse_direct`, default on; `RBREW_MOUSE_DIRECT=0` restores the stick blend): mouse counts (0.09 degree per count x sensitivity) turn the virtual GamePad, which the game's motion aiming follows 1:1, instead of being clamped to a stick deflection. Needs the game's own Motion Controls set to On.
+- **Mouse aiming like a PC game** (`mouse_direct`, default on; `SPLATPORT_MOUSE_DIRECT=0` restores the stick blend): mouse counts (0.09 degree per count x sensitivity) turn the virtual GamePad, which the game's motion aiming follows 1:1, instead of being clamped to a stick deflection. Needs the game's own Motion Controls set to On.
 - **Every GamePad input has a key:** special weapon (right stick click) on the middle mouse button, D-pad callouts on 1-4, L on Z, left stick click on C. Old settings files (no `bindings=2`) get these once where the input is unbound and the key is free.
-- **Camera distance / height** (plaza; menu, `RBREW_CAMERA_DISTANCE` percent, `RBREW_CAMERA_HEIGHT` units): guest 0281ADB4 `sead::LookAtCamera::doUpdateMatrix` is wrapped (`[hooks]` in `Manifest/Gambit_v16.manifest`); for the main camera (position = player camera eye) the position is moved along focus->eye and raised before the view matrix is built, then restored. The look-at target is only a point one unit ahead of the eye (moving along it did nothing, and the height tilted the view straight down); the orbit centre is the player camera's focus point at eye + 0x0C (distance ~70 at eye + 0xE8), and the aim keeps the game's offset from it. Verified in the plaza replay at 150 % / +10: character centred, more of the plaza in view. **Free fly camera** (testing): F7 toggles; arrows move, PageUp/PageDown height, keypad 4/6/8/2 look, Shift faster. `RBREW_CAMERA_HOOK=0` turns both hooks off.
-- **Cloud speed** (0-400 %, `RBREW_CLOUD_SPEED`): the clouds and the drifting cumulus run on their own clock, the weather clock scaled by the setting (jumps in the weather clock do not move them).
+- **Camera distance / height** (plaza; menu, `SPLATPORT_CAMERA_DISTANCE` percent, `SPLATPORT_CAMERA_HEIGHT` units): guest 0281ADB4 `sead::LookAtCamera::doUpdateMatrix` is wrapped (`[hooks]` in `Manifest/Gambit_v16.manifest`); for the main camera (position = player camera eye) the position is moved along focus->eye and raised before the view matrix is built, then restored. The look-at target is only a point one unit ahead of the eye (moving along it did nothing, and the height tilted the view straight down); the orbit centre is the player camera's focus point at eye + 0x0C (distance ~70 at eye + 0xE8), and the aim keeps the game's offset from it. Verified in the plaza replay at 150 % / +10: character centred, more of the plaza in view. **Free fly camera** (testing): F7 toggles; arrows move, PageUp/PageDown height, keypad 4/6/8/2 look, Shift faster. `SPLATPORT_CAMERA_HOOK=0` turns both hooks off.
+- **Cloud speed** (0-400 %, `SPLATPORT_CLOUD_SPEED`): the clouds and the drifting cumulus run on their own clock, the weather clock scaled by the setting (jumps in the weather clock do not move them).
 - **Photo mode:** F12 saves the next presented picture (without the FPS overlay and the menu) as `Screenshots\Splatoon_<date>_<time>.png` next to the executable (WIC PNG encoder). Cinema mode hides the HUD for photos.
 - Fixed: wet ground after rain never showed (the wetness assignment had ended up inside a comment).
 - The camera starts as the game's own (field of view 55, distance 100 %, height 0; old settings files with the earlier 62 default go back to 55); wider, farther or higher views are only applied when chosen in the menu. "Reset camera to the original" on the Camera & mouse page. New page **Tools & hacks**: free fly camera on/off (also F7), take a photo (also F12), cinema mode and its sway.
-- Cinema/photo sliders (`WeatherParams::cinema`, 28 vec4 now): focus blur (sharp at the screen-centre distance, 16-tap two-ring blur by relative depth difference, up to 9 px at 1440p; the Cinematic preset uses 40 %), vignette, white balance (warm/cool at constant luminance), sway strength. Wind direction rotates the cloud drift. Fly spots: three views per session to save and fly back to. `RBREW_FOCUS_BLUR`, `RBREW_VIGNETTE`, `RBREW_WHITE_BALANCE`. Plaza replay with focus blur 70 / vignette 60 / warmth 20: character sharp, background and near ground soft; 46 FPS (base run 43.5, same replay).
-- Known before these changes (also in the Codex runs since 16:17): one compute shader fails to compile with RBREW_SHADER_ERRORS=1 ("0:13 syntax error"); not investigated yet.
+- Cinema/photo sliders (`WeatherParams::cinema`, 28 vec4 now): focus blur (sharp at the screen-centre distance, 16-tap two-ring blur by relative depth difference, up to 9 px at 1440p; the Cinematic preset uses 40 %), vignette, white balance (warm/cool at constant luminance), sway strength. Wind direction rotates the cloud drift. Fly spots: three views per session to save and fly back to. `SPLATPORT_FOCUS_BLUR`, `SPLATPORT_VIGNETTE`, `SPLATPORT_WHITE_BALANCE`. Plaza replay with focus blur 70 / vignette 60 / warmth 20: character sharp, background and near ground soft; 46 FPS (base run 43.5, same replay).
+- Known before these changes (also in the Codex runs since 16:17): one compute shader fails to compile with SPLATPORT_SHADER_ERRORS=1 ("0:13 syntax error"); not investigated yet.
 
-- **Cinema mode without the shaders' help:** its HUD hiding now follows the game's frame structure itself (64+ depth draws, then the full-screen opaque composite into the TV image; every later TV draw is HUD), so it works with the shaders off and outside the plaza too (`RBREW_CINEMA_ANY=0`: plaza with shaders only). Verified in plaza replays with shaders high (133 frames) and off (71 frames): no HUD in any frame.
-- **Free camera in cinema mode:** switching cinema mode on in the menu turns the fly camera on. PC controls: mouse looks, WASD (or the left stick) moves, Space/Ctrl up/down, Shift fast, right stick looks; the game gets a neutral pad meanwhile, so the character waits. F7 returns to the game camera. `RBREW_FLY_TEST=1` (diagnostics) flies up and back by itself: the whole plaza area renders from above.
+- **Cinema mode without the shaders' help:** its HUD hiding now follows the game's frame structure itself (64+ depth draws, then the full-screen opaque composite into the TV image; every later TV draw is HUD), so it works with the shaders off and outside the plaza too (`SPLATPORT_CINEMA_ANY=0`: plaza with shaders only). Verified in plaza replays with shaders high (133 frames) and off (71 frames): no HUD in any frame.
+- **Free camera in cinema mode:** switching cinema mode on in the menu turns the fly camera on. PC controls: mouse looks, WASD (or the left stick) moves, Space/Ctrl up/down, Shift fast, right stick looks; the game gets a neutral pad meanwhile, so the character waits. F7 returns to the game camera. `SPLATPORT_FLY_TEST=1` (diagnostics) flies up and back by itself: the whole plaza area renders from above.
 - **User feedback round (video 17:50):** looking up at the sky left fewer than 64 3D draws, so the scene composite was not recognised: the effects dropped out for that frame and in cinema mode the HUD came back (the flash in the video). The plaza path now needs 2 depth draws, the generic cinema path 2 once the composite was seen within the last second (64 otherwise).
 - Mouse aiming (direct): up/down was inverted (negative pitch looks up) and 0.09 degree per count was far too fast; now 0.035 x sensitivity. The cursor shows while the ESC menu is open (relative mouse mode off) and is captured again when it closes.
 - Free camera zoom: mouse wheel or Q/E while flying, or the menu (15-110 degrees); the field of view hook uses it while the fly camera is on. Camera wiggle and its strength are also on the Camera & mouse page.
@@ -1284,23 +1284,23 @@ Look fitted again (`tools/perf/fit_look.py`, `build/lookfit7`) on look-off frame
 - Loading screen in HD: its camo mask (512x256), dot mask and squid icons (BC4 grey masks the game tints) are replaced 4x by `tools/textures/hd_masks.py` (each grey level upscaled as its own soft region and re-sharpened, so edges stay smooth without seams; BC4 re-encoded with mips). 19 files in `Game\textures`.
 - Octo Valley belongs to the plaza's scene kind (active_scene_type 2, its own scene id), so the shaders already run there; its lights are not driven yet (the light search looks for PlazaDay).
 
-- **Spawn hack** (menu Cinema, photo & hacks; plaza): the player camera holds the character's position at eye - 0x1C; the player object (e.g. 3CB3D508) holds it 8 times within ~1.5 KB (current, previous, matrix columns). Writing one copy is undone the next frame; writing all moves the character for good and the camera follows. `find_player_copy` finds the object by clustering heap copies of the position (outside the camera struct). Three spawn spots: save where the character stands, spawn there, or spawn in front of the (free) camera (it drops to the ground). Verified with `RBREW_SPAWN_TEST=<frame>`: saved at x 63.6, spawned back from x 111.4, stayed until the replay walked on. Diagnostics: `RBREW_PLAYER_SCAN=<f1>,<f2>`, `RBREW_PLAYER_POKE=<hex>,<frame>` (+`RBREW_PLAYER_POKE_ALL=1`).
+- **Spawn hack** (menu Cinema, photo & hacks; plaza): the player camera holds the character's position at eye - 0x1C; the player object (e.g. 3CB3D508) holds it 8 times within ~1.5 KB (current, previous, matrix columns). Writing one copy is undone the next frame; writing all moves the character for good and the camera follows. `find_player_copy` finds the object by clustering heap copies of the position (outside the camera struct). Three spawn spots: save where the character stands, spawn there, or spawn in front of the (free) camera (it drops to the ground). Verified with `SPLATPORT_SPAWN_TEST=<frame>`: saved at x 63.6, spawned back from x 111.4, stayed until the replay walked on. Diagnostics: `SPLATPORT_PLAYER_SCAN=<f1>,<f2>`, `SPLATPORT_PLAYER_POKE=<hex>,<frame>` (+`SPLATPORT_PLAYER_POKE_ALL=1`).
 - Menu: every shader-related entry is labelled (experimental).
 
-- **Shaders, field of view and camera features in every 3D scene** (`RBREW_SHADERS_ANYWHERE=0`: plaza only): the gate was `scene type == 2`. Scene types seen: 16 = title/boot, 2 = plaza, 5 = tutorial. Outside the plaza the game's lights are not driven; sky and post use a fixed afternoon sun from the game's sun direction, no rain. Tutorial replay: realistic sky, volumetric clouds and lens flare now show. A failed camera search waits 5 s before the next (the title screen searched every frame). `[scene] type t id i` is logged on every change (for Octo Valley's id).
+- **Shaders, field of view and camera features in every 3D scene** (`SPLATPORT_SHADERS_ANYWHERE=0`: plaza only): the gate was `scene type == 2`. Scene types seen: 16 = title/boot, 2 = plaza, 5 = tutorial. Outside the plaza the game's lights are not driven; sky and post use a fixed afternoon sun from the game's sun direction, no rain. Tutorial replay: realistic sky, volumetric clouds and lens flare now show. A failed camera search waits 5 s before the next (the title screen searched every frame). `[scene] type t id i` is logged on every change (for Octo Valley's id).
 - **Field of view outside cinema mode:** verified in the plaza replay, `[camera] field of view 55.0 -> 75.0`; the search starts a few seconds after entering a scene.
-- **Camera wiggle moves the real camera** (look-at hook: yaw, pitch, roll from incommensurate sines, ~0.7 degree at 100 %), whenever 'Camera wiggle' is on, not only in cinema mode; the old 2-pixel picture shift (cinema only) was hardly visible (`RBREW_IMAGE_SWAY=1` restores it).
-- **Clouds and rays:** silver linings (forward-scattering lobe g 0.93 at low optical depth) on layer and hero clouds; broken cover keeps gaps up to ~85 % (the layer closes only near full cover or in rain); sky shafts are now relative to the sky's brightness (brighter in the shafts, darker between them; the previous absolute sun term washed the sky out to a flat grey). `RBREW_FLY_TEST=2` points the fly camera at the sun. Distinct volumetric shafts like the reference images still need a cloud shadow map march (not done).
+- **Camera wiggle moves the real camera** (look-at hook: yaw, pitch, roll from incommensurate sines, ~0.7 degree at 100 %), whenever 'Camera wiggle' is on, not only in cinema mode; the old 2-pixel picture shift (cinema only) was hardly visible (`SPLATPORT_IMAGE_SWAY=1` restores it).
+- **Clouds and rays:** silver linings (forward-scattering lobe g 0.93 at low optical depth) on layer and hero clouds; broken cover keeps gaps up to ~85 % (the layer closes only near full cover or in rain); sky shafts are now relative to the sky's brightness (brighter in the shafts, darker between them; the previous absolute sun term washed the sky out to a flat grey). `SPLATPORT_FLY_TEST=2` points the fly camera at the sun. Distinct volumetric shafts like the reference images still need a cloud shadow map march (not done).
 
 ### 2026-10-30 (late): Octo Valley, tutorial and levels
 
-- Scene types: 16 title, 2 plaza, 3 Octo Valley, 5/6 tutorial, 1 story level. Full shaders (sky, clouds, time of day, weather) in plaza, Octo Valley and tutorial; story levels get the picture effects only (contact shadows, AO, bloom, edge smoothing, colours, focus blur) with the game's own sky and lights, sun direction read from the level's Main light (`RBREW_LEVEL_EFFECTS=0`: original; `RBREW_SHADERS_ANYWHERE=all`: everything everywhere).
-- Scene lights outside the plaza are found automatically: the group holding the 'Main' directional light (Octo Valley: 'Common', 1 directional, 2 ambient, 2 fog). Their fog keeps its own values (the plaza's fog keys turned Octo Valley white). Driven lights fade in over 1.5 s after a scene change (`RBREW_LIGHT_FADE=0`: at once); the search starts 20 frames after the change, the camera search 15 frames (was 120/300).
-- Octo Valley's view data is not in the plaza's uniform layout in any bank, so the effects take the camera from the game's own look-at camera (hook) and field of view when no bank decodes (`RBREW_HOOK_CAMERA=0`: off); a camera up to 0.5 s old bridges frames the hook skipped. The scene depth may be smaller than the TV image (same aspect accepted).
-- Octo Valley's sky is its own sphere (494 vertices, radius 3.6-18.7 km): outside the plaza the sky draw is found by shape (a big dome around its origin) instead of the plaza mesh hash (`RBREW_SKY_ANYWHERE=0`: the game's sky). Below the horizon the sky continues as horizon haze (Octo Valley's islands, a high free camera). The aerial perspective is off outside the plaza (`RBREW_HAZE_ANYWHERE=1`).
-- Test recording: `Game\Octo aufnehmen.bat` (own folder per recording); replay `Octo-20261030_205454` reaches Octo Valley and mission 1. Diagnostics: `RBREW_WEATHER_WHY=1`.
+- Scene types: 16 title, 2 plaza, 3 Octo Valley, 5/6 tutorial, 1 story level. Full shaders (sky, clouds, time of day, weather) in plaza, Octo Valley and tutorial; story levels get the picture effects only (contact shadows, AO, bloom, edge smoothing, colours, focus blur) with the game's own sky and lights, sun direction read from the level's Main light (`SPLATPORT_LEVEL_EFFECTS=0`: original; `SPLATPORT_SHADERS_ANYWHERE=all`: everything everywhere).
+- Scene lights outside the plaza are found automatically: the group holding the 'Main' directional light (Octo Valley: 'Common', 1 directional, 2 ambient, 2 fog). Their fog keeps its own values (the plaza's fog keys turned Octo Valley white). Driven lights fade in over 1.5 s after a scene change (`SPLATPORT_LIGHT_FADE=0`: at once); the search starts 20 frames after the change, the camera search 15 frames (was 120/300).
+- Octo Valley's view data is not in the plaza's uniform layout in any bank, so the effects take the camera from the game's own look-at camera (hook) and field of view when no bank decodes (`SPLATPORT_HOOK_CAMERA=0`: off); a camera up to 0.5 s old bridges frames the hook skipped. The scene depth may be smaller than the TV image (same aspect accepted).
+- Octo Valley's sky is its own sphere (494 vertices, radius 3.6-18.7 km): outside the plaza the sky draw is found by shape (a big dome around its origin) instead of the plaza mesh hash (`SPLATPORT_SKY_ANYWHERE=0`: the game's sky). Below the horizon the sky continues as horizon haze (Octo Valley's islands, a high free camera). The aerial perspective is off outside the plaza (`SPLATPORT_HAZE_ANYWHERE=1`).
+- Test recording: `Game\Octo aufnehmen.bat` (own folder per recording); replay `Octo-20261030_205454` reaches Octo Valley and mission 1. Diagnostics: `SPLATPORT_WEATHER_WHY=1`.
 
-- **HD textures for everyone, locally:** `HD-Textures.bat` (repo root) starts the game with `RBREW_TEXTURE_DUMP=Game\texture-dump`, then runs `scripts/hd_textures.py` (tracked; `tools/` is git-ignored): Real-ESRGAN x4plus with the network written inline (no basicsr), model downloaded once with SHA-256 check into `build\upscale\models`, CUDA in half precision when available, colour BC1-3 -> RGBA8 at 2x with mips, flat BC4 masks (loading screen) -> sharp BC4 at 4x, existing files skipped. The results derive from the game's files and are never committed. Checked: 128x128 colour texture and a 64x64 mask, sizes and colours correct (CPU: 3 s).
+- **HD textures for everyone, locally:** `HD-Textures.bat` (repo root) starts the game with `SPLATPORT_TEXTURE_DUMP=Game\texture-dump`, then runs `scripts/hd_textures.py` (tracked; `tools/` is git-ignored): Real-ESRGAN x4plus with the network written inline (no basicsr), model downloaded once with SHA-256 check into `build\upscale\models`, CUDA in half precision when available, colour BC1-3 -> RGBA8 at 2x with mips, flat BC4 masks (loading screen) -> sharp BC4 at 4x, existing files skipped. The results derive from the game's files and are never committed. Checked: 128x128 colour texture and a 64x64 mask, sizes and colours correct (CPU: 3 s).
 
 ## Host spin waits on small CPUs (2026-10-30)
 
@@ -1317,7 +1317,7 @@ awaited thread, the game thread or another guest thread needs.
 Change: `rbrew_host_spin_budget` (`runtime/host_sleep.h`) keeps each wait's
 original budget when the process may use >= 8 logical CPUs and caps it at
 50 us otherwise; the waits then sleep on the same atomics as before.
-`RBREW_HOST_SPIN=full` restores the old budgets on any CPU, `=<us>` sets a
+`SPLATPORT_HOST_SPIN=full` restores the old budgets on any CPU, `=<us>` sets a
 cap. Ordering, wake-up protocol, queue contents and rendering are unchanged.
 The Vulkan recorder's ~0.1 ms pause-count loops were capped too at first,
 but that slowed `npc_100` on two CPUs from 1.41 to 1.56 ms per synthetic
@@ -1327,7 +1327,7 @@ frame (sleep/wake per published chunk), so they keep their original counts.
 thread computes 8 fixed chunks and posts 40 render tasks after each, then
 waits for the queue (the plaza's occlusion read); a second guest thread
 computes 1 ms and sleeps 2 ms. Work is fixed and checksummed (identical in
-all runs). `RBREW_BENCH_AFFINITY` restricts the process. Seven alternating
+all runs). `SPLATPORT_BENCH_AFFINITY` restricts the process. Seven alternating
 runs per mode on the Ryzen 7 8700F, median (p50 spread):
 
 | CPUs | Mode | Frame p50 | Frame p95 | Frame max | Guest thread steps/s | Process CPU per frame |
@@ -1347,8 +1347,8 @@ synthetic frame. These are synthetic thread-scheduling measurements, not game
 FPS; the gain in the game depends on how many guest threads are busy.
 
 All 59 non-paired CTest cases pass with the default and with
-`RBREW_HOST_SPIN=0` (every wait sleeps at once). `advanced_paired` and
+`SPLATPORT_HOST_SPIN=0` (every wait sleeps at once). `advanced_paired` and
 `guest_paired_equivalence` fail identically on the unmodified baseline.
 Not changed: `rbrew_host_sleep_until` still spins the last 600 us of guest
 `OSSleepTicks` and vblank waits for timing precision; capping it needs a
-sleep-frequency trace (`RBREW_SLEEP_TRACE`) from the plaza first.
+sleep-frequency trace (`SPLATPORT_SLEEP_TRACE`) from the plaza first.

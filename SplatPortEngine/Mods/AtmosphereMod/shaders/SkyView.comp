@@ -1,0 +1,46 @@
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 10, rgba16f) uniform writeonly image2D outImage;
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+    if (id.x >= 192 || id.y >= 216) return;
+    bool moonHalf = id.y >= 108;
+    vec2 uv = (vec2(id.x, id.y % 108) + 0.5) / vec2(192.0, 108.0);
+    vec3 light = moonHalf ? p.moon.xyz : p.sun.xyz;
+    float r = Rg + viewHeight, horizon = PI - acos(sqrt(r * r - Rg * Rg) / r), zenith;
+    if (uv.y < 0.5) {
+        float c = 1.0 - 2.0 * uv.y;
+        zenith = horizon * (1.0 - c * c);
+    } else {
+        float c = 2.0 * uv.y - 1.0;
+        zenith = horizon + (PI - horizon) * c * c;
+    }
+    vec2 lh = normalize(vec2(light.x, light.z) + vec2(1e-6, 0.0));
+    float az = uv.x * PI, ca = cos(az), sa = sin(az);
+    vec2 dh = vec2(lh.x * ca - lh.y * sa, lh.x * sa + lh.y * ca);
+    vec3 dir = vec3(dh.x * sin(zenith), cos(zenith), dh.y * sin(zenith));
+    vec3 o = vec3(0.0, r, 0.0);
+    float tG = raySphereNear(o, dir, Rg), tMax = tG > 0.0 ? tG : raySphere(o, dir, Rt);
+    tMax = min(tMax, 400.0);
+    float c = dot(dir, light), phR = rayleighPhase(c), phM = miePhase(c);
+    vec3 L = vec3(0.0), throughput = vec3(1.0);
+    const int N = 32;
+    float tPrev = 0.0;
+    for (int i = 0; i < N; ++i) {
+        float t = tMax * pow((float(i) + 0.5) / float(N), 1.6), dt = t - tPrev;
+        tPrev = t;
+        vec3 q = o + dir * t;
+        float h = length(q);
+        vec3 sR, ext;
+        float sM;
+        medium(h - Rg, sR, sM, ext);
+        vec3 up = q / h;
+        float mu = dot(up, light);
+        vec3 lightT = transmittance(h, mu) * step(raySphereNear(q, light, Rg), 0.0);
+        vec3 S = sR * phR + vec3(sM * phM);
+        vec3 inscatter = lightT * S + multiScatter(h, mu) * (sR + vec3(sM));
+        vec3 stepT = exp(-ext * dt);
+        L += throughput * inscatter * (1.0 - stepT) / max(ext, vec3(1e-6));
+        throughput *= stepT;
+    }
+    imageStore(outImage, id, vec4(L, 1.0));
+}

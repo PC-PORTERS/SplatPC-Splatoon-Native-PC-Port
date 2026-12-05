@@ -1,0 +1,60 @@
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(binding = 11, rgba8) uniform writeonly image3D outVolume;
+vec3 hash33(vec3 q) {
+    q = vec3(dot(q, vec3(127.1, 311.7, 74.7)), dot(q, vec3(269.5, 183.3, 246.1)), dot(q, vec3(113.5, 271.9, 124.6)));
+    return fract(sin(q) * 43758.5453123);
+}
+float worley(vec3 x, float period) {
+    vec3 cell = floor(x), f = fract(x);
+    float best = 1e9;
+    for (int k = -1; k <= 1; ++k) {
+        for (int j = -1; j <= 1; ++j) {
+            for (int i = -1; i <= 1; ++i) {
+                vec3 o = vec3(i, j, k), c = mod(cell + o, period);
+                vec3 d = o + hash33(c) - f;
+                best = min(best, dot(d, d));
+            }
+        }
+    }
+    return 1.0 - sqrt(best);
+}
+float worleyFbm(vec3 x, float period) {
+    return worley(x * period, period) * 0.625 + worley(x * period * 2.0, period * 2.0) * 0.25 +
+           worley(x * period * 4.0, period * 4.0) * 0.125;
+}
+float gradientNoise(vec3 x, float period) {
+    vec3 i = floor(x), f = fract(x), u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float n[8];
+    for (int k = 0; k < 8; ++k) {
+        vec3 o = vec3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        vec3 g = normalize(hash33(mod(i + o, period)) * 2.0 - 1.0);
+        n[k] = dot(g, f - o);
+    }
+    return mix(mix(mix(n[0], n[1], u.x), mix(n[2], n[3], u.x), u.y),
+               mix(mix(n[4], n[5], u.x), mix(n[6], n[7], u.x), u.y), u.z);
+}
+float perlinFbm(vec3 x, float period) {
+    float sum = 0.0, amp = 0.5, total = 0.0;
+    for (int o = 0; o < 6; ++o) {
+        sum += gradientNoise(x * period, period) * amp;
+        total += amp;
+        amp *= 0.5;
+        period *= 2.0;
+    }
+    return sum / total * 0.5 + 0.5;
+}
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID), size = imageSize(outVolume);
+    if (any(greaterThanEqual(id, size))) return;
+    vec3 x = (vec3(id) + 0.5) / vec3(size);
+    vec4 v;
+    if (p.effects.x < 0.5) {
+        float perlin = perlinFbm(x, 4.0);
+        float w = worleyFbm(x, 4.0);
+        float perlinWorley = saturate(remap(perlin, w - 1.0, 1.0, 0.0, 1.0));
+        v = vec4(perlinWorley, worleyFbm(x, 4.0), worleyFbm(x, 8.0), worleyFbm(x, 16.0));
+    } else {
+        v = vec4(worleyFbm(x, 2.0), worleyFbm(x, 4.0), worleyFbm(x, 8.0), 1.0);
+    }
+    imageStore(outVolume, id, v);
+}

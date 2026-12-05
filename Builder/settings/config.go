@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,7 +50,7 @@ type Configuration struct {
 	FrameRate        int    // 30, 60, 120, 180
 	Plaza60FPS       bool
 	ShaderQuality    int  // 0: Off, 1: Low, 2: Balanced, 3: High
-	Fullscreen       bool // default true
+	Fullscreen       bool // default false
 	GSync            bool // default false
 	FPSOverlay       bool
 	Gyro             bool
@@ -117,7 +116,7 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		FrameRate:        60,
 		Plaza60FPS:       true,
 		ShaderQuality:    0, // Original clean game at 60 fps
-		Fullscreen:       true,
+		Fullscreen:       false,
 		GSync:            false,
 		FPSOverlay:       false,
 		Gyro:             true,
@@ -181,26 +180,17 @@ func CalculateDefaultJobs() int {
 		cpus = 1
 	}
 
-	if runtime.GOOS == "linux" {
-		// Parse /proc/meminfo to calculate memory-safe jobs
-		if data, err := os.ReadFile("/proc/meminfo"); err == nil {
-			lines := strings.Split(string(data), "\n")
-			for _, line := range lines {
-				if strings.HasPrefix(line, "MemAvailable:") {
-					fields := strings.Fields(line)
-					if len(fields) >= 2 {
-						var kb int
-						fmt.Sscanf(fields[1], "%d", &kb)
-						memJobs := kb / (3 * 1024 * 1024)
-						if memJobs < 1 {
-							memJobs = 1
-						}
-						if cpus > memJobs {
-							return memJobs
-						}
-					}
-				}
-			}
+	if avail := availableMemoryBytes(); avail > 0 {
+		bytesPerJob := uint64(3) * 1024 * 1024 * 1024
+		if runtime.GOOS == "windows" {
+			bytesPerJob = 4 * 1024 * 1024 * 1024
+		}
+		memJobs := int(avail / bytesPerJob)
+		if memJobs < 1 {
+			memJobs = 1
+		}
+		if cpus > memJobs {
+			return memJobs
 		}
 	}
 	return cpus

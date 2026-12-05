@@ -1,0 +1,45 @@
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 10, rgba16f) uniform writeonly image2D outImage;
+vec3 viewPos(vec2 uv) {
+    float d = textureLod(sceneDepth, uv, 0.0).r;
+    return viewDirection(uv) * viewDistance(d);
+}
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy), size = imageSize(outImage);
+    if (any(greaterThanEqual(id, size))) return;
+    vec2 uv = (vec2(id) + 0.5) / vec2(size), texel = 1.0 / vec2(size);
+    float d = textureLod(sceneDepth, uv, 0.0).r;
+    if (skyMask(d) > 0.5) {
+        imageStore(outImage, id, vec4(1.0));
+        return;
+    }
+    vec3 P = viewPos(uv);
+    vec3 px = viewPos(uv + vec2(texel.x, 0.0)), nx = viewPos(uv - vec2(texel.x, 0.0));
+    vec3 py = viewPos(uv + vec2(0.0, texel.y)), ny = viewPos(uv - vec2(0.0, texel.y));
+    vec3 dx = abs(px.z - P.z) < abs(nx.z - P.z) ? px - P : P - nx;
+    vec3 dy = abs(py.z - P.z) < abs(ny.z - P.z) ? py - P : P - ny;
+    vec3 N = normalize(cross(dx, dy));
+    if (dot(N, -P) < 0.0) N = -N;
+    const float radius = 9.0;
+    float screenRadius = clamp(radius * p.proj.y / max(-P.z, 1.0) * 0.5, 3.0 * texel.y, 0.12);
+    int dirs = int(p.exposure.w) >= 3 ? 8 : 6, steps = 5;
+    float noise = hash12(vec2(id) + p.clouds.z * 7.13) * 6.2831853;
+    float occlusion = 0.0;
+    for (int i = 0; i < dirs; ++i) {
+        float a = noise + float(i) * 6.2831853 / float(dirs);
+        vec2 dir = vec2(cos(a), sin(a)) * vec2(size.y / float(size.x), 1.0) * screenRadius;
+        float best = 0.0;
+        for (int s = 1; s <= steps; ++s) {
+            float t = (float(s) - hash12(vec2(id) + float(i * 7 + s))) / float(steps);
+            vec2 q = uv + dir * t;
+            if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) break;
+            vec3 v = viewPos(q) - P;
+            float len = length(v);
+            float falloff = saturate(1.0 - len * len / (radius * radius * 1.6));
+            best = max(best, saturate(dot(N, v / max(len, 1e-4)) - 0.12) * falloff);
+        }
+        occlusion += best;
+    }
+    float visibility = pow(saturate(1.0 - occlusion / float(dirs)), 1.6);
+    imageStore(outImage, id, vec4(visibility, -P.z, 0.0, 1.0));
+}

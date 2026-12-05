@@ -16,23 +16,7 @@ An unofficial native PC port of **Splatoon (Wii U)** for **Windows and Linux**, 
 
 ## Features
 
-**Realistic graphics (experimental, off by default)**
-
-Turn it on in the settings menu with *Graphics preset* (Balanced, Realistic or Cinematic); *Original* keeps the clean game at 60 FPS.
-- The game's own lights follow a **time of day**: sunrise, golden hour, sunset and night with moon and stars, or the PC clock
-- **Weather**: clear, overcast, rain, thunderstorm with lightning, after the rain (wet ground), or *Live*, where it changes by itself
-- A physically based **sky** with **volumetric clouds**, two towering cumulus clouds, silver linings and **light shafts** through cloud gaps
-- **Contact shadows**, ambient occlusion, bloom, edge smoothing (FXAA + TAA), motion blur, focus blur and colour controls (saturation, contrast, warmth, vignette, saved looks)
-- Runs in the **plaza, Octo Valley and the tutorial**; story levels keep their own sky and lights and get the picture effects only
-
-Supported game versions: [VersionDb.md](VersionDb.md) (base game v16 and update 288, EUR). Details of the 288 update: [docs/update-288.md](docs/update-288.md).
-
-## Playing
-**Camera, cinema mode and PC controls**
-- Field of view, camera distance and height, and a hand-held camera wiggle
-- **Cinema mode**: no HUD and a free camera to fly anywhere for screenshots; **F12** saves a photo without menus
-- Direct **PC mouse aiming** (1:1, like a PC shooter) and a key for every GamePad input
-- Camera spots and character spawn points for testing
+- A complete mod loader and modding api
 
 **HD textures (optional, built on your PC)**
 - **SplatPC Builder** upscales the textures you saw while playing with Real-ESRGAN into `Game/textures`; nothing is downloaded or shared
@@ -58,8 +42,6 @@ Supported game versions: [VersionDb.md](VersionDb.md) (base game v16 and update 
 ---
 
 **Online server:** pick the SplatPC community server, [Protarium Network](https://protarium.online) or your own in the builder settings.
-
-**More docs:** [Online play and anti-cheat](docs/ONLINE.md) · [Run your own server](docs/SERVER.md) · [Update 288](docs/update-288.md)
 
 ## Requirements
 
@@ -107,11 +89,9 @@ Official game updates (such as EUR revision 288) and resource mods are handled d
 
 ## Controls
 
-**Esc** (or the touchpad button of a PlayStation controller) opens the port's settings menu (ImGui): render resolution (applies at the next start), the graphics preset, plaza 60 FPS on/off, frame rate, G-Sync / FreeSync, fullscreen, performance overlay, controller gyro on/off, gyro sensitivity, inverted gyro up/down, mouse sensitivity, volume and quit. Two pages show and rebind every GamePad input for keyboard & mouse and for the controller: select a row, press Enter/Cross, then the new key or button (a key already in use swaps with the old one; Delete/Square clears; "Reset to defaults" restores the layout below). The game keeps running but gets no input while the menu is open. Choices are saved in `settings.ini` next to the game executable (`Splatoon.exe` / `Splatoon`); an environment variable that is set (for example `RBREW_PLAZA_60FPS`, `RBREW_GYRO`, `RBREW_RENDER_RESOLUTION`) still wins over the file.
+**Esc** (or the touchpad button of a PlayStation controller) opens the port's settings menu (ImGui): render resolution (applies at the next start), the graphics preset, plaza 60 FPS on/off, frame rate, G-Sync / FreeSync, fullscreen, performance overlay, controller gyro on/off, gyro sensitivity, inverted gyro up/down, mouse sensitivity, volume and quit. Two pages show and rebind every GamePad input for keyboard & mouse and for the controller: select a row, press Enter/Cross, then the new key or button (a key already in use swaps with the old one; Delete/Square clears; "Reset to defaults" restores the layout below). The game keeps running but gets no input while the menu is open. Choices are saved in `settings.ini` next to the game executable (`Splatoon.exe` / `Splatoon`); an environment variable that is set (for example `SPLATPORT_PLAZA_60FPS`, `SPLATPORT_GYRO`, `SPLATPORT_RENDER_RESOLUTION`) still wins over the file.
 
 **Graphics (experimental).** The default is the original look at 60 FPS. The *Graphics preset* turns on the new lighting: the game's own lights follow a time of day (sunrise, sunset, night with moon and stars) and the weather (clear, overcast, rain, thunderstorm, after the rain, or live), a physically based sky with volumetric clouds and light shafts, contact shadows, ambient occlusion, bloom, edge smoothing and colour controls. This runs in the plaza, Octo Valley and the tutorial; story levels keep their own sky and lights and get the picture effects only. The *Camera & mouse* page has direct PC mouse aiming (needs the game's Motion Controls on), field of view, camera distance/height and a camera wiggle. *Cinema, photo & hacks* hides the HUD and frees the camera (mouse to look, WASD to fly, Space/Ctrl up/down, Shift faster, F7 back), takes photos (**F12**, saved to `Screenshots`), and saves/restores camera spots and character spawn points. Every new effect has an environment switch back to the original behaviour (see `docs/performance.md`).
-
-The game starts in borderless fullscreen; **F11** switches to a 1280×720 window and back. The TV scene renders internally at the console's **1280×720** (light on the GPU) and is scaled to the window. For a sharper image set `RBREW_RENDER_RESOLUTION` before starting: `native` (your desktop resolution), `1080p`, `1440p` or any `WIDTHxHEIGHT`. The game's camera and UI keep their original layout.
 
 Controllers (Xbox, PlayStation or any SDL2 controller): buttons are mapped by position, like on the Wii U GamePad. The right stick controls the camera.
 
@@ -135,39 +115,6 @@ Keyboard and mouse (default layout, rebindable in the menu):
 | Tab | GamePad view (the mouse becomes the touch screen) NOT WORKING YET|
 | F3 | Show/hide the debug overlay (ImGui windows: FPS, frame time, 1% low, frame-time graph, waits, RAM, shader compiles and diagnostics). |
 | F8 / F9 | Start/stop an extended diagnostic recording / save a diagnostic snapshot to `Game/Diagnostics` |
-
-## Runtime switches
-
-| Category / Variable | Options / Default | Description |
-| --- | --- | --- |
-| **`RBREW_PAIRED_INLINE`** | `0` *(Default: compile-time decode)* | Restores interpreted paired-single instructions for A/B comparisons. |
-| **`RBREW_QUERY_ASYNC`** | `0` | Forces all queued occlusion-query reads to wait. |
-| **`RBREW_SCAN_COPY`** | `0` | Controls scan copy behavior. |
-| **`RBREW_STICK_GYRO_YAW`** | `1` | Enables gyro yaw tied to the stick. |
-| **`RBREW_AC_CONNECT`** | `ok` | Simulates the legacy online connection attempt at boot. |
-| **`RBREW_BLEND_COMBINE_OLD`** | `1` | Uses the legacy blend combine method. |
-| **`RBREW_SCAN_SLICE_MATCH`** | `0` | Disables scan slice matching. |
-| **`RBREW_STREAMOUT_FLUSH_PUBLISH`** | `1` | Enables immediate stream-out flush publishing. |
-| **`RBREW_FRAME_PACING`** | `0`, `auto`, `vsync` | Configures frame pacing: `0` (no flip pacing), `auto` (holds 30 FPS in heavy scenes), `vsync` (console-strict). |
-| **`RBREW_AX_FILTERS`** | `0` | Disables AX audio filters. |
-| **`RBREW_GYRO_INVERT_PITCH`** | `1` | Inverts gyro pitch control. |
-| **`RBREW_GYRO_INVERT_YAW`** | `1` | Inverts gyro yaw control. |
-| **`RBREW_STREAMOUT_EAGER`** | `1` | Uses legacy per-draw stream-out readback. |
-| **`RBREW_IDLE_LOOKAROUND`** | `1` | Plays the inkling's look-around idle animation |
-| **`RBREW_FPS_OVERLAY`** | `0` | Disables the FPS counter overlay. |
-| **`RBREW_ASYNC_SHADERS`** | `0` | Waits for every shader compile instead of skipping the draw call. |
-| **`RBREW_PLAZA_60FPS`** | `0`, `1` | Plaza frame rate mode: `0` (console-native 30 FPS), `1` (locked 60 FPS mode). |
-| **`RBREW_FRAME_RATE`** | `30`, `60` | Frame rate (menu) |
-| **`RBREW_FPS120`** | `interp` | 120 FPS mode (menu), beta |
-| **`RBREW_STICK_GYRO_PITCH`** | `1` | Restores stick tilt |
-| **`RBREW_GYRO`** | `0` | Disable DualSense Gyro |
-| **`RBREW_QUERY_ASSUME_VISIBLE`** | `0` | Forces the plaza to wait for occlusion query results. |
-| **`RBREW_CONTEXT_STATE_SYNC`** | `1` | Synchronizes context state. |
-| **`RBREW_SUBMIT_EVERY_DRAWS`** | `0` | Disables submission on every draw call. |
-| **`SPLATOON_DIAGNOSTICS`** | `off` | Disables automatic stutter report generation. |
-| **`RBREW_INPUT_RECORD`** | `<file>` | Records every frame's GamePad input (buttons, sticks, touch, controller gyro, motion time step) along with scene-change markers to the specified file. |
-| **`RBREW_INPUT_REPLAY`** | `<file>` | Replays a recorded input file, pausing at each scene change and loading screen until the game catches up, returning control upon completion or manual input. |
-| **`RBREW_SAVE_DIR`** | `<dir>` | Specifies a custom save directory instead of `save`, allowing replays to start from the exact save file recorded with. |
 
 ## Why this project is legal
 

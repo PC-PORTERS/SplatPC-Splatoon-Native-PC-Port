@@ -56,16 +56,43 @@ func (c cmakeProject) isWindowsMinGW() bool {
 }
 
 func (c cmakeProject) configureArgs(source, build string, defines ...string) []string {
-	args := []string{"-S", source, "-B", build, "-G", c.generator, "-DCMAKE_BUILD_TYPE=" + buildConfig}
+	args := []string{"-S", source, "-B", build, "-G", c.generator}
+	if strings.HasPrefix(c.generator, "Visual Studio") {
+		args = append(args, "-A", "x64")
+	} else {
+		args = append(args, "-DCMAKE_BUILD_TYPE="+buildConfig)
+	}
 	return append(args, defines...)
 }
 
 func (c cmakeProject) buildArgs(build, target string) []string {
-	args := []string{"--build", build, "--config", buildConfig}
-	if target != "" {
-		args = append(args, "--target", target)
+	if target == "" {
+		return c.buildTargetsArgs(build)
 	}
-	return append(args, "--parallel", strconv.Itoa(c.jobs))
+	return c.buildTargetsArgs(build, target)
+}
+
+func (c cmakeProject) buildTargetsArgs(build string, targets ...string) []string {
+	jobs := c.jobs
+	if jobs < 1 {
+		jobs = 1
+	}
+	args := []string{"--build", build, "--config", buildConfig}
+	if len(targets) > 0 {
+		args = append(args, "--target")
+		args = append(args, targets...)
+	}
+	args = append(args, "--parallel", strconv.Itoa(jobs))
+	if strings.HasPrefix(c.generator, "Visual Studio") {
+		args = append(args,
+			"--",
+			"/p:UseMultiToolTask=true",
+			"/p:EnforceProcessCountAcrossBuilds=true",
+			fmt.Sprintf("/p:MultiProcMaxCount=%d", jobs),
+			"/p:PreferredToolArchitecture=x64",
+		)
+	}
+	return args
 }
 
 func exeName(name string) string {
@@ -73,6 +100,36 @@ func exeName(name string) string {
 		return name + ".exe"
 	}
 	return name
+}
+
+func (c cmakeProject) primaryBuildFile(buildDir string) string {
+	switch {
+	case strings.HasPrefix(c.generator, "Visual Studio"):
+		return filepath.Join(buildDir, "ALL_BUILD.vcxproj")
+	case c.generator == "Ninja":
+		return filepath.Join(buildDir, "build.ninja")
+	default:
+		return filepath.Join(buildDir, "Makefile")
+	}
+}
+
+func (c cmakeProject) hasSplatoonTarget(buildDir string) bool {
+	switch {
+	case strings.HasPrefix(c.generator, "Visual Studio"):
+		info, err := os.Stat(filepath.Join(buildDir, "Runtime", "Splatoon.vcxproj"))
+		return err == nil && info.Mode().IsRegular()
+	case c.generator == "Ninja":
+		data, err := os.ReadFile(filepath.Join(buildDir, "build.ninja"))
+		if err != nil {
+			return false
+		}
+		return strings.Contains(string(data), "Splatoon.dir")
+	case c.generator == "Unix Makefiles":
+		info, err := os.Stat(filepath.Join(buildDir, "Runtime", "CMakeFiles", "Splatoon.dir", "build.make"))
+		return err == nil && info.Mode().IsRegular()
+	default:
+		return false
+	}
 }
 
 // builtExecutable finds an executable CMake wrote to dir, or to

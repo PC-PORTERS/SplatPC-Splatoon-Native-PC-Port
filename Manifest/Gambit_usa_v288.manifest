@@ -2125,7 +2125,7 @@ hash = Undefined
 
 [globals]
 # Guest addresses the port code needs by name (not covered by a hash).
-# rbrew_game_address() and the RBREW_GAME_* constants are generated from this section.
+# rbrew_game_address() and the SPLATPORT_GAME_* constants are generated from this section.
 allocator            = 0x101EFCC8
 sda                  = 0x10277580
 ctors                = 0x101DB94C

@@ -1,0 +1,171 @@
+name: Tests
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: ['**']
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: Builder/go.sum
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            gcc \
+            pkg-config \
+            libgl1-mesa-dev \
+            xorg-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxinerama-dev \
+            libxi-dev \
+            libxxf86vm-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            wayland-protocols \
+            wget \
+            curl \
+            file
+
+      - name: Run Go unit tests
+        run: |
+          cd Builder
+          go test ./...
+
+      - name: Run Python unit tests
+        run: |
+          # Only tracked suites: test_prereview.py is a local-only tool
+          # (gitignored with prereview.py) and never exists in CI checkouts.
+          python3 -m unittest discover -s scripts/tests -p "test_update_scripts.py" -v
+
+      - name: Build SplatPC-Builder CLI
+        run: |
+          cd Builder
+          go build -trimpath -o splatpc-builder-cli .
+
+      - name: Install userspace build tools
+        env:
+          SPLATPC_TOOLS_DIR: ${{ runner.temp }}/splatpc-userspace-tools
+          SPLATPC_USERSPACE_ONLY: "1"
+        run: |
+          ./Builder/splatpc-builder-cli --install-deps
+
+      - name: Build runtime and native tests (no game dump)
+        env:
+          SPLATPC_TOOLS_DIR: ${{ runner.temp }}/splatpc-userspace-tools
+          SPLATPC_USERSPACE_ONLY: "1"
+        run: |
+          ./Builder/splatpc-builder-cli --build-runtime
+
+      - name: Run native tests (CTest)
+        env:
+          SPLATPC_TOOLS_DIR: ${{ runner.temp }}/splatpc-userspace-tools
+          SPLATPC_USERSPACE_ONLY: "1"
+        run: |
+          ./build/splatport/bin/SplatPortRecompiler manifest verify --manifest Manifest/Gambit_v16.manifest
+          "$SPLATPC_TOOLS_DIR/cmake/bin/ctest" --test-dir build/splatport --output-on-failure
+
+  test-windows:
+    name: Windows
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache-dependency-path: Builder/go.sum
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Add MinGW64 to PATH
+        shell: pwsh
+        run: |
+          "C:\msys64\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run Go unit tests
+        shell: pwsh
+        run: |
+          cd Builder
+          go test ./...
+
+      - name: Run Python unit tests
+        shell: pwsh
+        run: |
+          # Only tracked suites: test_prereview.py is a local-only tool
+          # (gitignored with prereview.py) and never exists in CI checkouts.
+          python -m unittest discover -s scripts/tests -p "test_update_scripts.py" -v
+
+      - name: Build SplatPC-Builder CLI
+        shell: pwsh
+        run: |
+          cd Builder
+          $env:CGO_ENABLED = "1"
+          go build -trimpath -o splatpc-builder-cli.exe .
+          cd ..
+          if (-not (Test-Path Builder/splatpc-builder-cli.exe)) {
+            throw "splatpc-builder-cli.exe was not created"
+          }
+
+      - name: Install userspace build tools
+        shell: pwsh
+        env:
+          SPLATPC_TOOLS_DIR: ${{ runner.temp }}\splatpc-userspace-tools
+          SPLATPC_USERSPACE_ONLY: "1"
+        run: |
+          .\Builder\splatpc-builder-cli.exe --install-deps
+          if ($LASTEXITCODE -ne 0) { throw "--install-deps failed" }
+
+      - name: Build runtime and native tests (no game dump)
+        shell: pwsh
+        env:
+          SPLATPC_TOOLS_DIR: ${{ runner.temp }}\splatpc-userspace-tools
+          SPLATPC_USERSPACE_ONLY: "1"
+        run: |
+          .\Builder\splatpc-builder-cli.exe --build-runtime
+          if ($LASTEXITCODE -ne 0) { throw "--build-runtime failed" }
+
+      - name: Run native tests (CTest)
+        shell: pwsh
+        env:
+          SPLATPC_TOOLS_DIR: ${{ runner.temp }}\splatpc-userspace-tools
+          SPLATPC_USERSPACE_ONLY: "1"
+        run: |
+          .\build\splatport\bin\SplatPortRecompiler.exe manifest verify --manifest Manifest/Gambit_v16.manifest
+          if ($LASTEXITCODE -ne 0) { throw "Manifest verify failed" }
+          & "$env:SPLATPC_TOOLS_DIR\cmake\bin\ctest.exe" --test-dir build/splatport -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw "CTest failed" }

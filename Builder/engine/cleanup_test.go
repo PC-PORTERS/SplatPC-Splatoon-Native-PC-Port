@@ -13,16 +13,18 @@ func TestMeasureCleanupAndCleanupAfterBuild(t *testing.T) {
 
 	outputDir := filepath.Join(repoRoot, "Game")
 	writeDummy(t, filepath.Join(toolsDir, "cmake", "bin", "cmake"))
-	writeDummy(t, filepath.Join(repoRoot, "build", "downloads", "SDL2.zip"))
+	writeDummy(t, filepath.Join(repoRoot, "build", "downloads", "SDL3-3.4.22.tar.gz"))
 	writeDummy(t, filepath.Join(repoRoot, "build", "deps", "volk", "lib", "libvolk.a"))
 	writeDummy(t, filepath.Join(repoRoot, "build", "deps-build", "tmp.o"))
 	writeDummy(t, filepath.Join(repoRoot, "build", "cache", "deps", "marker"))
 	writeDummy(t, filepath.Join(repoRoot, "build", "imgui-source", "imgui.cpp"))
-	writeDummy(t, filepath.Join(repoRoot, "recompiler", "third_party", "nlohmann", "json.hpp"))
-	writeDummy(t, filepath.Join(repoRoot, "recompiler", "third_party", "miniaudio.h"))
-	writeDummy(t, filepath.Join(repoRoot, "build", "game", "CMakeCache.txt"))
-	writeDummy(t, filepath.Join(repoRoot, "build", "rebrewu", "bin", "rebrewu"))
-	writeDummy(t, filepath.Join(repoRoot, "build", "generated", "Gambit", "Gambit_part0.cpp"))
+	writeDummy(t, filepath.Join(repoRoot, "build", "miniaudio-source", "miniaudio.h"))
+	writeDummy(t, filepath.Join(repoRoot, "build", "catch2-source", "CMakeLists.txt"))
+	writeDummy(t, filepath.Join(repoRoot, "build", "sdl3-vulkan-source", "CMakeLists.txt"))
+	writeDummy(t, filepath.Join(repoRoot, "build", "sdl3-vulkan-build", "CMakeCache.txt"))
+	writeDummy(t, filepath.Join(repoRoot, "build", "splatport", "CMakeCache.txt"))
+	writeDummy(t, filepath.Join(repoRoot, "build", "splatport", "bin", "SplatPortRecompiler"))
+	writeDummy(t, filepath.Join(repoRoot, "build", "splatport", "generated", "Gambit", "Gambit_part0.cpp"))
 	writeDummy(t, filepath.Join(repoRoot, "build", "build.log"))
 	writeDummy(t, filepath.Join(outputDir, "Splatoon"))
 	writeDummy(t, filepath.Join(outputDir, "save", "save.dat"))
@@ -45,15 +47,17 @@ func TestMeasureCleanupAndCleanupAfterBuild(t *testing.T) {
 		filepath.Join(repoRoot, "build", "downloads"),
 		filepath.Join(repoRoot, "build", "deps"),
 		filepath.Join(repoRoot, "build", "imgui-source"),
-		filepath.Join(repoRoot, "recompiler", "third_party", "nlohmann"),
-		filepath.Join(repoRoot, "recompiler", "third_party", "miniaudio.h"),
+		filepath.Join(repoRoot, "build", "miniaudio-source"),
+		filepath.Join(repoRoot, "build", "catch2-source"),
+		filepath.Join(repoRoot, "build", "sdl3-vulkan-source"),
+		filepath.Join(repoRoot, "build", "sdl3-vulkan-build"),
 	} {
 		if _, err := os.Stat(removed); !os.IsNotExist(err) {
 			t.Errorf("expected %s to be deleted", removed)
 		}
 	}
 	for _, kept := range []string{
-		filepath.Join(repoRoot, "build", "game", "CMakeCache.txt"),
+		filepath.Join(repoRoot, "build", "splatport", "CMakeCache.txt"),
 		filepath.Join(repoRoot, "build", "build.log"),
 		filepath.Join(outputDir, "Splatoon"),
 		filepath.Join(outputDir, "save", "save.dat"),
@@ -72,9 +76,7 @@ func TestMeasureCleanupAndCleanupAfterBuild(t *testing.T) {
 		t.Errorf("expected freedBuild > 0, got %d", freedBuild)
 	}
 	for _, removed := range []string{
-		filepath.Join(repoRoot, "build", "game"),
-		filepath.Join(repoRoot, "build", "rebrewu"),
-		filepath.Join(repoRoot, "build", "generated"),
+		filepath.Join(repoRoot, "build", "splatport"),
 	} {
 		if _, err := os.Stat(removed); !os.IsNotExist(err) {
 			t.Errorf("expected %s to be deleted", removed)

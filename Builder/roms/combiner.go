@@ -145,15 +145,19 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer destFile.Close()
-
 	if _, err := io.Copy(destFile, sourceFile); err != nil {
+		destFile.Close()
+		return err
+	}
+
+	if err := destFile.Close(); err != nil {
 		return err
 	}
 
 	info, err := os.Stat(src)
 	if err == nil {
 		_ = os.Chmod(dst, info.Mode())
+		_ = os.Chtimes(dst, info.ModTime(), info.ModTime())
 	}
 	return nil
 }
