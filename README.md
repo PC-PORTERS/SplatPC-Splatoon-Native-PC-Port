@@ -13,23 +13,7 @@ An unofficial native PC port of **Splatoon (Wii U)** for **Windows and Linux**, 
 
 ## Features
 
-**Realistic graphics (experimental, off by default)**
-
-Turn it on in the settings menu with *Graphics preset* (Balanced, Realistic or Cinematic); *Original* keeps the clean game at 60 FPS.
-- The game's own lights follow a **time of day**: sunrise, golden hour, sunset and night with moon and stars, or the PC clock
-- **Weather**: clear, overcast, rain, thunderstorm with lightning, after the rain (wet ground), or *Live*, where it changes by itself
-- A physically based **sky** with **volumetric clouds**, two towering cumulus clouds, silver linings and **light shafts** through cloud gaps
-- **Contact shadows**, ambient occlusion, bloom, edge smoothing (FXAA + TAA), motion blur, focus blur and colour controls (saturation, contrast, warmth, vignette, saved looks)
-- Runs in the **plaza, Octo Valley and the tutorial**; story levels keep their own sky and lights and get the picture effects only
-
-Supported game versions: [VersionDb.md](VersionDb.md) (base game v16 and update 288, EUR). Details of the 288 update: [docs/update-288.md](docs/update-288.md).
-
-## Playing
-**Camera, cinema mode and PC controls**
-- Field of view, camera distance and height, and a hand-held camera wiggle
-- **Cinema mode**: no HUD and a free camera to fly anywhere for screenshots; **F12** saves a photo without menus
-- Direct **PC mouse aiming** (1:1, like a PC shooter) and a key for every GamePad input
-- Camera spots and character spawn points for testing
+- A complete mod loader and modding api
 
 **HD textures (optional, built on your PC)**
 - **SplatPC Builder** upscales the textures you saw while playing with Real-ESRGAN into `Game/textures`; nothing is downloaded or shared
@@ -55,8 +39,6 @@ Supported game versions: [VersionDb.md](VersionDb.md) (base game v16 and update 
 ---
 
 **Online server:** pick the SplatPC community server, [Protarium Network](https://protarium.online) or your own in the builder settings.
-
-**More docs:** [Online play and anti-cheat](docs/ONLINE.md) · [Run your own server](docs/SERVER.md) · [Update 288](docs/update-288.md) · [Environment variables](SplatPortEngine/ENVIRONMENT.md) · [Build-time defines](SplatPortEngine/BUILD_DEFINES.md)
 
 ## Requirements
 
