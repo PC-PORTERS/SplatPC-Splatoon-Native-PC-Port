@@ -3,6 +3,7 @@
 #include "Core/ControlDefaults.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Gx2/WriteWatch.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 
@@ -11,7 +12,9 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <string_view>
 #include <sys/stat.h>
+#include <vector>
 
 namespace SplatPortEngine::Runtime::Cafe::CoreInitDetail {
 
@@ -52,6 +55,65 @@ void ForEachWritableSaveHandle(uint8_t Slot, bool (*Visitor)(FILE* File)) {
     }
 }
 
+enum class FflDbKind : uint8_t { None, Hdb, Odb };
+
+static FflDbKind ClassifyFflDbPath(const char* GuestPath) {
+    if (!GuestPath) return FflDbKind::None;
+    std::string_view Path(GuestPath);
+    const auto HasSuffix = [&](std::string_view Suffix) {
+        return Path.size() >= Suffix.size() && Path.substr(Path.size() - Suffix.size()) == Suffix;
+    };
+    if (HasSuffix("/user/common/db/FFL_HDB.dat") || HasSuffix("\\user\\common\\db\\FFL_HDB.dat")) {
+        return FflDbKind::Hdb;
+    }
+    if (HasSuffix("/user/common/db/FFL_ODB.dat") || HasSuffix("\\user\\common\\db\\FFL_ODB.dat") ||
+        HasSuffix("/user/common/db/FFL_ODB_OLD.dat") || HasSuffix("\\user\\common\\db\\FFL_ODB_OLD.dat")) {
+        return FflDbKind::Odb;
+    }
+    return FflDbKind::None;
+}
+
+static bool EnsureFflDbFile(const char* HostPath, FflDbKind Kind) {
+    if (!HostPath || !*HostPath || Kind == FflDbKind::None) return false;
+    std::error_code Ec;
+    if (std::filesystem::is_regular_file(HostPath, Ec)) return true;
+    if (Ec) return false;
+    const std::filesystem::path Path(HostPath);
+    std::filesystem::create_directories(Path.parent_path(), Ec);
+    if (Ec) return false;
+    if (std::filesystem::is_regular_file(Path, Ec)) return !Ec;
+    std::vector<uint8_t> Bytes;
+    if (Kind == FflDbKind::Hdb) {
+        Bytes.assign(0xAC00u, 0u);
+        Bytes[0] = 'F';
+        Bytes[1] = 'F';
+        Bytes[2] = 'H';
+        Bytes[3] = 'A';
+        std::fill(Bytes.begin() + 4, Bytes.begin() + 0x7D8u, 0xFFu);
+        Bytes[Bytes.size() - 2u] = 0xA7u;
+        Bytes[Bytes.size() - 1u] = 0x7Au;
+    } else {
+        Bytes.assign(0x43840u, 0u);
+        Bytes[0] = 'F';
+        Bytes[1] = 'F';
+        Bytes[2] = 'O';
+        Bytes[3] = 'C';
+        Bytes[Bytes.size() - 2u] = 0x85u;
+        Bytes[Bytes.size() - 1u] = 0x6Du;
+    }
+    FILE* Out = std::fopen(Path.string().c_str(), "wb");
+    if (!Out) return false;
+    const size_t Written = std::fwrite(Bytes.data(), 1u, Bytes.size(), Out);
+    const bool Ok = Written == Bytes.size() && std::fclose(Out) == 0;
+    if (!Ok) {
+        std::error_code RemoveEc;
+        std::filesystem::remove(Path, RemoveEc);
+        return false;
+    }
+    Utils::TraceLog(Utils::LogLevel::Info, "FS", "Seeded missing Mii database: %s", Path.string().c_str());
+    return true;
+}
+
 bool WriteFsStat(CPUState* Cpu, uint32_t Out, const FsStatInfo& Info) {
     if (!Out || !GuestRange(Cpu, Out, 0x64u)) return false;
     if (Info.Size > (std::numeric_limits<uint32_t>::max)()) return false;
@@ -76,8 +138,15 @@ static void FSOpenFile(CPUState* Cpu) {
         return;
     }
     FILE* F = std::fopen(Host, "rb");
+    if (!F && errno == ENOENT && EnsureFflDbFile(Host, ClassifyFflDbPath(GPath))) {
+        F = std::fopen(Host, "rb");
+    }
     if (!F) {
-        Utils::TraceLog(Utils::LogLevel::Error, "FS", "FSOpenFile failed: %s (errno=%d)", Host, errno);
+        // Missing FFL resource archives are optional (the game already boots without
+        // FFLResMiddleLG.dat); only the Mii databases are fatal, and they are seeded above.
+        const bool Optional = std::strstr(GPath, "FFLRes") != nullptr || std::strstr(GPath, "ScalableFont") != nullptr;
+        Utils::TraceLog(Optional ? Utils::LogLevel::Info : Utils::LogLevel::Error, "FS",
+                        "FSOpenFile failed: %s (errno=%d)", Host, errno);
         SetFsLastError(FsNotFound);
         Ret(Cpu) = static_cast<uint32_t>(FsNotFound);
         return;
@@ -194,7 +263,10 @@ static void FSGetStat(CPUState* Cpu) {
         return;
     }
     std::error_code Ec;
-    const auto Status = std::filesystem::status(Host, Ec);
+    auto Status = std::filesystem::status(Host, Ec);
+    if ((Ec || !std::filesystem::exists(Status)) && EnsureFflDbFile(Host, ClassifyFflDbPath(GPath))) {
+        Status = std::filesystem::status(Host, Ec);
+    }
     if (Ec || !std::filesystem::exists(Status)) {
         SetFsLastError(FsNotFound);
         Ret(Cpu) = static_cast<uint32_t>(FsNotFound);

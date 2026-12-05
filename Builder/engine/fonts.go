@@ -108,7 +108,61 @@ func PrepareWiiUResourcesContext(ctx context.Context, gameFolder, repoRoot, cach
 		_, _ = copyFileIfDifferent(licenseSrc, filepath.Join(licenseDestDir, "cemu-shared-fonts-OFL-1.1.txt"))
 	}
 
+	if err := ensureFflDatabases(gameFolder, log); err != nil {
+		return err
+	}
+
 	log("Replacement fonts and Wii U folder structure ready.")
+	return nil
+}
+
+var fflSaveSlots = []string{"1004a000", "1004a100", "1004a200"}
+
+func emptyFflHdb() []byte {
+	buf := make([]byte, 0xAC00)
+	copy(buf, []byte("FFHA"))
+	for i := 4; i < 0x7D8; i++ {
+		buf[i] = 0xFF
+	}
+	buf[len(buf)-2] = 0xA7
+	buf[len(buf)-1] = 0x7A
+	return buf
+}
+
+func emptyFflOdb() []byte {
+	buf := make([]byte, 0x43840)
+	copy(buf, []byte("FFOC"))
+	buf[len(buf)-2] = 0x85
+	buf[len(buf)-1] = 0x6D
+	return buf
+}
+
+func ensureFflDatabases(gameFolder string, log func(string, ...interface{})) error {
+	hdb := emptyFflHdb()
+	odb := emptyFflOdb()
+	for _, slot := range fflSaveSlots {
+		dir := filepath.Join(gameFolder, "mlc01/usr/save/00050010", slot, "user/common/db")
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			return err
+		}
+		files := map[string][]byte{
+			"FFL_HDB.dat":     hdb,
+			"FFL_ODB.dat":     odb,
+			"FFL_ODB_OLD.dat": odb,
+		}
+		for name, want := range files {
+			dst := filepath.Join(dir, name)
+			if info, err := os.Stat(dst); err == nil && info.Mode().IsRegular() && info.Size() == int64(len(want)) {
+				continue
+			}
+			if err := os.WriteFile(dst, want, 0644); err != nil {
+				return err
+			}
+			if log != nil {
+				log("Seeded empty Mii database: %s", dst)
+			}
+		}
+	}
 	return nil
 }
 
