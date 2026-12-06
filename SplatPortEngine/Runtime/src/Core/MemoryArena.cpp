@@ -44,6 +44,31 @@ void FreeGuestArena(uint8_t* Ptr, size_t Size) {
 #endif
 }
 
+HostFunc* AllocateDispatchTable(size_t Entries) {
+    if (!Entries) return nullptr;
+    const size_t Bytes = Entries * sizeof(HostFunc);
+#if defined(_WIN32)
+    return static_cast<HostFunc*>(VirtualAlloc(nullptr, Bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+#else
+    void* Ptr = mmap(nullptr, Bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (Ptr == MAP_FAILED) return nullptr;
+#ifdef MADV_DONTDUMP
+    madvise(Ptr, Bytes, MADV_DONTDUMP);
+#endif
+    return static_cast<HostFunc*>(Ptr);
+#endif
+}
+
+void FreeDispatchTable(HostFunc* Table, size_t Entries) {
+    if (!Table) return;
+#if defined(_WIN32)
+    (void)Entries;
+    VirtualFree(Table, 0, MEM_RELEASE);
+#else
+    munmap(Table, Entries * sizeof(HostFunc));
+#endif
+}
+
 bool MapOverlayArena(void* User, uint32_t Base, uint32_t Size, bool Enable) {
     if (!User || Base != Common::MemoryLayout::OverlayBase || Size != Common::MemoryLayout::OverlaySize) {
         return false;

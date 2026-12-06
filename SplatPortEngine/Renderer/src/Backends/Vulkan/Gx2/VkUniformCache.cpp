@@ -2,6 +2,7 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
+#include "Backends/Vulkan/Gx2/GuestCachePrune.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkBufferSlab.hpp"
@@ -164,12 +165,9 @@ BlockInvalidationTable Invalidations;
         if (UboCacheDetail::Chunk != Span.ChunkId) {
             UboCacheDetail::Chunk = Span.ChunkId;
             if (UboCacheDetail::Spans.size() > 4096u) {
-                std::erase_if(UboCacheDetail::Spans, [](const auto& Item) {
-                    return !Item.second.Slab && !Vk::IsUploadSpanResident(Item.second.Span);
-                });
-                UboCacheDetail::Mru.fill({});
-                UboCacheDetail::LastKey = {};
-                UboCacheDetail::LastEntry = nullptr;
+                PruneStaleGuestBufferCache(UboCacheDetail::Spans, UboCacheDetail::Mru, UboCacheDetail::LastKey,
+                                           UboCacheDetail::LastEntry, Epoch,
+                                           [](const CachedUboSpan& Entry) { return Entry.ReservedSerial; });
                 Cached = nullptr;
             }
         }

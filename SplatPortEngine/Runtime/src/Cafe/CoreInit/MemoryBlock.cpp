@@ -7,7 +7,7 @@
 namespace SplatPortEngine::Runtime::Cafe {
 namespace CoreInitDetail {
 
-void ResetHeaps(uint8_t* Mem);
+void ResetHeaps(uint8_t* Mem, bool VirginZero);
 void InitDefaultBaseHeaps();
 uint32_t GuestHeapAlloc(uint32_t Size, uint32_t Align);
 void RegisterMemoryHeaps(CPUState* Cpu);
@@ -43,9 +43,9 @@ void RegisterMemory(CPUState* Cpu) {
 
 } // namespace CoreInitDetail
 
-void CoreInitMemoryInit(uint8_t* Mem) {
-    CoreInitDetail::ResetHeaps(Mem);
-    CoreInitDetail::InitDefaultBaseHeaps();
+void CoreInitMemoryInit(uint8_t* Mem, bool VirginZero) {
+    CoreInitDetail::ResetHeaps(Mem, VirginZero);
+    if (Mem) CoreInitDetail::InitDefaultBaseHeaps();
 }
 
 void CoreInitDimportRepatch(CPUState* Cpu) {

@@ -74,6 +74,8 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | `SPLAT_VK_VALIDATION` | `1`, `sync` / `2` | Enables the Khronos validation layer; `sync` also enables synchronization validation. |
 | `SPLAT_VK_PRESENT_MODE` | `immediate`, `mailbox` | Forces the swapchain present mode when the driver supports it. |
 | `SPLATPORT_VK_CACHE_DIR` | `<runtime>/shader_cache` | Shader cache directory. |
+| `SPLATPORT_WARM_ALL` | off | `1`/`true`/`on`/`yes` preloads the whole AOT shader warm list at boot (needs lots of RAM). Default preloads only the programs referenced by the recorded warm pipelines and loads the rest on demand. |
+| `SPLATPORT_WARM_PROGRAMS` | auto | Max shader programs prelinked at boot when `SPLATPORT_WARM_ALL` is off (`0` disables bulk preload, fully on demand). Auto keeps every program needed by a recorded warm pipeline (512 minimum, 8192 maximum) so warmed pipelines are still created at boot. |
 | `SPLATPORT_OVERLAY_CURSOR` | off | `1` shows the mouse cursor for the ImGui overlay. |
 | `SPLATPORT_FRAME_PACING` | `0`, `vsync`, anything else = adaptive | `0` disables flip pacing, `vsync` uses console-strict flips, adaptive holds 30 FPS in heavy scenes. |
 | `SPLATPORT_CONTEXT_STATE_SYNC` | off | `1` applies `GX2SetContextState` synchronously instead of queuing it. |

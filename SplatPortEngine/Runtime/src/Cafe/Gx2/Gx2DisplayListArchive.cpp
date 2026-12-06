@@ -1,60 +1,127 @@
-#include "Cafe/Gx2/Gx2DisplayListDetail.hpp"
+#include "Cafe/Gx2/Gx2DisplayListArchiveDetail.hpp"
 #include "Utils.hpp"
 
-#include <array>
-#include <cstdio>
-#include <memory>
-#include <mutex>
+#include <cstring>
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 
 namespace ArchiveDetail {
 
-struct FileDeleter {
-    void operator()(std::FILE* File) const {
-        if (File) std::fclose(File);
-    }
-};
+ArchiveTier& TierByKind(ArchiveKind Kind) {
+    static ArchiveTier Static(128ull << 20);
+    static ArchiveTier Dynamic(16ull << 20);
+    static ArchiveTier Transient(24ull << 20);
+    static ArchiveTier PinnedOrigin(128ull << 20);
+    if (Kind == ArchiveKind::Dynamic) return Dynamic;
+    if (Kind == ArchiveKind::Transient) return Transient;
+    if (Kind == ArchiveKind::PinnedOrigin) return PinnedOrigin;
+    return Static;
+}
 
-struct CommandHeader {
-    CommandFn Fn;
-    DescriptorFn DescFn;
-    std::array<uint32_t, 8> R;
-    std::array<double, 8> F;
-    uint32_t WordCount;
-    uint32_t DescBytes;
-};
-
-std::mutex Mutex;
-std::unique_ptr<std::FILE, FileDeleter> File;
-std::array<char, 1u << 20> IoBuffer{};
-uint64_t EndOffset{0};
-bool AtEnd{true};
-
-bool Seek(uint64_t Offset) {
+bool Seek(std::FILE* File, uint64_t Offset) {
 #if defined(_WIN32)
-    return ::_fseeki64(File.get(), static_cast<long long>(Offset), SEEK_SET) == 0;
+    return ::_fseeki64(File, static_cast<long long>(Offset), SEEK_SET) == 0;
 #else
-    return ::fseeko(File.get(), static_cast<off_t>(Offset), SEEK_SET) == 0;
+    return ::fseeko(File, static_cast<off_t>(Offset), SEEK_SET) == 0;
 #endif
 }
 
-bool EnsureOpenLocked() {
-    if (File) return true;
-    File.reset(std::tmpfile());
-    if (!File) return false;
-    std::setvbuf(File.get(), IoBuffer.data(), _IOFBF, IoBuffer.size());
-    EndOffset = 0;
-    AtEnd = true;
+int64_t Tell(std::FILE* File) {
+#if defined(_WIN32)
+    return static_cast<int64_t>(::_ftelli64(File));
+#else
+    return static_cast<int64_t>(::ftello(File));
+#endif
+}
+
+bool EnsureOpenLocked(ArchiveSlot& Slot) {
+    if (Slot.File) return true;
+    Slot.File.reset(std::tmpfile());
+    if (!Slot.File) return false;
+    Slot.IoBuffer.resize(IoBufferBytes);
+    std::setvbuf(Slot.File.get(), Slot.IoBuffer.data(), _IOFBF, Slot.IoBuffer.size());
+    Slot.EndOffset = 0;
+    Slot.AtEnd = true;
     return true;
 }
 
-template <typename T> bool WritePod(const T& Value) {
-    return std::fwrite(&Value, sizeof(T), 1u, File.get()) == 1u;
+uint64_t EstimateCommandBytes(const RecordedCommand& C) {
+    return 2u + (C.Fn ? sizeof(C.Fn) : 0u) + (C.DescFn ? sizeof(C.DescFn) : 0u) + C.R.size() * sizeof(uint32_t) +
+           C.F.size() * sizeof(double) + 8u + C.Words.size() * sizeof(uint32_t) + C.Descriptor.size();
 }
 
-template <typename T> bool ReadPod(T& Out) {
-    return std::fread(&Out, sizeof(T), 1u, File.get()) == 1u;
+bool WritePackedCommand(std::FILE* File, const RecordedCommand& C) {
+    static constexpr std::array<double, 8> ZeroF{};
+    const bool HasF = std::memcmp(C.F.data(), ZeroF.data(), sizeof(C.F)) != 0;
+    const uint8_t Flags = (C.Fn ? 1u : 0u) | (C.DescFn ? 2u : 0u) | (HasF ? 4u : 0u) | (C.Words.empty() ? 0u : 8u) |
+                          (C.Descriptor.empty() ? 0u : 16u);
+    uint8_t RMask = 0u;
+    for (unsigned I = 0u; I < 8u; ++I) {
+        if (C.R[I] != 0u) RMask |= static_cast<uint8_t>(1u << I);
+    }
+    if (!WritePod(File, Flags) || !WritePod(File, RMask)) return false;
+    if ((Flags & 1u) && !WritePod(File, C.Fn)) return false;
+    if ((Flags & 2u) && !WritePod(File, C.DescFn)) return false;
+    for (unsigned I = 0u; I < 8u; ++I) {
+        if ((RMask & (1u << I)) && !WritePod(File, C.R[I])) return false;
+    }
+    if (HasF && !WritePod(File, C.F)) return false;
+    if (Flags & 8u) {
+        const uint32_t WC = static_cast<uint32_t>(C.Words.size());
+        if (!WritePod(File, WC) || !WriteSpan(File, C.Words)) return false;
+    }
+    if (Flags & 16u) {
+        const uint32_t DC = static_cast<uint32_t>(C.Descriptor.size());
+        if (!WritePod(File, DC) || !WriteSpan(File, C.Descriptor)) return false;
+    }
+    return true;
+}
+
+bool ReadPackedCommand(std::FILE* File, RecordedCommand& C) {
+    uint8_t Flags = 0u, RMask = 0u;
+    if (!ReadPod(File, Flags) || !ReadPod(File, RMask)) return false;
+    if ((Flags & 1u) && !ReadPod(File, C.Fn)) return false;
+    if ((Flags & 2u) && !ReadPod(File, C.DescFn)) return false;
+    for (unsigned I = 0u; I < 8u; ++I) {
+        if ((RMask & (1u << I)) && !ReadPod(File, C.R[I])) return false;
+    }
+    if ((Flags & 4u) && !ReadPod(File, C.F)) return false;
+    if (Flags & 8u) {
+        uint32_t WC = 0u;
+        if (!ReadPod(File, WC) || !ReadVec(File, WC, C.Words)) return false;
+    }
+    if (Flags & 16u) {
+        uint32_t DC = 0u;
+        if (!ReadPod(File, DC) || !ReadVec(File, DC, C.Descriptor)) return false;
+    }
+    return true;
+}
+
+void RotateGenerationLocked(ArchiveTier& T, ArchiveKind Kind) {
+    if (T.Current.Gen >= GenMask) {
+        T.Previous = {};
+        T.Current = {};
+        T.MinLiveGen.store(0u, std::memory_order_release);
+        T.LatestGen.store(0u, std::memory_order_release);
+        return;
+    }
+    const uint64_t NextGen = T.Current.Gen + 1u;
+    if (T.Current.File) std::fflush(T.Current.File.get());
+    T.Previous = std::move(T.Current);
+    T.Current = {};
+    T.Current.Gen = NextGen;
+    T.LatestGen.store(T.Current.Gen, std::memory_order_release);
+    T.MinLiveGen.store(T.Previous.File ? T.Previous.Gen : T.Current.Gen, std::memory_order_release);
+    if (Kind == ArchiveKind::Static) {
+        Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg", "Static DL archive rotated to gen=%llu",
+                        static_cast<unsigned long long>(NextGen));
+    }
+}
+
+ArchiveSlot* FindSlotLocked(ArchiveTier& T, uint64_t Gen) {
+    if (T.Current.File && T.Current.Gen == Gen) return &T.Current;
+    if (T.Previous.File && T.Previous.Gen == Gen) return &T.Previous;
+    return nullptr;
 }
 
 } // namespace ArchiveDetail
@@ -63,83 +130,61 @@ uint64_t NotArchivedOffset() {
     return UINT64_MAX;
 }
 
-uint64_t ArchiveCommands(const std::vector<RecordedCommand>& Commands) {
-    std::lock_guard Guard(ArchiveDetail::Mutex);
-    if (!ArchiveDetail::EnsureOpenLocked()) return NotArchivedOffset();
-    if (!ArchiveDetail::AtEnd && !ArchiveDetail::Seek(ArchiveDetail::EndOffset)) return NotArchivedOffset();
-
-    const uint64_t Start = ArchiveDetail::EndOffset;
-    const uint32_t Count = static_cast<uint32_t>(Commands.size());
-    uint64_t BytesWritten = sizeof(Count);
-    bool Ok = ArchiveDetail::WritePod(Count);
-
-    for (const auto& Cmd : Commands) {
-        if (!Ok) break;
-        const ArchiveDetail::CommandHeader Hdr{
-            Cmd.Fn,
-            Cmd.DescFn,
-            Cmd.R,
-            Cmd.F,
-            static_cast<uint32_t>(Cmd.Words.size()),
-            static_cast<uint32_t>(Cmd.Descriptor.size()),
-        };
-        Ok = ArchiveDetail::WritePod(Hdr);
-        BytesWritten += sizeof(Hdr);
-        if (Ok && !Cmd.Words.empty()) {
-            const size_t Bytes = Cmd.Words.size() * sizeof(uint32_t);
-            Ok = std::fwrite(Cmd.Words.data(), 1u, Bytes, ArchiveDetail::File.get()) == Bytes;
-            BytesWritten += Bytes;
-        }
-        if (Ok && !Cmd.Descriptor.empty()) {
-            const size_t Bytes = Cmd.Descriptor.size();
-            Ok = std::fwrite(Cmd.Descriptor.data(), 1u, Bytes, ArchiveDetail::File.get()) == Bytes;
-            BytesWritten += Bytes;
-        }
-    }
-
-    if (!Ok) {
-        std::clearerr(ArchiveDetail::File.get());
-        ArchiveDetail::AtEnd = false;
-        return NotArchivedOffset();
-    }
-    ArchiveDetail::EndOffset = Start + BytesWritten;
-    ArchiveDetail::AtEnd = true;
-    return Start;
+bool IsArchiveTokenLive(uint64_t Token) {
+    const uint64_t TierVal = (Token >> ArchiveDetail::TierShift) & ArchiveDetail::TierMask;
+    if (Token == NotArchivedOffset() || TierVal > 3u) return false;
+    const auto& T = ArchiveDetail::TierByKind(static_cast<ArchiveDetail::ArchiveKind>(TierVal));
+    const uint64_t Gen = (Token >> 40) & ArchiveDetail::GenMask;
+    return Gen >= T.MinLiveGen.load(std::memory_order_acquire) && Gen <= T.LatestGen.load(std::memory_order_acquire);
 }
 
-SharedCommands RestoreArchivedCommands(uint64_t Offset) {
-    if (Offset == NotArchivedOffset()) return nullptr;
-    std::lock_guard Guard(ArchiveDetail::Mutex);
-    if (!ArchiveDetail::File) return nullptr;
-    if (std::fflush(ArchiveDetail::File.get()) != 0 || !ArchiveDetail::Seek(Offset)) return nullptr;
-    ArchiveDetail::AtEnd = false;
+bool IsArchiveTokenPinned(uint64_t Token) {
+    return Token != NotArchivedOffset() && ((Token >> ArchiveDetail::TierShift) & ArchiveDetail::TierMask) ==
+                                               uint64_t(ArchiveDetail::ArchiveKind::PinnedOrigin);
+}
 
-    uint32_t Count = 0;
-    if (!ArchiveDetail::ReadPod(Count)) return nullptr;
-    auto Out = std::make_shared<std::vector<RecordedCommand>>();
-    Out->reserve(Count);
+void SetArchiveGenerationLimitForTest(size_t MaxGenBytes) {
+    auto ResetTier = [](ArchiveDetail::ArchiveKind Kind, size_t Limit) {
+        auto& T = ArchiveDetail::TierByKind(Kind);
+        std::lock_guard Guard(T.Mutex);
+        T.Current = {};
+        T.Previous = {};
+        T.MaxGenBytes = Limit;
+        T.MinLiveGen.store(0u, std::memory_order_release);
+        T.LatestGen.store(0u, std::memory_order_release);
+    };
+    ResetTier(ArchiveDetail::ArchiveKind::Static, MaxGenBytes ? MaxGenBytes : (128ull << 20));
+    ResetTier(ArchiveDetail::ArchiveKind::Dynamic, MaxGenBytes ? MaxGenBytes : (16ull << 20));
+    ResetTier(ArchiveDetail::ArchiveKind::Transient, MaxGenBytes ? MaxGenBytes : (24ull << 20));
+    ResetTier(ArchiveDetail::ArchiveKind::PinnedOrigin, MaxGenBytes ? MaxGenBytes : (128ull << 20));
+}
 
-    for (uint32_t I = 0; I < Count; ++I) {
-        ArchiveDetail::CommandHeader Hdr{};
-        if (!ArchiveDetail::ReadPod(Hdr)) return nullptr;
-        RecordedCommand Cmd;
-        Cmd.Fn = Hdr.Fn;
-        Cmd.DescFn = Hdr.DescFn;
-        Cmd.R = Hdr.R;
-        Cmd.F = Hdr.F;
-        if (Hdr.WordCount) {
-            Cmd.Words.resize(Hdr.WordCount);
-            const size_t Bytes = size_t(Hdr.WordCount) * sizeof(uint32_t);
-            if (std::fread(Cmd.Words.data(), 1u, Bytes, ArchiveDetail::File.get()) != Bytes) return nullptr;
+uint64_t ArchiveCommands(const std::vector<RecordedCommand>& Commands, bool ExecutedAtOrigin, bool StillAtOrigin) {
+    uint64_t EstBytes = sizeof(uint32_t);
+    for (const auto& Cmd : Commands) EstBytes += ArchiveDetail::EstimateCommandBytes(Cmd);
+    const auto Kind =
+        StillAtOrigin ? ArchiveDetail::ArchiveKind::PinnedOrigin
+                      : (ExecutedAtOrigin ? ArchiveDetail::ArchiveKind::Dynamic : ArchiveDetail::ArchiveKind::Static);
+    return ArchiveDetail::WritePayload(false, Kind, EstBytes, [&](std::FILE* File) {
+        const uint32_t Count = static_cast<uint32_t>(Commands.size());
+        if (!ArchiveDetail::WritePod(File, Count)) return false;
+        for (const auto& Cmd : Commands) {
+            if (!ArchiveDetail::WritePackedCommand(File, Cmd)) return false;
         }
-        if (Hdr.DescBytes) {
-            Cmd.Descriptor.resize(Hdr.DescBytes);
-            if (std::fread(Cmd.Descriptor.data(), 1u, Hdr.DescBytes, ArchiveDetail::File.get()) != Hdr.DescBytes)
-                return nullptr;
+        return true;
+    });
+}
+
+SharedCommands RestoreArchivedCommands(uint64_t Token) {
+    return ArchiveDetail::ReadPayload(Token, false, [](std::FILE* File) -> SharedCommands {
+        uint32_t Count = 0u;
+        if (!ArchiveDetail::ReadPod(File, Count)) return nullptr;
+        auto Out = std::make_shared<std::vector<RecordedCommand>>(Count);
+        for (uint32_t I = 0u; I < Count; ++I) {
+            if (!ArchiveDetail::ReadPackedCommand(File, (*Out)[I])) return nullptr;
         }
-        Out->push_back(std::move(Cmd));
-    }
-    return Out;
+        return Out;
+    });
 }
 
 } // namespace SplatPortEngine::Runtime::Cafe::Gx2Detail

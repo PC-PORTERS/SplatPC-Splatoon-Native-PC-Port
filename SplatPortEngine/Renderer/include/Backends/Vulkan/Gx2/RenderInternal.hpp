@@ -52,6 +52,7 @@ struct VboSlice {
 };
 
 VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Written, uint32_t Stride);
+void TouchVertexBufferSlice(const uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Epoch, uint64_t Serial);
 void InvalidateVertexCache(uint32_t Addr, uint32_t Size);
 void InvalidateIndexCache(uint32_t Addr, uint32_t Size);
 void InvalidateShaderCache(uint32_t Addr, uint32_t Size);

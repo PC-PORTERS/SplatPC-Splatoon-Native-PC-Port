@@ -22,7 +22,7 @@ inline constexpr uint32_t McpSysProdSize = 0x46u;
 using OverlayMapperFn = bool (*)(void* User, uint32_t Base, uint32_t Size, bool Enable);
 
 void RegisterCoreInit(CPUState* Cpu);
-void CoreInitMemoryInit(uint8_t* Mem);
+void CoreInitMemoryInit(uint8_t* Mem, bool VirginZero = false);
 void CoreInitDimportRepatch(CPUState* Cpu);
 uint32_t CoreInitAllocSystemBlock(uint32_t Size);
 void CoreInitAlarmShutdown();

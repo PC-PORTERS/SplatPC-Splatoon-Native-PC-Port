@@ -51,6 +51,7 @@ std::array<std::atomic<uint64_t>, PerfSlotCount> PerfLastNs{};
 std::array<PerfFunctionSnapshot, 8> PerfLastTopDl{};
 std::atomic<uint64_t> FrameEpoch{1};
 std::atomic<uint64_t> GpuDrawCount{0};
+std::atomic<uint64_t> PerfLastGpuDraws{0};
 std::atomic<bool> PerfLiveEnabled{false};
 std::atomic<bool> SimplePerfLiveEnabled{false};
 thread_local uint64_t ThreadPerfWaitNs{0};
@@ -135,6 +136,7 @@ void SetPerfDetailCallback(void (*Callback)(FILE* File, unsigned Frames)) {
 
 void FlushPerfFrame() {
     FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
+    PerfLastGpuDraws.store(GpuDrawCount.exchange(0u, std::memory_order_relaxed), std::memory_order_relaxed);
     if (!IsPerfEnabled()) return;
 
     FILE* File = Detail::PerfOutputFile();

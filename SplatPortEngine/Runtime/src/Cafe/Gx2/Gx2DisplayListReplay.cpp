@@ -62,6 +62,12 @@ void ScanAndStoreListQueries(uint32_t Id, const std::vector<RecordedCommand>& Co
     AnyListQueries.store(true, std::memory_order_relaxed);
 }
 
+void RemoveListQueries(uint32_t Id) {
+    if (!AnyListQueries.load(std::memory_order_relaxed)) return;
+    std::lock_guard QGuard(ListQueryMutex);
+    ListQueries.erase(Id);
+}
+
 void MaybeCountListQueries(uint8_t* Mem, CommandFn Fn, uint32_t List, uint32_t Size) {
     if (IsListCallFunction(Fn) && AnyListQueries.load(std::memory_order_relaxed) && QueryListCounting()) {
         CountListQueries(Mem, List, Size, 0u);
