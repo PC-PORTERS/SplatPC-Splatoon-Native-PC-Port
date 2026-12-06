@@ -103,6 +103,26 @@ TEST_CASE("Baked archive preserves empty and StillAtOrigin lists without rotatin
     REQUIRE(FoundBaked != nullptr);
     REQUIRE(FoundBaked->Ops[0].Arg0 == 0xDEADBEEFu);
 
+    // Reused staging buffer lists must survive advancing-address Static churn past gen=2.
+    constexpr uint32_t StagingCopyAddr = 0x1C000u;
+    REQUIRE(PublishRecording(Mem.data(), 0xD000u, true, false, 0u, 0ull, {}, PermStaticBaked) != UINT32_MAX);
+    auto StagedBaked = std::make_shared<BakedList>();
+    StagedBaked->Ops.push_back(BakedOp{BakedOpKind::SetShader, 0u, 0u, 0xCAFE1234u});
+    const uint32_t StagedId = PublishRecording(Mem.data(), 0xD000u, true, false, 0u, 0ull, {}, StagedBaked);
+    TagAt(StagingCopyAddr, StagedId);
+    Runtime::Write32(Mem.data(), 0xD000u + 8u, StagedId + 99u);
+    for (uint32_t I = 0u; I < 64u; ++I) {
+        auto Churn = std::make_shared<BakedList>();
+        for (uint32_t K = 0u; K < 120u; ++K)
+            Churn->Ops.push_back(BakedOp{BakedOpKind::SetShader, 0u, 0u, (K + I * 97u) * 0x9E3779B1u});
+        const uint32_t Addr = 0x10000u + (I & 31u) * 0x100u;
+        const uint32_t Cid = PublishRecording(Mem.data(), Addr, true, false, 0u, 0ull, {}, Churn);
+        Runtime::Write32(Mem.data(), Addr + 8u, Cid + 1u);
+    }
+    REQUIRE(FindRecordedList(Mem.data(), StagingCopyAddr, 32u, FoundCmds, FoundBaked));
+    REQUIRE(FoundBaked != nullptr);
+    REQUIRE(FoundBaked->Ops[0].Arg0 == 0xCAFE1234u);
+
     ResetDisplayListStoreForTest();
     SetDisplayListLimitsForTest(0u, 0u);
 }
@@ -146,7 +166,7 @@ TEST_CASE("TLS Baked cache hits preserve StillAtOrigin lists and PinnedOrigin su
     Runtime::Write32(Mem.data(), 0x3000u + 8u, CopiedId + 77u);
 
     // Flood 40 KB Descriptor context snapshots + Static non-origin lists well past gen=2.
-    for (uint32_t I = 0u; I < 16u; ++I) {
+    for (uint32_t I = 0u; I < 96u; ++I) {
         auto SnapBaked = std::make_shared<BakedList>();
         RecordedCommand DescCmd;
         DescCmd.Descriptor.assign(0x9800u, static_cast<uint8_t>(I));
@@ -158,7 +178,8 @@ TEST_CASE("TLS Baked cache hits preserve StillAtOrigin lists and PinnedOrigin su
         REQUIRE(FindBakedListFast(Mem.data(), CopiedAddr, 32u, Keep) == CopiedBaked.get());
 
         auto StaticBaked = std::make_shared<BakedList>();
-        for (uint32_t K = 0u; K < 450u; ++K) StaticBaked->Ops.push_back(BakedOp{BakedOpKind::SetShader, 0u, 0u, K + I});
+        for (uint32_t K = 0u; K < 450u; ++K)
+            StaticBaked->Ops.push_back(BakedOp{BakedOpKind::SetShader, 0u, 0u, (K + I * 131u) * 0x9E3779B1u});
         const uint32_t StId = PublishRecording(Mem.data(), 0x5000u, true, false, 0u, 0ull, {}, StaticBaked);
         TagAt(0x5000u, StId);
         REQUIRE(FindBakedListFast(Mem.data(), 0x1000u, 32u, Keep) == HotBaked.get());

@@ -143,7 +143,7 @@ void EndOpenDisplayList(CPUState* Cpu) {
         const bool LargeSnapshotOnly = B.Commands.size() == 1u && Baked && Baked->Ops.size() == 1u &&
                                        Baked->Ops[0].Kind == BakedOpKind::Descriptor && Baked->CallPool.size() == 1u &&
                                        B.Commands[0].Descriptor.size() >= 0x9000u;
-        if (!Empty && (Tagged || Hashable || !Baked) && !LargeSnapshotOnly) {
+        if (!Empty && (Hashable || !Baked) && !LargeSnapshotOnly) {
             Owned = std::make_shared<std::vector<RecordedCommand>>(std::make_move_iterator(B.Commands.begin()),
                                                                    std::make_move_iterator(B.Commands.end()));
         } else if (!Empty) {

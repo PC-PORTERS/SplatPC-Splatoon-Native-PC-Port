@@ -103,6 +103,51 @@ TEST_CASE("Display list archive preserves commands across staging buffer reuse",
     REQUIRE((*Restored)[1].Descriptor == Src[1].Descriptor);
 }
 
+TEST_CASE("Baked archive deduplicates identical Static payloads and round-trips packed ops", "[runtime][gx2][dl]") {
+    using namespace Runtime::Cafe::Gx2Detail;
+
+    ResetDisplayListStoreForTest();
+    SetArchiveGenerationLimitForTest(1024u);
+
+    BakedList A;
+    A.Ops.push_back(BakedOp{BakedOpKind::UniformWords, 1u, 4u, 3u, 0u, 0u, 0u, 0u, 0u, 0u});
+    for (uint32_t I = 0u; I < 64u; ++I) {
+        A.Ops.push_back(BakedOp{BakedOpKind::DrawIndexedEx2, 0u, 0u, 4u, 36u, 1u, 0x1234u, 2u, 0x5678u, 7u});
+    }
+    A.WordPool = {11u, 22u, 33u, 44u};
+    A.DescPool = {0xAAu, 0xBBu, 0xCCu};
+
+    const uint64_t First = ArchiveBaked(A, false, false);
+    REQUIRE(First != NotArchivedOffset());
+    for (int I = 0; I < 64; ++I) {
+        REQUIRE(ArchiveBaked(A, false, false) == First);
+    }
+
+    BakedList B;
+    B.Ops = A.Ops;
+    B.WordPool = A.WordPool;
+    B.DescPool = A.DescPool;
+    B.Ops[1].Arg6 = 8u;
+    const uint64_t Second = ArchiveBaked(B, false, false);
+    REQUIRE(Second != NotArchivedOffset());
+    REQUIRE(Second != First);
+
+    const SharedBaked RestoredA = RestoreArchivedBaked(First);
+    const SharedBaked RestoredB = RestoreArchivedBaked(Second);
+    REQUIRE(RestoredA != nullptr);
+    REQUIRE(RestoredB != nullptr);
+    REQUIRE(RestoredA->Ops.size() == 65u);
+    REQUIRE(RestoredA->Ops[0].Kind == BakedOpKind::UniformWords);
+    REQUIRE(RestoredA->Ops[0].IsPixel == 1u);
+    REQUIRE(RestoredA->Ops[0].WordCount == 4u);
+    REQUIRE(RestoredA->Ops[1].Arg6 == 7u);
+    REQUIRE(RestoredA->WordPool == A.WordPool);
+    REQUIRE(RestoredA->DescPool == A.DescPool);
+    REQUIRE(RestoredB->Ops[1].Arg6 == 8u);
+
+    ResetDisplayListStoreForTest();
+}
+
 TEST_CASE("Display list archive restores copied tagged list after LRU eviction", "[runtime][gx2][dl]") {
     using namespace Runtime::Cafe::Gx2Detail;
 

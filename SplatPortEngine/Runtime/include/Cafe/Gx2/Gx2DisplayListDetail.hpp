@@ -79,9 +79,10 @@ SharedBaked BakeCommandList(const std::vector<RecordedCommand>& Commands, const 
                             CommandFn DrawIndexed, CommandFn DrawIndexed2, CommandFn DrawEx);
 
 uint64_t ArchiveCommands(const std::vector<RecordedCommand>& Commands, bool ExecutedAtOrigin = false,
-                         bool StillAtOrigin = false);
+                         bool StillAtOrigin = false, bool StagingOrigin = false);
 SharedCommands RestoreArchivedCommands(uint64_t Offset);
-uint64_t ArchiveBaked(const BakedList& Baked, bool ExecutedAtOrigin = false, bool StillAtOrigin = false);
+uint64_t ArchiveBaked(const BakedList& Baked, bool ExecutedAtOrigin = false, bool StillAtOrigin = false,
+                      bool StagingOrigin = false);
 SharedBaked RestoreArchivedBaked(uint64_t Offset);
 uint64_t NotArchivedOffset();
 bool IsArchiveTokenLive(uint64_t Token);

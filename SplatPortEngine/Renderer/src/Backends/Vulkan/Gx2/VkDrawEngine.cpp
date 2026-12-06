@@ -152,6 +152,8 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         if (ContinuedDraw) {
             Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
             Epoch = Prev.DynEpoch;
+            if (Prev.DynRegGen != S.RegGeneration && !Internal::ApplyDynamicState(Cb, Topology, IndexedRestart))
+                return Any;
         } else {
             Prev.Valid = false;
             Internal::SyncDrawTextureHazards(Sd.ReadImages.data(), Sd.ReadStages.data(), Sd.ReadImageCount,
