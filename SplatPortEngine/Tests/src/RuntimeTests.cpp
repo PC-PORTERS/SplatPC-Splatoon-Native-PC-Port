@@ -4,6 +4,7 @@
 #include "Core/Dispatch.hpp"
 #include "Core/KeybindMenu.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Core/PairedSingles.hpp"
 #include "Core/PpcMath.hpp"
 #include "Core/Reservations.hpp"
 #include "Core/Settings.hpp"
@@ -15,6 +16,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <vector>
+
+extern "C" uint32_t SplatTestC11Smoke(void);
 
 namespace SplatPortEngine::Tests {
 
@@ -47,6 +50,28 @@ TEST_CASE("Runtime PPC math and settings normalization", "[runtime][math][settin
     REQUIRE(Runtime::Clz32(0u) == 32u);
     REQUIRE(Runtime::PopCount32(0xF0F00F0Fu) == 16u);
     REQUIRE(Runtime::Rlwinm(0x12345678u, 8u, 24u, 31u) == 0x12u);
+    REQUIRE(SplatTestC11Smoke() == 0x11223344u);
+
+    {
+        std::vector<uint8_t> Mem(0x1000u, 0u);
+        CPUState CpuA{};
+        CPUState CpuB{};
+        CpuA.mem = CpuB.mem = Mem.data();
+        CpuA.guest_memory_size = CpuB.guest_memory_size = static_cast<uint32_t>(Mem.size());
+        Runtime::InitThreadGqrs(&CpuA);
+        Runtime::InitThreadGqrs(&CpuB);
+        CpuA.f[1] = CpuB.f[1] = 2.5;
+        CpuA.ps1[1] = CpuB.ps1[1] = 1.5;
+        CpuA.f[2] = CpuB.f[2] = 3.0;
+        CpuA.ps1[2] = CpuB.ps1[2] = 4.0;
+        CpuA.f[3] = CpuB.f[3] = 5.0;
+        CpuA.ps1[3] = CpuB.ps1[3] = 6.0;
+        // ps_madd f4, f1, f3, f2 -> 0x108110FA (a=1, b=2, c=3, xo=29, d=4)
+        Runtime::PsConstant<0x108110FAu>(&CpuA, Mem.data());
+        SplatPsMadd(&CpuB, Mem.data(), 0x108110FAu, 4u, 1u, 2u, 3u, 0);
+        REQUIRE(CpuA.f[4] == CpuB.f[4]);
+        REQUIRE(CpuA.ps1[4] == CpuB.ps1[4]);
+    }
 
     Runtime::Settings::Values V;
     V.FrameRate = 75;

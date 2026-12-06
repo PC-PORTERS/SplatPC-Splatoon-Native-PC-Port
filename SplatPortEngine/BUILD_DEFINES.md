@@ -19,6 +19,8 @@ cmake --build build --parallel
 | `SPLATPORT_BUILD_MODS` | `ON` | Build the first-party native mods against `SplatPortModSdk`. |
 | `SPLATPORT_BUILD_TESTS` | `OFF` | Build and register the test suite (CTest). |
 | `SPLATPORT_ENABLE_ASAN` | `OFF` | Compile and link with AddressSanitizer. |
+| `SPLATPORT_HYPER_OPTIMIZE` | `ON` | Zero-check guest memory (`SPLATPORT_HYPER_OPTIMIZE=1`) and aggressive codegen flags on `SplatPortGambit`. |
+| `SPLATPORT_GAME_LTO` | `ON` | Enable MSVC Release whole-program optimization (`/GL` + `/LTCG`) for generated game code when `SPLATPORT_HYPER_OPTIMIZE=ON`. |
 | `SPLATPORT_HOST_DEBUG_INFO` | `OFF` | Emit `-g`/`/Zi` for host targets in Release (skips `SplatPortGambit`). |
 | `SPLATPORT_RENDERER_BACKEND` | `Vulkan` | GX2 converter backend, `Vulkan` or `Null`. Validated by CMake, invalid values are a fatal error. |
 
@@ -31,11 +33,11 @@ cmake --build build --parallel
 | `SPLATPORT_RPX` | empty | Path to `Gambit.rpx`, used for manifest selection and the game build. |
 | `SPLATPORT_MANIFEST` | empty | Explicit manifest path, overriding auto-selection. |
 | `SPLATPORT_MANIFEST_DIR` | `../Manifest` | Directory containing `*.manifest` files. |
-| `SPLATPORT_GENERATED_DIR` | `<build>/generated/Gambit` | Generated Gambit C++ consumed by `SplatPortRuntime`. |
+| `SPLATPORT_GENERATED_DIR` | `<build>/generated/Gambit` | Generated Gambit C/C++ consumed by `SplatPortRuntime`. |
 | `SPLATPORT_TITLE_METADATA` | empty | `meta.xml` override for the console region profile. |
 | `SPLATPORT_BUILD_VERSION` | empty | Declared for the window title; currently not consumed by the runtime code. |
 
-The `Splatoon` target is only added when `${SPLATPORT_GENERATED_DIR}/Gambit_data.cpp` and
+The `Splatoon` target is only added when `${SPLATPORT_GENERATED_DIR}/Gambit_data.c` (or `Gambit_data.cpp`) and
 `<build>/generated/Manifest/PltAutoRegister.cpp` both exist, i.e. after the recompiler has run.
 
 ## Preprocessor macros
@@ -64,7 +66,7 @@ Pass these explicitly, for example with `-DCMAKE_CXX_FLAGS="-DSPLATPORT_APP_VERS
 
 | Macro | Effect when defined |
 | --- | --- |
-| `SPLATPORT_HYPER_OPTIMIZE` | Assumes arena accesses are valid (`ArenaAccess` skips the bounds check) and takes the fast write path in `StoreBytes` instead of the observed/reservation path. The CMake option of the same name exists but is not forwarded to the compiler in the current tree, so the macro has to be passed manually until that is wired. |
+| `SPLATPORT_HYPER_OPTIMIZE` | Assumes arena accesses are valid (`ArenaAccess` skips the bounds check) and takes the fast write path in `StoreBytes` instead of the observed/reservation path. Defined on `SplatPortGambit` when `SPLATPORT_HYPER_OPTIMIZE=ON`. |
 | `SPLATPORT_APP_VERSION` | Default application version string sent with the online install attestation. |
 | `SPLATPORT_DEFAULT_INTEGRITY_ROOT` | Default root directory searched for `scripts/integrity-manifest.txt`. |
 | `SPLAT_DEFAULT_GUEST_MEMORY_SIZE` | Guest memory arena size; defaults to `0xFA000000`. |

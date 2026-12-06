@@ -11,12 +11,20 @@
 #include <stdexcept>
 #include <type_traits>
 
+namespace {
+
+bool PairedInlineFromEnv() {
+    const std::string V = SplatPortEngine::Utils::GetEnv("SPLATPORT_PAIRED_INLINE");
+    return V.empty() || V[0] != '0';
+}
+
+} // namespace
+
+extern "C" const bool SplatPairedInlineEnabled = PairedInlineFromEnv();
+
 namespace SplatPortEngine::Runtime {
 
-const bool PairedInlineEnabled = [] {
-    const std::string V = Utils::GetEnv("SPLATPORT_PAIRED_INLINE");
-    return V.empty() || V[0] != '0';
-}();
+const bool PairedInlineEnabled = SplatPairedInlineEnabled;
 
 namespace PsDetail {
 
@@ -166,3 +174,15 @@ void Trap(CPUState* Cpu, uint32_t W, uint32_t Pc) {
 }
 
 } // namespace SplatPortEngine::Runtime
+
+extern "C" {
+
+void SplatPsMem(CPUState* Cpu, uint8_t* Mem, uint32_t Word) noexcept(false) {
+    SplatPortEngine::Runtime::PsMem(Cpu, Mem, Word);
+}
+
+void SplatTrap(CPUState* Cpu, uint32_t Word, uint32_t Pc) noexcept(false) {
+    SplatPortEngine::Runtime::Trap(Cpu, Word, Pc);
+}
+
+} // extern "C"

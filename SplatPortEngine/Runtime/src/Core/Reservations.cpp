@@ -159,3 +159,37 @@ void Stwcx(CPUState* Cpu, uint32_t Addr, uint32_t Value) {
 }
 
 } // namespace SplatPortEngine::Runtime
+
+extern "C" {
+
+void SplatLogOobRead(uint32_t Width, uint32_t Addr) {
+    SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Info, "runtime", "OOB read%u addr=0x%08X",
+                                     Width, Addr);
+}
+
+bool SplatOverlayAccessible(const uint8_t* Mem) {
+    return SplatPortEngine::Runtime::OverlayAccessible(Mem);
+}
+
+bool SplatNeedCheckedWrite(void) {
+#if defined(_WIN32)
+    return SplatPortEngine::Runtime::ThreadWriteObserved ||
+           SplatPortEngine::Runtime::StrictReservationsActive.load(std::memory_order_relaxed);
+#else
+    return SplatPortEngine::Runtime::StrictReservationsActive.load(std::memory_order_relaxed);
+#endif
+}
+
+void SplatWriteMemory(uint8_t* Mem, uint32_t Addr, const void* Bytes, uint32_t Size) {
+    SplatPortEngine::Runtime::WriteMemory(Mem, Addr, Bytes, Size);
+}
+
+uint32_t SplatLwarxMem(CPUState* Cpu, uint8_t* Mem, uint32_t Addr) {
+    return SplatPortEngine::Runtime::LwarxMem(Cpu, Mem, Addr);
+}
+
+void SplatStwcxMem(CPUState* Cpu, uint8_t* Mem, uint32_t Addr, uint32_t Value) {
+    SplatPortEngine::Runtime::StwcxMem(Cpu, Mem, Addr, Value);
+}
+
+} // extern "C"

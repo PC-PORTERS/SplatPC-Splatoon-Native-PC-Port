@@ -40,10 +40,18 @@ void CppEmitter::EmitData(std::ostream& Out) {
         Sections.emplace_back(DName, Ds.GuestAddr);
     }
 
-    Out << "#include <cstring>\n"
-        << "extern \"C\" void " << Ir.Name << "_data_init(uint8_t* Arena) {\n";
-    for (const auto& [DName, Addr] : Sections) {
-        Out << "    std::memcpy(Arena + 0x" << std::hex << Addr << "u, " << DName << ", sizeof(" << DName << "));\n";
+    if (Config.EmitC) {
+        Out << "#include <string.h>\n"
+            << "void " << Ir.Name << "_data_init(uint8_t* Arena) {\n";
+        for (const auto& [DName, Addr] : Sections) {
+            Out << "    memcpy(Arena + 0x" << std::hex << Addr << "u, " << DName << ", sizeof(" << DName << "));\n";
+        }
+    } else {
+        Out << "#include <cstring>\n"
+            << "extern \"C\" void " << Ir.Name << "_data_init(uint8_t* Arena) {\n";
+        for (const auto& [DName, Addr] : Sections) {
+            Out << "    std::memcpy(Arena + 0x" << std::hex << Addr << "u, " << DName << ", sizeof(" << DName << "));\n";
+        }
     }
     Out << "}\n";
 }

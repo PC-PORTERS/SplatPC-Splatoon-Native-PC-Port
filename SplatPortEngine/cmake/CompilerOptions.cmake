@@ -5,6 +5,9 @@ set(SPLATPORT_MSVC_JOBS "" CACHE STRING "Optional /MP process limit per MSVC tar
 
 function(SplatPortSetCompilerOptions Target)
     set_target_properties(${Target} PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
         CXX_STANDARD 20
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF
@@ -26,8 +29,8 @@ function(SplatPortSetCompilerOptions Target)
         endif()
         target_compile_options(${Target} PRIVATE
             ${_splatport_warn_flag}
-            /permissive-
-            /Zc:__cplusplus
+            $<$<COMPILE_LANGUAGE:CXX>:/permissive->
+            $<$<COMPILE_LANGUAGE:CXX>:/Zc:__cplusplus>
             /utf-8
             ${_splatport_mp_flag}
             $<$<CONFIG:Debug>:/Od>
@@ -69,7 +72,7 @@ function(SplatPortSetCompilerOptions Target)
             )
         endif()
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-            target_compile_options(${Target} PRIVATE -Wno-unused-private-field)
+            target_compile_options(${Target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-private-field>)
         elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
             target_compile_options(${Target} PRIVATE -Wno-maybe-uninitialized)
         endif()

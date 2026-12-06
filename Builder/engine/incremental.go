@@ -94,7 +94,8 @@ func listCppFiles(dir string) ([]string, error) {
 		if entry.IsDir() {
 			continue
 		}
-		if strings.EqualFold(filepath.Ext(entry.Name()), ".cpp") {
+		ext := filepath.Ext(entry.Name())
+		if strings.EqualFold(ext, ".c") || strings.EqualFold(ext, ".cpp") {
 			files = append(files, entry.Name())
 		}
 	}
@@ -121,13 +122,14 @@ func codegenSentinelsExist(genManifestDir, genGambitDir string) bool {
 	if !manifestSentinelsExist(genManifestDir) {
 		return false
 	}
-	for _, name := range []string{"Gambit_data.cpp", "Gambit_register.cpp", "Gambit.h"} {
-		info, err := os.Stat(filepath.Join(genGambitDir, name))
-		if err != nil || !info.Mode().IsRegular() {
-			return false
-		}
+	if !fileExistsRegular(filepath.Join(genGambitDir, "Gambit.h")) {
+		return false
 	}
-	return true
+	hasC := fileExistsRegular(filepath.Join(genGambitDir, "Gambit_data.c")) &&
+		fileExistsRegular(filepath.Join(genGambitDir, "Gambit_register.c"))
+	hasCpp := fileExistsRegular(filepath.Join(genGambitDir, "Gambit_data.cpp")) &&
+		fileExistsRegular(filepath.Join(genGambitDir, "Gambit_register.cpp"))
+	return hasC || hasCpp
 }
 
 func codegenFingerprint(recompilerExe, manifestDir, selectedManifest, rpxPath string) (string, error) {
