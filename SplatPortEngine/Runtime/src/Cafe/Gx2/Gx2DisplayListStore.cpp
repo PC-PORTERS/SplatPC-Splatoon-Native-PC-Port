@@ -13,17 +13,19 @@ DisplayListStoreState& GetStoreState() {
     return State;
 }
 
-static bool ReadTagId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, uint32_t& OutId) {
+bool ReadTagId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, uint32_t& OutId) {
     if (Size < 12u || !MemoryAccessible(Mem, ListAddr, 12u)) return false;
-    if (Read32(Mem, ListAddr) != DlTagNop || Read32(Mem, ListAddr + 4u) != DlTagMagic) return false;
-    OutId = Read32(Mem, ListAddr + 8u);
+    uint64_t Header = 0;
+    std::memcpy(&Header, Mem + ListAddr, 8u);
+    constexpr uint64_t Expected = (uint64_t(DlTagNop) << 32) | uint64_t(DlTagMagic);
+    if (Bswap64(Header) != Expected) return false;
+    OutId = Bswap32(Load32Raw(Mem, ListAddr + 8u));
     return true;
 }
 
-bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedCommands& OutCmds, SharedBaked& OutBaked) {
+bool FindRecordedListWithTag(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, bool HasTag, uint32_t Id,
+                             SharedCommands& OutCmds, SharedBaked& OutBaked) {
     auto& S = GetStoreState();
-    uint32_t Id = 0;
-    const bool HasTag = ReadTagId(Mem, ListAddr, Size, Id);
     {
         std::shared_lock Guard(S.Mutex);
         if (!HasTag) {
@@ -98,61 +100,10 @@ bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedComm
     return true;
 }
 
-const BakedList* FindBakedListFast(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedBaked& OutKeepAlive) {
-    struct FastSlot {
-        uint32_t Key{UINT32_MAX};
-        uint64_t Epoch{0};
-        const BakedList* Ptr{nullptr};
-        SharedBaked Keep;
-    };
-    static thread_local std::array<FastSlot, 1024> TaggedCache{};
-    static thread_local uint64_t TaggedCacheEpoch = 0;
-    static thread_local std::array<FastSlot, 128> UntaggedCache{};
-    static thread_local uint64_t UntaggedCachePruneEpoch = 0;
-
-    auto& Store = GetStoreState();
+bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedCommands& OutCmds, SharedBaked& OutBaked) {
     uint32_t Id = 0;
-    if (ReadTagId(Mem, ListAddr, Size, Id)) {
-        const uint64_t Ep = Store.TaggedPruneEpoch.load(std::memory_order_acquire);
-        if (TaggedCacheEpoch != Ep) {
-            TaggedCache.fill({});
-            TaggedCacheEpoch = Ep;
-        }
-        auto& S = TaggedCache[Id & (TaggedCache.size() - 1u)];
-        if (S.Key == Id && S.Epoch == Ep && S.Ptr) {
-            MarkBakedTouched(*S.Ptr, ListAddr);
-            OutKeepAlive = S.Keep;
-            return S.Ptr;
-        }
-        std::shared_lock Guard(Store.Mutex);
-        RecordingEntry* E = Store.Recordings.Find(Id);
-        if (E && !(E->Flags & RecordingEntry::FlagDead) && E->Baked) {
-            if (ListAddr && ListAddr == E->Buffer) E->ExecutedAtOrigin.Set();
-            E->Touched.Set();
-            MarkBakedTouched(*E->Baked, ListAddr);
-            S = {Id, Ep, E->Baked.get(), E->Baked};
-            OutKeepAlive = S.Keep;
-            return S.Ptr;
-        }
-        return nullptr;
-    }
-
-    const uint64_t UPruneEp = Store.UntaggedPruneEpoch.load(std::memory_order_acquire);
-    if (UntaggedCachePruneEpoch != UPruneEp) {
-        UntaggedCache.fill({});
-        UntaggedCachePruneEpoch = UPruneEp;
-    }
-    const uint64_t UEp = Store.UntaggedPublishEpoch.load(std::memory_order_acquire);
-    auto& US = UntaggedCache[(ListAddr >> 2) & (UntaggedCache.size() - 1u)];
-    if (ListAddr && US.Key == ListAddr && US.Epoch == UEp && US.Ptr) {
-        MarkBakedTouched(*US.Ptr, 0u);
-        OutKeepAlive = US.Keep;
-        return US.Ptr;
-    }
-    SharedCommands DummyCmds;
-    if (!FindRecordedList(Mem, ListAddr, Size, DummyCmds, OutKeepAlive) || !OutKeepAlive) return nullptr;
-    if (ListAddr) US = {ListAddr, UEp, OutKeepAlive.get(), OutKeepAlive};
-    return OutKeepAlive.get();
+    const bool HasTag = ReadTagId(Mem, ListAddr, Size, Id);
+    return FindRecordedListWithTag(Mem, ListAddr, Size, HasTag, Id, OutCmds, OutBaked);
 }
 
 uint32_t FindRecordedListId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size) {
@@ -224,7 +175,7 @@ uint32_t PublishRecording(uint8_t* Mem, uint32_t Buffer, bool Tagged, bool Reuse
         }
     }
     S.ListByBuffer[Buffer] = Id;
-    S.UntaggedPublishEpoch.fetch_add(1u, std::memory_order_release);
+    if (!Tagged) S.UntaggedPublishEpoch.fetch_add(1u, std::memory_order_release);
     return Id;
 }
 

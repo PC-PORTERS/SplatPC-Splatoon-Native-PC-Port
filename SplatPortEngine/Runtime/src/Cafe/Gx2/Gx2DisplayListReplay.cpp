@@ -77,6 +77,7 @@ void MaybeCountListQueries(uint8_t* Mem, CommandFn Fn, uint32_t List, uint32_t S
 bool ReplayBakedList(CPUState* Cpu, const BakedList& Baked, unsigned Depth) {
     if (Depth > 16u) return false;
     uint32_t DrawsDone = 0;
+    uint8_t* const Mem = Cpu->mem;
     const auto* Ops = Baked.Ops.data();
     const size_t Count = Baked.Ops.size();
     for (size_t I = 0; I < Count; ++I) {
@@ -85,28 +86,28 @@ bool ReplayBakedList(CPUState* Cpu, const BakedList& Baked, unsigned Depth) {
         switch (Op.Kind) {
         case BakedOpKind::DrawIndexedEx:
             ++DrawsDone;
-            Renderer::Gx2::DrawIndexed(Op.Arg0, Op.Arg1, Op.Arg2, Op.Arg3, Op.Arg4, Cpu->mem, Op.Arg5);
+            Renderer::Gx2::DrawIndexed(Op.Arg0, Op.Arg1, Op.Arg2, Op.Arg3, Op.Arg4, Mem, Op.Arg5);
             break;
         case BakedOpKind::DrawIndexedEx2:
             ++DrawsDone;
-            Renderer::Gx2::DrawIndexed(Op.Arg0, Op.Arg1, Op.Arg2, Op.Arg3, Op.Arg4, Cpu->mem, Op.Arg5, Op.Arg6);
+            Renderer::Gx2::DrawIndexed(Op.Arg0, Op.Arg1, Op.Arg2, Op.Arg3, Op.Arg4, Mem, Op.Arg5, Op.Arg6);
             break;
         case BakedOpKind::DrawEx:
             ++DrawsDone;
-            Renderer::Gx2::DrawArrays(Op.Arg0, Op.Arg1, Op.Arg2, Cpu->mem, Op.Arg3);
+            Renderer::Gx2::DrawArrays(Op.Arg0, Op.Arg1, Op.Arg2, Mem, Op.Arg3);
             break;
         case BakedOpKind::UniformWords:
             Renderer::Gx2::SetUniformWords(Op.IsPixel != 0u, Op.Arg0, Baked.WordPool.data() + Op.Arg6, Op.WordCount);
             break;
         case BakedOpKind::SetAttribBuffer: Renderer::Gx2::SetAttribBuffer(Op.Arg0, Op.Arg3, Op.Arg1, Op.Arg2); break;
         case BakedOpKind::SetUniformBlock:
-            Renderer::Gx2::SetUniformBlock(Op.IsPixel != 0u, Op.Arg0, Op.Arg2, Op.Arg1, Cpu->mem);
+            Renderer::Gx2::SetUniformBlock(Op.IsPixel != 0u, Op.Arg0, Op.Arg2, Op.Arg1, Mem);
             break;
         case BakedOpKind::SetShader:
             if (Op.IsPixel)
-                Renderer::Gx2::SetPixelShader(Op.Arg0, Cpu->mem);
+                Renderer::Gx2::SetPixelShader(Op.Arg0, Mem);
             else
-                Renderer::Gx2::SetVertexShader(Op.Arg0, Cpu->mem);
+                Renderer::Gx2::SetVertexShader(Op.Arg0, Mem);
             break;
         case BakedOpKind::SetSampler: {
             const Renderer::Gx2::RegisterWrite W[] = {
@@ -114,9 +115,9 @@ bool ReplayBakedList(CPUState* Cpu, const BakedList& Baked, unsigned Depth) {
             Renderer::Gx2::ApplyRegisters(W, 3u);
             break;
         }
-        case BakedOpKind::SetFetchShader: ApplyFetchShaderFromAddr(Cpu->mem, Op.Arg0); break;
+        case BakedOpKind::SetFetchShader: ApplyFetchShaderFromAddr(Mem, Op.Arg0); break;
         case BakedOpKind::RegWrite: {
-            std::array<Renderer::Gx2::RegisterWrite, 16> RegBatch{};
+            std::array<Renderer::Gx2::RegisterWrite, 16> RegBatch;
             size_t RegCount = 0u;
             RegBatch[RegCount++] = {Op.Arg0, Op.Arg1};
             while (RegCount < RegBatch.size() && I + 1u < Count && Ops[I + 1u].Kind == BakedOpKind::RegWrite) {
@@ -128,9 +129,9 @@ bool ReplayBakedList(CPUState* Cpu, const BakedList& Baked, unsigned Depth) {
         }
         case BakedOpKind::SetTexture:
             if (Op.IsPixel)
-                Renderer::Gx2::UploadTexture(Op.Arg0, Op.Arg1, Cpu->mem, Baked.DescPool.data() + Op.Arg6);
+                Renderer::Gx2::UploadTexture(Op.Arg0, Op.Arg1, Mem, Baked.DescPool.data() + Op.Arg6);
             else
-                Renderer::Gx2::BindTexture(Op.Arg0, Op.Arg1 + 32u, Cpu->mem, Baked.DescPool.data() + Op.Arg6);
+                Renderer::Gx2::BindTexture(Op.Arg0, Op.Arg1 + 32u, Mem, Baked.DescPool.data() + Op.Arg6);
             break;
         case BakedOpKind::CallDisplayList: ExecuteDisplayListCall(Cpu, Op.Arg0, Op.Arg1, Depth + 1u); break;
         case BakedOpKind::Descriptor: {
@@ -162,19 +163,15 @@ CPUState& ScratchReplayCpu(uint8_t* Mem, uint32_t Lr) {
 
 void ExecuteDisplayListCall(CPUState* Cpu, uint32_t ListAddr, uint32_t Size, unsigned Depth) {
     if (Depth > 16u || !ListAddr) return;
-    SharedBaked Keep;
-    if (const BakedList* Fast = FindBakedListFast(Cpu->mem, ListAddr, Size, Keep)) {
-        ReplayBakedList(Cpu, *Fast, Depth);
-        return;
-    }
     SharedCommands Cmds;
     SharedBaked Baked;
-    if (FindRecordedList(Cpu->mem, ListAddr, Size, Cmds, Baked)) {
-        if (Baked)
-            ReplayBakedList(Cpu, *Baked, Depth);
-        else if (Cmds) {
-            for (const auto& C : *Cmds) ExecuteRecordedCommand(Cpu, C);
-        }
+    const DisplayListCallTarget Target = ResolveDisplayListCall(Cpu->mem, ListAddr, Size, Cmds, Baked);
+    if (Target == DisplayListCallTarget::Baked) {
+        ReplayBakedList(Cpu, *Baked, Depth);
+        return;
+    }
+    if (Target == DisplayListCallTarget::Commands) {
+        for (const auto& C : *Cmds) ExecuteRecordedCommand(Cpu, C);
         return;
     }
     if (!Size || !MemoryAccessible(Cpu->mem, ListAddr, Size)) return;

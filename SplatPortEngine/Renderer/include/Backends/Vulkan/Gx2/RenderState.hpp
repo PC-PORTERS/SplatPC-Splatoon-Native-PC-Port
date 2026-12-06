@@ -22,17 +22,38 @@ struct BoundAliasMemo {
     bool IsPlain{false};
 };
 
+struct ColorAddrBucket {
+    uint64_t Revision{0};
+    std::vector<const std::map<ColorImageKey, ColorTarget>::value_type*> Entries;
+};
+
+struct DepthAddrBucket {
+    uint64_t Revision{0};
+    std::vector<const std::map<ColorImageKey, DepthTarget>::value_type*> Entries;
+};
+
 struct RenderState {
     uint64_t NextFetchRevision{1};
     VkExtent2D DisplayExtent{1280, 720};
     std::map<ColorImageKey, ColorTarget> CbMap;
     std::map<ColorImageKey, DepthTarget> DepthMap;
+    std::unordered_map<uint32_t, ColorAddrBucket> ColorByImage;
+    std::unordered_map<uint32_t, DepthAddrBucket> DepthByImage;
     std::map<TextureKey, TextureEntry> TexMap;
 
     uint64_t ColorViewRevision{0};
     uint64_t DepthViewRevision{0};
     uint64_t EffectiveColorRevision() const noexcept { return ColorViewRevision + CbMap.size(); }
     uint64_t EffectiveDepthRevision() const noexcept { return DepthViewRevision + DepthMap.size(); }
+
+    const ColorAddrBucket* FindColorBucket(uint32_t ImageAddr) const noexcept {
+        const auto It = ColorByImage.find(ImageAddr);
+        return (It != ColorByImage.end() && !It->second.Entries.empty()) ? &It->second : nullptr;
+    }
+    const DepthAddrBucket* FindDepthBucket(uint32_t ImageAddr) const noexcept {
+        const auto It = DepthByImage.find(ImageAddr);
+        return (It != DepthByImage.end() && !It->second.Entries.empty()) ? &It->second : nullptr;
+    }
 
     std::array<TextureEntry*, 96> TextureEntries{};
     std::array<TextureEntryCache, 2048> TextureEntryMru{};

@@ -67,42 +67,76 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
     auto& S = State();
     Entry.AliasWatches.clear();
     Entry.AliasWatchesValid = false;
+    Entry.DirectAlias = DirectAliasKind::None;
+    Entry.DirectColorTarget = nullptr;
+    Entry.DirectDepthTarget = nullptr;
+    Entry.DirectAliasTex = nullptr;
     const uint32_t ImgPtr = ReadDescriptorWord(Data, SurfaceOffset::Image);
     const uint32_t FirstSlice = ReadDescriptorWord(Data, TextureOffset::ViewFirstSlice);
     const uint64_t EffDepthRev = S.EffectiveDepthRevision();
-    ColorImageKey Low{};
-    Low[0] = ImgPtr;
-    auto DepthIt =
-        (Entry.DepthRevision == EffDepthRev && Entry.NoDepthAlias) ? S.DepthMap.end() : S.DepthMap.lower_bound(Low);
-    const bool HasDepthAlias = (DepthIt != S.DepthMap.end() && DepthIt->first[0] == ImgPtr);
+    const DepthAddrBucket* DBucket =
+        (Entry.DepthRevision == EffDepthRev && Entry.NoDepthAlias) ? nullptr : S.FindDepthBucket(ImgPtr);
+    const bool HasDepthAlias = (DBucket != nullptr);
     Entry.NoDepthAlias = !HasDepthAlias;
     Entry.DepthRevision = EffDepthRev;
+    Entry.DepthBucketRev = DBucket ? DBucket->Revision : 0u;
+    Entry.AliasImageAddr = ImgPtr;
+
+    const ColorAddrBucket* CBucket = nullptr;
+    bool CBucketLookedUp = false;
+    auto GetColorBucket = [&]() -> const ColorAddrBucket* {
+        if (!CBucketLookedUp) {
+            CBucket = S.FindColorBucket(ImgPtr);
+            CBucketLookedUp = true;
+        }
+        return CBucket;
+    };
 
     if ((Target == TexTarget::Texture2D || (Target == TexTarget::Texture2DArray && Layers == 1u)) && HasDepthAlias) {
-        for (; DepthIt != S.DepthMap.end() && DepthIt->first[0] == ImgPtr; ++DepthIt) {
-            if (!TextureViewMatches(DepthIt->first, Data)) continue;
-            auto& D = const_cast<DepthTarget&>(DepthIt->second);
+        const ColorAddrBucket* PairColorBucket = GetColorBucket();
+        for (const auto* Pair : DBucket->Entries) {
+            if (!TextureViewMatches(Pair->first, Data)) continue;
+            auto& D = const_cast<DepthTarget&>(Pair->second);
             FlushPendingDepthClear(D);
-            if (const auto CIt = S.CbMap.find(DepthIt->first); CIt != S.CbMap.end()) {
-                WatchAliasColorTarget(Entry, CIt->second);
-                if (CIt->second.Img.ContentGeneration > D.Img.ContentGeneration) continue;
-            }
-            TexObject* Sampled = &D.Tex;
-            if (Target == TexTarget::Texture2DArray) {
-                auto& View = S.DepthViews[{D.Id, uint32_t(Target), Word4}];
-                if (!View.Id) {
-                    View = D.Tex;
-                    View.Id = S.NextObjectId++;
-                    View.Target = Target;
-                    View.Layers = 1u;
+            bool PairedColor = false;
+            if (PairColorBucket) {
+                for (const auto* CPair : PairColorBucket->Entries) {
+                    if (CPair->first == Pair->first) {
+                        PairedColor = true;
+                        WatchAliasColorTarget(Entry, CPair->second);
+                        if (CPair->second.Img.ContentGeneration > D.Img.ContentGeneration) {
+                            PairedColor = true;
+                            goto SkipDepthCandidate;
+                        }
+                        break;
+                    }
                 }
-                Sampled = &View;
             }
-            Sampled->Swizzle = Word4;
-            BindUnit(Slot, Sampled);
-            WatchAliasDepthTarget(Entry, D);
-            Entry.AliasWatchesValid = true;
-            return true;
+            {
+                TexObject* Sampled = &D.Tex;
+                if (Target == TexTarget::Texture2DArray) {
+                    auto& View = S.DepthViews[{D.Id, uint32_t(Target), Word4}];
+                    if (!View.Id) {
+                        View = D.Tex;
+                        View.Id = S.NextObjectId++;
+                        View.Target = Target;
+                        View.Layers = 1u;
+                    }
+                    Sampled = &View;
+                }
+                Sampled->Swizzle = Word4;
+                BindUnit(Slot, Sampled);
+                WatchAliasDepthTarget(Entry, D);
+                Entry.AliasWatchesValid = true;
+                if (!PairedColor) {
+                    Entry.DirectAlias = DirectAliasKind::Depth;
+                    Entry.DirectDepthTarget = &D;
+                    Entry.DirectAliasTex = Sampled;
+                    Entry.DirectAliasSwizzle = Word4;
+                }
+                return true;
+            }
+        SkipDepthCandidate:;
         }
     }
 
@@ -112,11 +146,12 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
     }
 
     const uint64_t EffColorRev = S.EffectiveColorRevision();
-    auto ColorIt =
-        (Entry.ColorRevision == EffColorRev && Entry.NoColorAlias) ? S.CbMap.end() : S.CbMap.lower_bound(Low);
-    const bool HasColorAlias = (ColorIt != S.CbMap.end() && ColorIt->first[0] == ImgPtr);
+    const ColorAddrBucket* ColorBucket =
+        (Entry.ColorRevision == EffColorRev && Entry.NoColorAlias) ? nullptr : GetColorBucket();
+    const bool HasColorAlias = (ColorBucket != nullptr);
     Entry.NoColorAlias = !HasColorAlias;
     Entry.ColorRevision = EffColorRev;
+    Entry.ColorBucketRev = ColorBucket ? ColorBucket->Revision : 0u;
 
     if (HasColorAlias && TryBindCompressedColorAlias(Entry, Slot, Data, Target, W, H, Layers, MipLevels, Fmt, Word4)) {
         return true;
@@ -125,15 +160,19 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
     if (Target == TexTarget::Texture2D && HasColorAlias) {
         const auto Compressed = GetVkFormat(Fmt);
         const bool Dest32 = (Fmt == 0x122u || Fmt == 0x322u || Fmt == 0x823u);
-        for (; ColorIt != S.CbMap.end() && ColorIt->first[0] == ImgPtr; ++ColorIt) {
-            const auto& Key = ColorIt->first;
-            auto& Cb = const_cast<ColorTarget&>(ColorIt->second);
+        for (const auto* Pair : ColorBucket->Entries) {
+            const auto& Key = Pair->first;
+            auto& Cb = const_cast<ColorTarget&>(Pair->second);
             if (TextureViewMatches(Key, Data) && Cb.Img.Handle) {
                 FlushPendingColorClear(Cb);
                 Cb.Tex.Swizzle = Word4;
                 BindUnit(Slot, &Cb.Tex);
                 WatchAliasColorTarget(Entry, Cb);
                 Entry.AliasWatchesValid = true;
+                Entry.DirectAlias = DirectAliasKind::Color;
+                Entry.DirectColorTarget = &Cb;
+                Entry.DirectAliasTex = &Cb.Tex;
+                Entry.DirectAliasSwizzle = Word4;
                 return true;
             }
             const bool Src32 = (Key[1] == 0x122u || Key[1] == 0x322u || Key[1] == 0x823u);
@@ -159,6 +198,10 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
                 BindUnit(Slot, &View);
                 WatchAliasColorTarget(Entry, Cb);
                 Entry.AliasWatchesValid = true;
+                Entry.DirectAlias = DirectAliasKind::Color;
+                Entry.DirectColorTarget = &Cb;
+                Entry.DirectAliasTex = &View;
+                Entry.DirectAliasSwizzle = Word4;
                 return true;
             }
         }

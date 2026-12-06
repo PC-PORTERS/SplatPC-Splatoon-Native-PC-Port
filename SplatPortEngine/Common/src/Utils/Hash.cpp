@@ -145,7 +145,11 @@ static inline uint64_t HashBytesTail(const uint8_t* Ptr, size_t Bytes, size_t Po
 }
 
 #if SPLAT_CAN_AVX2_HASH
+#if defined(__AVX2__)
+static inline uint64_t HashBytesAvx2(const uint8_t* Ptr, size_t Bytes) {
+#else
 __attribute__((target("avx2"))) static uint64_t HashBytesAvx2(const uint8_t* Ptr, size_t Bytes) {
+#endif
     const __m256i K0 = _mm256_set1_epi64x(0x9E3779B1u);
     const __m256i K1 = _mm256_set1_epi64x(0x85EBCA77u);
     __m256i V0 = _mm256_set_epi64x(XxHash64InitLane3, 0, XxHash64Prime2, XxHash64InitLane0);
@@ -163,13 +167,20 @@ __attribute__((target("avx2"))) static uint64_t HashBytesAvx2(const uint8_t* Ptr
     _mm256_storeu_si256(reinterpret_cast<__m256i*>(Lanes), Combined);
     return HashBytesTail(Ptr, Bytes, Pos, Lanes[0], Lanes[1], Lanes[2], Lanes[3]);
 }
+
+#if !defined(__AVX2__)
+static const bool HasAvx2Support = __builtin_cpu_supports("avx2");
+#endif
 #endif
 
 uint64_t HashBytes(const void* Data, size_t Bytes) {
     const auto* Ptr = static_cast<const uint8_t*>(Data);
 #if SPLAT_CAN_AVX2_HASH
-    static const bool HasAvx2 = __builtin_cpu_supports("avx2");
-    if (HasAvx2 && Bytes >= 64) return HashBytesAvx2(Ptr, Bytes);
+#if defined(__AVX2__)
+    if (Bytes >= 64) return HashBytesAvx2(Ptr, Bytes);
+#else
+    if (HasAvx2Support && Bytes >= 64) return HashBytesAvx2(Ptr, Bytes);
+#endif
 #endif
     return HashBytesTail(Ptr, Bytes, 0, XxHash64InitLane0, XxHash64Prime2, 0, XxHash64InitLane3);
 }

@@ -8,6 +8,7 @@
 #include "Backends/Vulkan/VkSync.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <vector>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
@@ -93,11 +94,11 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
     size_t CopyCount = 0u;
     auto CollectAtAddr = [&](uint32_t Addr, int32_t ForcedMip) {
         if (!Addr || CopyCount >= Copies.size()) return;
-        ColorImageKey Low{};
-        Low[0] = Addr;
-        for (auto It = S.CbMap.lower_bound(Low); It != S.CbMap.end() && It->first[0] == Addr; ++It) {
-            const auto& Key = It->first;
-            auto& Cb = const_cast<ColorTarget&>(It->second);
+        const ColorAddrBucket* Bucket = S.FindColorBucket(Addr);
+        if (!Bucket) return;
+        for (const auto* Pair : Bucket->Entries) {
+            const auto& Key = Pair->first;
+            auto& Cb = const_cast<ColorTarget&>(Pair->second);
             if (!Cb.Img.Handle || Key[8] != Aa || std::max(1u, Key[7]) != 1u || Key[6] < FirstSlice ||
                 Key[6] - FirstSlice >= Layers) {
                 continue;
@@ -119,14 +120,21 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
     CollectAtAddr(ImgPtr, -1);
     if (MipLevels > 1u && MipPtr && MipPtr != ImgPtr) {
         CollectAtAddr(MipPtr, 1);
-        const uint32_t Dim = ReadDescriptorWord(Data, SurfaceOffset::Dim);
-        const uint32_t Use = ReadDescriptorWord(Data, SurfaceOffset::Use);
-        const uint32_t Tile = ReadDescriptorWord(Data, SurfaceOffset::TileMode);
-        const uint32_t Swizzle = ReadDescriptorWord(Data, SurfaceOffset::Swizzle);
-        const auto Layout = CalcSurfaceLayout({Dim, W, H, SurfaceLayers, MipLevels, Fmt, Aa, Use, Tile, Swizzle});
+        std::optional<SurfaceLayout> Layout;
+        bool LayoutComputed = false;
         for (uint32_t M = 2u; M < MipLevels; ++M) {
             uint32_t Off = ReadDescriptorWord(Data, SurfaceOffset::MipOffsets + 4u * (M - 1u));
-            if (!Off && Layout) Off = Layout->MipOffsets[M - 1u];
+            if (!Off) {
+                if (!LayoutComputed) {
+                    const uint32_t Dim = ReadDescriptorWord(Data, SurfaceOffset::Dim);
+                    const uint32_t Use = ReadDescriptorWord(Data, SurfaceOffset::Use);
+                    const uint32_t Tile = ReadDescriptorWord(Data, SurfaceOffset::TileMode);
+                    const uint32_t Swizzle = ReadDescriptorWord(Data, SurfaceOffset::Swizzle);
+                    Layout = CalcSurfaceLayout({Dim, W, H, SurfaceLayers, MipLevels, Fmt, Aa, Use, Tile, Swizzle});
+                    LayoutComputed = true;
+                }
+                if (Layout) Off = Layout->MipOffsets[M - 1u];
+            }
             if (Off) CollectAtAddr(MipPtr + Off, int32_t(M));
         }
     }

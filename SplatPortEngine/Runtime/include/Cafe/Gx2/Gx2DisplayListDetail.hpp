@@ -54,12 +54,12 @@ struct BakedOp {
 };
 
 struct BakedList {
+    mutable std::atomic<uint8_t> Touched{0};
+    mutable std::atomic<uint32_t> LastExecAddr{0};
     std::vector<BakedOp> Ops;
     std::vector<RecordedCommand> CallPool;
     std::vector<uint32_t> WordPool;
     std::vector<uint8_t> DescPool;
-    mutable std::atomic<uint8_t> Touched{0};
-    mutable std::atomic<uint32_t> LastExecAddr{0};
 };
 
 inline void MarkBakedTouched(const BakedList& Baked, uint32_t ExecAddr) {
@@ -88,7 +88,11 @@ bool IsArchiveTokenLive(uint64_t Token);
 bool IsArchiveTokenPinned(uint64_t Token);
 void SetArchiveGenerationLimitForTest(size_t MaxGenBytes);
 
+enum class DisplayListCallTarget : uint8_t { NotFound = 0, Baked, Commands };
+
 bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedCommands& OutCmds, SharedBaked& OutBaked);
+DisplayListCallTarget ResolveDisplayListCall(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedCommands& OutCmds,
+                                             SharedBaked& OutBaked);
 const BakedList* FindBakedListFast(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedBaked& OutKeepAlive);
 void ExecuteDisplayListCall(CPUState* Cpu, uint32_t ListAddr, uint32_t Size, unsigned Depth);
 CPUState& ScratchReplayCpu(uint8_t* Mem, uint32_t Lr);

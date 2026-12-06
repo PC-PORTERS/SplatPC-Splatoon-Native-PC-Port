@@ -96,6 +96,9 @@ struct DisplayListStoreState {
 };
 
 DisplayListStoreState& GetStoreState();
+bool ReadTagId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, uint32_t& OutId);
+bool FindRecordedListWithTag(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, bool HasTag, uint32_t Id,
+                             SharedCommands& OutCmds, SharedBaked& OutBaked);
 size_t EstimateRecordingBytes(const RecordingEntry& Entry);
 void UpdateEntryBytesLocked(DisplayListStoreState& S, RecordingEntry& Entry);
 void ReleaseEntryPayloadsLocked(DisplayListStoreState& S, uint32_t Id, RecordingEntry& Entry, bool DropBaked);

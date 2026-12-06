@@ -23,12 +23,12 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
                Key[6] - FirstSlice < Layers && std::max(1u, Key[7]) == 1u;
     };
 
+    const DepthAddrBucket* DBucket = S.FindDepthBucket(ImgPtr);
+    if (!DBucket) return false;
     DepthTarget* Source = nullptr;
-    ColorImageKey Low{};
-    Low[0] = ImgPtr;
-    for (auto It = S.DepthMap.lower_bound(Low); It != S.DepthMap.end() && It->first[0] == ImgPtr; ++It) {
-        if (Matches(It->first)) {
-            Source = const_cast<DepthTarget*>(&It->second);
+    for (const auto* Pair : DBucket->Entries) {
+        if (Matches(Pair->first)) {
+            Source = const_cast<DepthTarget*>(&Pair->second);
             break;
         }
     }
@@ -56,9 +56,9 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
         Entry.Tex.Params.BaseLevel + std::min(ViewMips, MipLevels - Entry.Tex.Params.BaseLevel) - 1u;
     BindUnit(Slot, &Entry.Tex);
 
-    for (auto It = S.DepthMap.lower_bound(Low); It != S.DepthMap.end() && It->first[0] == ImgPtr; ++It) {
-        const auto& Key = It->first;
-        const auto& DConst = It->second;
+    for (const auto* Pair : DBucket->Entries) {
+        const auto& Key = Pair->first;
+        const auto& DConst = Pair->second;
         if (!Matches(Key) || DConst.Format != Source->Format) continue;
         auto& D = const_cast<DepthTarget&>(DConst);
         FlushPendingDepthClear(D);

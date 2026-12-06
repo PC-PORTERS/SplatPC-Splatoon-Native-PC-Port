@@ -15,6 +15,8 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 using ColorImageKey = std::array<uint32_t, 9>;
 using TextureKey = std::pair<uintptr_t, std::array<uint32_t, 0x88 / 4>>;
 
+enum class DirectAliasKind : uint8_t { None = 0, Color, Depth };
+
 struct TextureEntry {
     ::SplatPortEngine::Renderer::Vulkan::Image Img{};
     TexObject Tex{};
@@ -48,6 +50,14 @@ struct TextureEntry {
     std::vector<const std::map<ColorImageKey, DepthTarget>::value_type*> DepthCandidates;
     uint64_t ColorRevision{UINT64_MAX};
     uint64_t DepthRevision{UINT64_MAX};
+    uint64_t ColorBucketRev{0};
+    uint64_t DepthBucketRev{0};
+    uint32_t AliasImageAddr{0};
+    uint32_t DirectAliasSwizzle{0};
+    DirectAliasKind DirectAlias{DirectAliasKind::None};
+    ColorTarget* DirectColorTarget{nullptr};
+    DepthTarget* DirectDepthTarget{nullptr};
+    TexObject* DirectAliasTex{nullptr};
     bool NoColorAlias{false};
     bool NoDepthAlias{false};
 };

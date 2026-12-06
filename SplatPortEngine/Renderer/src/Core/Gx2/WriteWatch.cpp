@@ -55,10 +55,6 @@ void EnableGuestWriteTracking(bool Enabled) noexcept {
     Detail::GuestWriteActive.store(Enabled, std::memory_order_release);
 }
 
-bool GuestWriteTrackingEnabled() noexcept {
-    return Detail::GuestWriteActive.load(std::memory_order_relaxed);
-}
-
 uint64_t GuestWriteGeneration(uint32_t Addr, uint32_t Size) noexcept {
     uint64_t H = Detail::GlobalGuestWriteEpoch.load(std::memory_order_acquire) * 0xBF58476D1CE4E5B9ull;
     if (!Size || Size >= 0x40000000u) return H;
@@ -92,10 +88,6 @@ void NotifyGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept {
 void WriteWatchBeginBatch() {
     if (!Detail::WriteWatchReuseEnabled()) return;
     Detail::ThreadWatchBatchId = Detail::GlobalWatchBatchId.fetch_add(1u, std::memory_order_relaxed) + 1u;
-}
-
-uint64_t WriteGeneration(const uint8_t*, uint32_t, uint32_t) {
-    return WriteUntracked;
 }
 
 void WriteGenerations(const uint8_t* Mem, WriteRange* Ranges, uint32_t Count) {

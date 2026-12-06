@@ -20,22 +20,22 @@ namespace TextureManagerDetail {
 BlockInvalidationTable Invalidations;
 }
 
-template <class Map, class Target> static std::vector<Target*> FindViewsByImage(Map& M, uint32_t ImageAddr) {
-    std::vector<Target*> Out;
-    ColorImageKey First{};
-    First[0] = ImageAddr;
-    for (auto It = M.lower_bound(First); It != M.end() && It->first[0] == ImageAddr; ++It) {
-        Out.push_back(const_cast<Target*>(&It->second));
+std::vector<ColorTarget*> FindColorViews(uint32_t ImageAddr) {
+    std::vector<ColorTarget*> Out;
+    if (const auto* B = State().FindColorBucket(ImageAddr)) {
+        Out.reserve(B->Entries.size());
+        for (const auto* P : B->Entries) Out.push_back(const_cast<ColorTarget*>(&P->second));
     }
     return Out;
 }
 
-std::vector<ColorTarget*> FindColorViews(uint32_t ImageAddr) {
-    return FindViewsByImage<std::map<ColorImageKey, ColorTarget>, ColorTarget>(State().CbMap, ImageAddr);
-}
-
 std::vector<DepthTarget*> FindDepthViews(uint32_t ImageAddr) {
-    return FindViewsByImage<std::map<ColorImageKey, DepthTarget>, DepthTarget>(State().DepthMap, ImageAddr);
+    std::vector<DepthTarget*> Out;
+    if (const auto* B = State().FindDepthBucket(ImageAddr)) {
+        Out.reserve(B->Entries.size());
+        for (const auto* P : B->Entries) Out.push_back(const_cast<DepthTarget*>(&P->second));
+    }
+    return Out;
 }
 
 void BindUnit(uint32_t Unit, TexObject* Obj) {
@@ -158,55 +158,6 @@ bool EnsureTextureStorage(TextureEntry& Entry, TexTarget Target, VkFormat Format
     if (!::SplatPortEngine::Renderer::Vulkan::CreateImage(Entry.Img, Desc)) return false;
     Entry.Tex.ImagePtr = &Entry.Img;
     return true;
-}
-
-void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem) {
-    auto& S = State();
-    if (Unit >= S.BoundTextures.size()) return;
-    const auto& Bound = S.BoundTextures[Unit];
-    if (!Bound.Address) return;
-    const uint32_t Image = ReadDescriptorWord(Bound.Descriptor.data(), SurfaceOffset::Image);
-    const uint64_t ColorRev = S.EffectiveColorRevision();
-    const uint64_t DepthRev = S.EffectiveDepthRevision();
-    const uint64_t ImgGen = ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration();
-    auto* Entry = S.TextureEntries[Unit];
-    const bool VerifyDirty = (Entry && IsTextureVerifyDirty(S, *Entry, nullptr));
-    auto& Memo = S.BoundAliasMemoEntries[Unit];
-    if (!VerifyDirty && Memo.Image == Image && Memo.ColorRev == ColorRev && Memo.DepthRev == DepthRev) {
-        if (Memo.IsPlain) return;
-        if (Entry && Entry->AliasWatchesValid) {
-            bool Changed = false;
-            for (const auto& W : Entry->AliasWatches) {
-                if (W.Img->ContentGeneration != W.Gen || (W.PendingA && *W.PendingA) || (W.PendingB && *W.PendingB)) {
-                    Changed = true;
-                    break;
-                }
-            }
-            if (!Changed) return;
-        } else if (!S.HasPendingTargetClears && Memo.ImgGen == ImgGen) {
-            return;
-        }
-    }
-    if (!VerifyDirty && Entry && Entry->ImageAddr == Image && Entry->DepthRevision == DepthRev && Entry->NoDepthAlias &&
-        Entry->ColorRevision == ColorRev && Entry->NoColorAlias) {
-        Memo = {Image, ColorRev, DepthRev, ImgGen, true};
-        return;
-    }
-
-    ColorImageKey First{};
-    First[0] = Image;
-    const auto DIt = S.DepthMap.lower_bound(First);
-    const auto CIt = S.CbMap.lower_bound(First);
-    const bool NoDepth = (DIt == S.DepthMap.end() || DIt->first[0] != Image);
-    const bool NoColor = (CIt == S.CbMap.end() || CIt->first[0] != Image);
-    if (NoDepth && NoColor) {
-        Memo = {Image, ColorRev, DepthRev, ImgGen, true};
-        return;
-    }
-    const auto Snapshot = Bound;
-    UploadTexture(Snapshot.Address, Unit, Mem, Snapshot.Descriptor.data());
-    S.BoundAliasMemoEntries[Unit] = {Image, ColorRev, DepthRev,
-                                     ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration(), false};
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal
