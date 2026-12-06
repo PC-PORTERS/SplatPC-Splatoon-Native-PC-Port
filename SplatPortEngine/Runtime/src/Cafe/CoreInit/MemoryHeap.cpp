@@ -30,6 +30,7 @@ struct ExpHeap {
 };
 
 static uint8_t* HeapMem = nullptr;
+static bool HeapVirginZero = false;
 static uint32_t HeapPtr = Common::MemoryLayout::ApplicationHeapBase;
 static uint32_t HeapEnd = Common::MemoryLayout::ApplicationHeapBase + Common::MemoryLayout::ApplicationHeapSize;
 static std::mutex HeapMutex;
@@ -89,7 +90,7 @@ uint32_t HeapAllocRaw(uint32_t Size, uint32_t Align) {
         HeapEnd = static_cast<uint32_t>(Ptr);
     else
         HeapPtr = static_cast<uint32_t>(Ptr + Size);
-    std::memset(HeapMem + Ptr, 0, Size);
+    if (!HeapVirginZero) std::memset(HeapMem + Ptr, 0, Size);
     return static_cast<uint32_t>(Ptr);
 }
 
@@ -97,8 +98,9 @@ uint32_t GuestHeapAlloc(uint32_t Size, uint32_t Align) {
     return HeapAllocRaw(Size, Align);
 }
 
-void ResetHeaps(uint8_t* Mem) {
+void ResetHeaps(uint8_t* Mem, bool VirginZero) {
     HeapMem = Mem;
+    HeapVirginZero = VirginZero;
     HeapPtr = Common::MemoryLayout::ApplicationHeapBase;
     HeapEnd = Common::MemoryLayout::ApplicationHeapBase + Common::MemoryLayout::ApplicationHeapSize;
     {

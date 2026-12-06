@@ -1,74 +1,17 @@
 #include "Cafe/Gx2/Gx2DisplayListDetail.hpp"
+#include "Cafe/Gx2/Gx2DisplayListStoreDetail.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Utils.hpp"
 
-#include <array>
-#include <atomic>
 #include <cstring>
-#include <deque>
-#include <memory>
 #include <mutex>
-#include <shared_mutex>
-#include <unordered_map>
-#include <vector>
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 
-struct RecordingEntry {
-    SharedCommands Commands;
-    SharedBaked Baked;
-    uint64_t ArchiveOffset{NotArchivedOffset()};
-    uint32_t Buffer{0};
-    uint8_t Flags{0};
-    static constexpr uint8_t FlagTagged = 1u;
-    static constexpr uint8_t FlagDead = 2u;
-};
-
-struct RecordingChunkTable {
-    static constexpr size_t ChunkSize = 256u;
-    std::vector<std::unique_ptr<std::array<RecordingEntry, ChunkSize>>> Chunks;
-    size_t Count{0};
-
-    RecordingEntry* Find(uint32_t Id) {
-        const size_t Chunk = Id / ChunkSize;
-        if (Id >= Count || Chunk >= Chunks.size() || !Chunks[Chunk]) return nullptr;
-        return &(*Chunks[Chunk])[Id % ChunkSize];
-    }
-
-    RecordingEntry& Insert(uint32_t Id, RecordingEntry Entry) {
-        while (Count <= Id) {
-            if ((Count % ChunkSize) == 0u) Chunks.push_back(nullptr);
-            ++Count;
-        }
-        auto& C = Chunks[Id / ChunkSize];
-        if (!C) C = std::make_unique<std::array<RecordingEntry, ChunkSize>>();
-        (*C)[Id % ChunkSize] = std::move(Entry);
-        return (*C)[Id % ChunkSize];
-    }
-};
-
-struct ContentSlot {
-    uint64_t Hash{0};
-    uint32_t Id{0};
-    bool Used{false};
-};
-
-struct SnapshotEntry {
-    DescriptorFn Fn{nullptr};
-    uint64_t Hash{0};
-    uint32_t Id{0};
-    uint32_t Size{0};
-};
-
-static std::shared_mutex DlMutex;
-static RecordingChunkTable Recordings;
-static std::unordered_map<uint32_t, uint32_t> ListByBuffer;
-static std::array<ContentSlot, 16384> ContentSlots{};
-static std::unordered_map<uint32_t, std::array<SnapshotEntry, 8>> SnapshotsByBuffer;
-static std::deque<uint32_t> TaggedLru;
-static uint32_t NextRecordingId = 0;
-static std::atomic<uint64_t> TaggedPruneEpoch{1};
-static std::atomic<uint64_t> UntaggedPublishEpoch{1};
+DisplayListStoreState& GetStoreState() {
+    static DisplayListStoreState State;
+    return State;
+}
 
 static bool ReadTagId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, uint32_t& OutId) {
     if (Size < 12u || !MemoryAccessible(Mem, ListAddr, 12u)) return false;
@@ -78,40 +21,78 @@ static bool ReadTagId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, uint32_t& 
 }
 
 bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedCommands& OutCmds, SharedBaked& OutBaked) {
+    auto& S = GetStoreState();
     uint32_t Id = 0;
     const bool HasTag = ReadTagId(Mem, ListAddr, Size, Id);
     {
-        std::shared_lock Guard(DlMutex);
+        std::shared_lock Guard(S.Mutex);
         if (!HasTag) {
-            const auto It = ListByBuffer.find(ListAddr);
-            if (It == ListByBuffer.end()) return false;
+            const auto It = S.ListByBuffer.find(ListAddr);
+            if (It == S.ListByBuffer.end()) return false;
             Id = It->second;
         }
-        RecordingEntry* E = Recordings.Find(Id);
-        if (!E || (E->Flags & RecordingEntry::FlagDead)) return false;
+        RecordingEntry* E = S.Recordings.Find(Id);
+        if (!E || (E->Flags & RecordingEntry::FlagDead)) {
+            if (HasTag) {
+                static unsigned DeadLogs = 0;
+                if (DeadLogs < 16u) {
+                    ++DeadLogs;
+                    Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg", "DL dead/reclaimed id=%u addr=0x%08X found=%d",
+                                    Id, ListAddr, E != nullptr);
+                }
+            }
+            return false;
+        }
         if (E->Commands || E->Baked) {
+            if (HasTag && ListAddr && ListAddr == E->Buffer) E->ExecutedAtOrigin.Set();
+            E->Touched.Set();
+            if (E->Baked) MarkBakedTouched(*E->Baked, HasTag ? ListAddr : 0u);
             OutCmds = E->Commands;
             OutBaked = E->Baked;
             return true;
         }
         if (E->ArchiveOffset == NotArchivedOffset()) return false;
     }
-    std::unique_lock WriteGuard(DlMutex);
-    RecordingEntry* E = Recordings.Find(Id);
+
+    std::unique_lock WriteGuard(S.Mutex);
+    RecordingEntry* E = S.Recordings.Find(Id);
     if (!E || (E->Flags & RecordingEntry::FlagDead)) return false;
     if (!E->Commands && !E->Baked && E->ArchiveOffset != NotArchivedOffset()) {
-        SharedCommands Restored = RestoreArchivedCommands(E->ArchiveOffset);
-        if (!Restored) return false;
-        E->Commands = std::move(Restored);
-        if (E->Flags & RecordingEntry::FlagTagged) TaggedLru.push_back(Id);
-        static unsigned RestoreLogs = 0;
-        if (RestoreLogs < 16u) {
-            ++RestoreLogs;
-            Utils::TraceLog(Utils::LogLevel::Info, "vkdbg", "DL restored copied/cold id=%u cmds=%zu", Id,
-                            E->Commands->size());
+        SharedBaked RestoredBaked = RestoreArchivedBaked(E->ArchiveOffset);
+        SharedCommands RestoredCmds = RestoredBaked ? nullptr : RestoreArchivedCommands(E->ArchiveOffset);
+        if (!RestoredBaked && !RestoredCmds) {
+            static unsigned MissLogs = 0;
+            if (MissLogs < 16u) {
+                ++MissLogs;
+                Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg",
+                                "DL archive MISS id=%u token=0x%llx addr=0x%08X orig=0x%08X", Id,
+                                static_cast<unsigned long long>(E->ArchiveOffset), ListAddr, E->Buffer);
+            }
+            return false;
         }
+        const uint32_t OrigBuffer = E->Buffer;
+        if (HasTag && ListAddr) {
+            if (ListAddr == OrigBuffer) E->ExecutedAtOrigin.Set();
+            E->Buffer = ListAddr;
+            S.ListByBuffer[ListAddr] = Id;
+        }
+        if (RestoredBaked) {
+            E->Baked = std::move(RestoredBaked);
+        } else {
+            E->Commands = std::move(RestoredCmds);
+            E->Baked = RebakeRecordedCommands(*E->Commands);
+        }
+        E->Touched.Set();
+        if (E->Baked) MarkBakedTouched(*E->Baked, HasTag ? ListAddr : 0u);
+        UpdateEntryBytesLocked(S, *E);
+        S.ResidentLru.push_back(Id);
+        PruneResidentLocked(S, Mem, Id);
+        E = S.Recordings.Find(Id);
+        if (!E || (!E->Commands && !E->Baked)) return false;
     }
     if (!E->Commands && !E->Baked) return false;
+    E->Touched.Set();
+    if (E->Baked) MarkBakedTouched(*E->Baked, HasTag ? ListAddr : 0u);
     OutCmds = E->Commands;
     OutBaked = E->Baked;
     return true;
@@ -125,23 +106,49 @@ const BakedList* FindBakedListFast(uint8_t* Mem, uint32_t ListAddr, uint32_t Siz
         SharedBaked Keep;
     };
     static thread_local std::array<FastSlot, 1024> TaggedCache{};
+    static thread_local uint64_t TaggedCacheEpoch = 0;
     static thread_local std::array<FastSlot, 128> UntaggedCache{};
+    static thread_local uint64_t UntaggedCachePruneEpoch = 0;
+
+    auto& Store = GetStoreState();
     uint32_t Id = 0;
     if (ReadTagId(Mem, ListAddr, Size, Id)) {
-        const uint64_t Ep = TaggedPruneEpoch.load(std::memory_order_acquire);
+        const uint64_t Ep = Store.TaggedPruneEpoch.load(std::memory_order_acquire);
+        if (TaggedCacheEpoch != Ep) {
+            TaggedCache.fill({});
+            TaggedCacheEpoch = Ep;
+        }
         auto& S = TaggedCache[Id & (TaggedCache.size() - 1u)];
-        if (S.Key == Id && S.Epoch == Ep && S.Ptr) return S.Ptr;
-        std::shared_lock Guard(DlMutex);
-        RecordingEntry* E = Recordings.Find(Id);
+        if (S.Key == Id && S.Epoch == Ep && S.Ptr) {
+            MarkBakedTouched(*S.Ptr, ListAddr);
+            OutKeepAlive = S.Keep;
+            return S.Ptr;
+        }
+        std::shared_lock Guard(Store.Mutex);
+        RecordingEntry* E = Store.Recordings.Find(Id);
         if (E && !(E->Flags & RecordingEntry::FlagDead) && E->Baked) {
+            if (ListAddr && ListAddr == E->Buffer) E->ExecutedAtOrigin.Set();
+            E->Touched.Set();
+            MarkBakedTouched(*E->Baked, ListAddr);
             S = {Id, Ep, E->Baked.get(), E->Baked};
+            OutKeepAlive = S.Keep;
             return S.Ptr;
         }
         return nullptr;
     }
-    const uint64_t UEp = UntaggedPublishEpoch.load(std::memory_order_acquire);
+
+    const uint64_t UPruneEp = Store.UntaggedPruneEpoch.load(std::memory_order_acquire);
+    if (UntaggedCachePruneEpoch != UPruneEp) {
+        UntaggedCache.fill({});
+        UntaggedCachePruneEpoch = UPruneEp;
+    }
+    const uint64_t UEp = Store.UntaggedPublishEpoch.load(std::memory_order_acquire);
     auto& US = UntaggedCache[(ListAddr >> 2) & (UntaggedCache.size() - 1u)];
-    if (ListAddr && US.Key == ListAddr && US.Epoch == UEp && US.Ptr) return US.Ptr;
+    if (ListAddr && US.Key == ListAddr && US.Epoch == UEp && US.Ptr) {
+        MarkBakedTouched(*US.Ptr, 0u);
+        OutKeepAlive = US.Keep;
+        return US.Ptr;
+    }
     SharedCommands DummyCmds;
     if (!FindRecordedList(Mem, ListAddr, Size, DummyCmds, OutKeepAlive) || !OutKeepAlive) return nullptr;
     if (ListAddr) US = {ListAddr, UEp, OutKeepAlive.get(), OutKeepAlive};
@@ -151,97 +158,73 @@ const BakedList* FindBakedListFast(uint8_t* Mem, uint32_t ListAddr, uint32_t Siz
 uint32_t FindRecordedListId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size) {
     uint32_t Id = 0;
     if (ReadTagId(Mem, ListAddr, Size, Id)) return Id;
-    std::shared_lock Guard(DlMutex);
-    const auto It = ListByBuffer.find(ListAddr);
-    return It == ListByBuffer.end() ? UINT32_MAX : It->second;
+    auto& S = GetStoreState();
+    std::shared_lock Guard(S.Mutex);
+    const auto It = S.ListByBuffer.find(ListAddr);
+    return It == S.ListByBuffer.end() ? UINT32_MAX : It->second;
+}
+
+bool TryReuseEmpty(uint32_t& OutId) {
+    auto& S = GetStoreState();
+    std::shared_lock Guard(S.Mutex);
+    if (S.EmptyListId == UINT32_MAX) return false;
+    const RecordingEntry* R = S.Recordings.Find(S.EmptyListId);
+    if (!R || (R->Flags & RecordingEntry::FlagDead) || !R->Baked) return false;
+    OutId = S.EmptyListId;
+    return true;
 }
 
 bool TryReuseContent(uint64_t Hash, SharedCommands& OutCmds, uint32_t& OutId) {
-    std::shared_lock Guard(DlMutex);
-    const auto& Slot = ContentSlots[Hash & (ContentSlots.size() - 1u)];
+    if (!Hash) return false;
+    auto& S = GetStoreState();
+    std::shared_lock Guard(S.Mutex);
+    const auto& Slot = S.ContentSlots[Hash & (S.ContentSlots.size() - 1u)];
     if (!Slot.Used || Slot.Hash != Hash) return false;
-    const RecordingEntry* R = Recordings.Find(Slot.Id);
+    const RecordingEntry* R = S.Recordings.Find(Slot.Id);
     if (!R || (R->Flags & RecordingEntry::FlagDead) || !R->Commands) return false;
     OutCmds = R->Commands;
     OutId = Slot.Id;
     return true;
 }
 
-bool TryReuseSnapshot(uint8_t* Mem, uint32_t Buffer, uint32_t Capacity, DescriptorFn Fn,
-                      std::span<const uint8_t> Snapshot, uint64_t Hash, uint32_t& OutSize) {
-    std::lock_guard Guard(DlMutex);
-    const auto It = SnapshotsByBuffer.find(Buffer);
-    if (It == SnapshotsByBuffer.end()) return false;
-    for (const auto& Slot : It->second) {
-        if (Slot.Fn != Fn || Slot.Hash != Hash) continue;
-        const RecordingEntry* R = Recordings.Find(Slot.Id);
-        if (!R || (R->Flags & RecordingEntry::FlagDead) || !R->Commands || R->Commands->size() != 1u) continue;
-        const auto& C = (*R->Commands)[0];
-        if (C.DescFn != Fn || C.Fn || C.Descriptor.size() != Snapshot.size() ||
-            std::memcmp(C.Descriptor.data(), Snapshot.data(), Snapshot.size()) != 0) {
-            continue;
-        }
-        ListByBuffer[Buffer] = Slot.Id;
-        UntaggedPublishEpoch.fetch_add(1u, std::memory_order_release);
-        if (Capacity >= 12u && MemoryAccessible(Mem, Buffer, 12u)) {
-            Write32(Mem, Buffer, DlTagNop);
-            Write32(Mem, Buffer + 4u, DlTagMagic);
-            Write32(Mem, Buffer + 8u, Slot.Id);
-        }
-        OutSize = Slot.Size;
-        return true;
-    }
-    return false;
-}
-
-void RememberSnapshotEntry(uint32_t Buffer, DescriptorFn Fn, uint64_t Hash, uint32_t Id) {
-    std::lock_guard Guard(DlMutex);
-    auto& Ring = SnapshotsByBuffer[Buffer];
-    for (size_t I = Ring.size() - 1u; I > 0u; --I) Ring[I] = Ring[I - 1u];
-    Ring[0] = {Fn, Hash, Id, 32u};
-}
-
-static void PruneDeadTaggedLocked(uint8_t* Mem) {
-    constexpr size_t MaxResident = 131072u;
-    size_t Checked = 0;
-    while (TaggedLru.size() > MaxResident && Checked < 256u) {
-        const uint32_t OldId = TaggedLru.front();
-        TaggedLru.pop_front();
-        ++Checked;
-        RecordingEntry* R = Recordings.Find(OldId);
-        if (!R || (R->Flags & RecordingEntry::FlagDead)) continue;
-        if (Mem && R->Buffer && MemoryAccessible(Mem, R->Buffer, 12u) && Read32(Mem, R->Buffer) == DlTagNop &&
-            Read32(Mem, R->Buffer + 4u) == DlTagMagic && Read32(Mem, R->Buffer + 8u) == OldId) {
-            TaggedLru.push_back(OldId);
-            continue;
-        }
-        // Copied display lists reuse staging buffers; archive commands rather than marking dead.
-        if (R->ArchiveOffset == NotArchivedOffset() && R->Commands) R->ArchiveOffset = ArchiveCommands(*R->Commands);
-        if (R->ArchiveOffset != NotArchivedOffset()) {
-            TaggedPruneEpoch.fetch_add(1u, std::memory_order_release);
-            R->Commands.reset();
-            R->Baked.reset();
-        }
-    }
-}
-
 uint32_t PublishRecording(uint8_t* Mem, uint32_t Buffer, bool Tagged, bool Reuse, uint32_t ReuseId, uint64_t Hash,
                           SharedCommands Commands, SharedBaked Baked) {
-    std::lock_guard Guard(DlMutex);
-    uint32_t Id = Reuse ? ReuseId : NextRecordingId++;
+    auto& S = GetStoreState();
+    std::lock_guard Guard(S.Mutex);
+    const uint32_t Id = Reuse ? ReuseId : S.NextRecordingId++;
+    if (Buffer) {
+        if (const auto PrevIt = S.ListByBuffer.find(Buffer); PrevIt != S.ListByBuffer.end() && PrevIt->second != Id) {
+            const uint32_t PrevId = PrevIt->second;
+            RecordingEntry* Prev = S.Recordings.Find(PrevId);
+            if (Prev && !(Prev->Flags & RecordingEntry::FlagDead) && !(Prev->Flags & RecordingEntry::FlagTagged)) {
+                Prev->Flags |= RecordingEntry::FlagDead;
+                ReleaseEntryPayloadsLocked(S, PrevId, *Prev, true);
+                S.UntaggedPruneEpoch.fetch_add(1u, std::memory_order_release);
+            }
+        }
+    }
+
     if (!Reuse) {
+        const bool IsEmpty =
+            Tagged && (!Commands || Commands->empty()) && Baked && Baked->Ops.empty() && S.EmptyListId == UINT32_MAX;
         RecordingEntry Entry;
         Entry.Commands = std::move(Commands);
         Entry.Baked = std::move(Baked);
         Entry.Buffer = Buffer;
         Entry.Flags = Tagged ? RecordingEntry::FlagTagged : 0u;
-        Recordings.Insert(Id, std::move(Entry));
-        ContentSlots[Hash & (ContentSlots.size() - 1u)] = {Hash, Id, true};
-        if (Tagged) TaggedLru.push_back(Id);
-        PruneDeadTaggedLocked(Mem);
+        Entry.Bytes = EstimateRecordingBytes(Entry);
+        S.TotalResidentBytes += Entry.Bytes;
+        S.Recordings.Insert(Id, std::move(Entry));
+        if (Hash) S.ContentSlots[Hash & (S.ContentSlots.size() - 1u)] = {Hash, Id, true};
+        if (IsEmpty) {
+            S.EmptyListId = Id;
+        } else {
+            S.ResidentLru.push_back(Id);
+            PruneResidentLocked(S, Mem, Id, Tagged ? Buffer : 0u);
+        }
     }
-    ListByBuffer[Buffer] = Id;
-    UntaggedPublishEpoch.fetch_add(1u, std::memory_order_release);
+    S.ListByBuffer[Buffer] = Id;
+    S.UntaggedPublishEpoch.fetch_add(1u, std::memory_order_release);
     return Id;
 }
 

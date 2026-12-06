@@ -4,8 +4,10 @@
 #include "Core/MemoryAccess.hpp"
 #include "Gx2/Pm4State.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -123,33 +125,54 @@ void EndOpenDisplayList(CPUState* Cpu) {
     const uint64_t RawBytes = uint64_t(B.Commands.empty() ? 1u : B.Commands.size()) * 32ull;
     Ret(Cpu) = static_cast<uint32_t>(RawBytes < B.Capacity ? RawBytes : B.Capacity);
 
-    const bool Hashable = B.Commands.size() <= 512u;
+    const uint32_t Buffer = B.Buffer, Capacity = B.Capacity;
+    const bool Tagged = Capacity >= 12u && MemoryAccessible(Cpu->mem, Buffer, 12u);
+    const bool Empty = B.Commands.empty();
+    const bool Hashable = !Empty && B.Commands.size() <= 512u;
     const uint64_t Hash = Hashable ? HashCommands(B.Commands) : 0ull;
     SharedCommands Candidate;
     uint32_t ReuseId = 0;
-    const bool Reuse = Hashable && TryReuseContent(Hash, Candidate, ReuseId) && EqualCommands(*Candidate, B.Commands);
+    const bool Reuse =
+        Empty ? (Tagged && TryReuseEmpty(ReuseId))
+              : (Hashable && TryReuseContent(Hash, Candidate, ReuseId) && EqualCommands(*Candidate, B.Commands));
     std::shared_ptr<std::vector<RecordedCommand>> Owned;
     SharedBaked Baked;
+    bool NeedPostScan = false;
     if (!Reuse) {
-        Owned = std::make_shared<std::vector<RecordedCommand>>(std::move(B.Commands));
-        Baked = BakeCommandList(*Owned, HotCommands, DrawIndexedFn, DrawIndexed2Fn, DrawExFn);
+        Baked = BakeCommandList(B.Commands, HotCommands, DrawIndexedFn, DrawIndexed2Fn, DrawExFn);
+        const bool LargeSnapshotOnly = B.Commands.size() == 1u && Baked && Baked->Ops.size() == 1u &&
+                                       Baked->Ops[0].Kind == BakedOpKind::Descriptor && Baked->CallPool.size() == 1u &&
+                                       B.Commands[0].Descriptor.size() >= 0x9000u;
+        if (!Empty && (Tagged || Hashable || !Baked) && !LargeSnapshotOnly) {
+            Owned = std::make_shared<std::vector<RecordedCommand>>(std::make_move_iterator(B.Commands.begin()),
+                                                                   std::make_move_iterator(B.Commands.end()));
+        } else if (!Empty) {
+            NeedPostScan = true;
+        }
     }
-    const SharedCommands ScanSource = Owned;
-    const uint32_t Buffer = B.Buffer, Capacity = B.Capacity;
+    const uint32_t Id = PublishRecording(Cpu->mem, Buffer, Tagged, Reuse, ReuseId, Hash, Owned, std::move(Baked));
+    if (Owned)
+        ScanAndStoreListQueries(Id, *Owned);
+    else if (NeedPostScan)
+        ScanAndStoreListQueries(Id, B.Commands);
+
     B.Active = false;
     B.Buffer = B.Capacity = 0u;
     B.Commands.clear();
+    if (B.Commands.capacity() > 16384u) {
+        std::vector<RecordedCommand>{}.swap(B.Commands);
+        B.Commands.reserve(4096u);
+    }
     OpenActiveFlags[Slot].store(false, std::memory_order_release);
-
-    const bool Tagged = Capacity >= 12u && MemoryAccessible(Cpu->mem, Buffer, 12u);
-    const uint32_t Id =
-        PublishRecording(Cpu->mem, Buffer, Tagged, Reuse, ReuseId, Hash, std::move(Owned), std::move(Baked));
-    if (ScanSource) ScanAndStoreListQueries(Id, *ScanSource);
     if (Tagged) {
         Write32(Cpu->mem, Buffer, DlTagNop);
         Write32(Cpu->mem, Buffer + 4u, DlTagMagic);
         Write32(Cpu->mem, Buffer + 8u, Id);
     }
+}
+
+SharedBaked RebakeRecordedCommands(const std::vector<RecordedCommand>& Commands) {
+    return BakeCommandList(Commands, HotCommands, DrawIndexedFn, DrawIndexed2Fn, DrawExFn);
 }
 
 static void GX2GetCurrentDisplayList(CPUState* Cpu) {

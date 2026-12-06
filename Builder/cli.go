@@ -100,7 +100,6 @@ func runPrepareWithOverlays(repoRoot string, standalone bool, gamePath string, o
 	// A rebuild keeps what the player set in the launcher: settings.ini is
 	// rewritten from the configuration below, so start from the current file.
 	_ = settings.LoadSettingsIni(filepath.Join(cfg.OutputDir, "settings.ini"), &cfg)
-	_ = settings.LoadAtmosphereIni(cfg.OutputDir, &cfg)
 
 	exit := exitSetupFailed
 	engine.RunBuild(context.Background(), repoRoot, cfg, overlays, engine.BuildCallbacks{
@@ -147,7 +146,6 @@ func runPlay(repoRoot string, standalone bool) int {
 	cfg := settings.DefaultConfiguration(repoRoot)
 	cfg.OutputDir = settings.OutputDirFor(repoRoot, standalone)
 	_ = settings.LoadSettingsIni(filepath.Join(cfg.OutputDir, "settings.ini"), &cfg)
-	_ = settings.LoadAtmosphereIni(cfg.OutputDir, &cfg)
 
 	exeName := "Splatoon"
 	if runtime.GOOS == "windows" {

@@ -65,7 +65,14 @@ void QueryListIssued(uint32_t Address) {
 
 void Gx2QueryRenderBegin(uint32_t Address) {
     std::lock_guard Guard(Gx2Detail::QueryGenMutex());
-    auto& G = Gx2Detail::QueryGenerations()[Address];
+    auto& Map = Gx2Detail::QueryGenerations();
+    if (Map.size() > 4096u) {
+        std::erase_if(Map, [Address](const auto& Item) {
+            return Item.first != Address && Item.second.Ended && Item.second.Published == Item.second.Executed &&
+                   Item.second.PendingReads == 0u;
+        });
+    }
+    auto& G = Map[Address];
     ++G.Executed;
     G.Ended = false;
     G.Serial = UINT64_MAX;

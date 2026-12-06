@@ -50,8 +50,9 @@ static constexpr ContextRange ContextRanges[] = {
 static std::array<uint32_t, 3> ActiveContextState{};
 
 template <class ReadWord> static void RestoreContextWords(ReadWord&& ReadWordFn) {
-    std::vector<Renderer::Gx2::RegisterWrite> Writes;
-    Writes.reserve(4096);
+    static thread_local std::vector<Renderer::Gx2::RegisterWrite> Writes;
+    Writes.clear();
+    if (Writes.capacity() < 4096u) Writes.reserve(4096u);
     for (const auto& Range : ContextRanges) {
         for (uint32_t I = 0; I < Range.Count; ++I) {
             const uint32_t Idx = Range.First + I;

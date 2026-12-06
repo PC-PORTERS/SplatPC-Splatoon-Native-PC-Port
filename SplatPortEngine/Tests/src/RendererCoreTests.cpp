@@ -1,5 +1,6 @@
 #include "Gx2/BlendState.hpp"
 #include "Gx2/FrameInterp.hpp"
+#include "Gx2/Perf.hpp"
 #include "Gx2/ShaderTranslator.hpp"
 #include "Backends/Vulkan/CompileQueue.hpp"
 #include "Backends/Vulkan/Gx2/VkTextureViewFormat.hpp"
@@ -209,6 +210,25 @@ TEST_CASE("Vulkan DebugDiag records fallback diagnostics safely", "[renderer][vu
     NoteFramePresent(10u, 0u, 0u);
     Reset();
     REQUIRE_FALSE(Enabled());
+}
+
+TEST_CASE("GX2 Perf snapshots and resets GPU draw count per frame", "[renderer][perf]") {
+    using namespace Renderer::Gx2;
+
+    FlushPerfFrame();
+    REQUIRE(PerfLastGpuDraws.load(std::memory_order_relaxed) == 0u);
+
+    CountGpuDraw();
+    CountGpuDraw();
+    CountGpuDraw();
+    FlushPerfFrame();
+    REQUIRE(PerfLastGpuDraws.load(std::memory_order_relaxed) == 3u);
+    REQUIRE(GpuDrawCount.load(std::memory_order_relaxed) == 0u);
+
+    CountGpuDraw();
+    FlushPerfFrame();
+    REQUIRE(PerfLastGpuDraws.load(std::memory_order_relaxed) == 1u);
+    REQUIRE(GpuDrawCount.load(std::memory_order_relaxed) == 0u);
 }
 
 } // namespace SplatPortEngine::Tests

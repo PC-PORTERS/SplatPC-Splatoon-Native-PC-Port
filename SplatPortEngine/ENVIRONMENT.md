@@ -74,6 +74,8 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | `SPLAT_VK_VALIDATION` | `1`, `sync` / `2` | Enables the Khronos validation layer; `sync` also enables synchronization validation. |
 | `SPLAT_VK_PRESENT_MODE` | `immediate`, `mailbox` | Forces the swapchain present mode when the driver supports it. |
 | `SPLATPORT_VK_CACHE_DIR` | `<runtime>/shader_cache` | Shader cache directory. |
+| `SPLATPORT_WARM_ALL` | off | `1`/`true`/`on`/`yes` preloads the whole AOT shader warm list at boot (needs lots of RAM). Default preloads only the programs referenced by the recorded warm pipelines and loads the rest on demand. |
+| `SPLATPORT_WARM_PROGRAMS` | auto | Max shader programs prelinked at boot when `SPLATPORT_WARM_ALL` is off (`0` disables bulk preload, fully on demand). Auto keeps every program needed by a recorded warm pipeline (512 minimum, 8192 maximum) so warmed pipelines are still created at boot. |
 | `SPLATPORT_OVERLAY_CURSOR` | off | `1` shows the mouse cursor for the ImGui overlay. |
 | `SPLATPORT_FRAME_PACING` | `0`, `vsync`, anything else = adaptive | `0` disables flip pacing, `vsync` uses console-strict flips, adaptive holds 30 FPS in heavy scenes. |
 | `SPLATPORT_CONTEXT_STATE_SYNC` | off | `1` applies `GX2SetContextState` synchronously instead of queuing it. |
@@ -153,29 +155,4 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | Variable | Values / Default | Description |
 | --- | --- | --- |
 | `SPLATPORT_PLAZA_60FPS` | `0`, `1`, anything else = adaptive | Plaza frame rate mode: console 30 FPS, locked 60 FPS, or adaptive. |
-| `SPLATPORT_IDLE_LOOKAROUND` | on | `0` disables the idle look-around animation. |
 | `SPLATPORT_DISCORD_APP_ID` | `discord_app_id.txt` | Discord application ID for Rich Presence. |
-
-### Atmosphere mod (graphics preset)
-
-| Variable | Values / Default | Description |
-| --- | --- | --- |
-| `SPLATPORT_ATMOSPHERE` | `1` | `0` disables the whole post-process chain. |
-| `SPLATPORT_SKY` | `1` | `0` keeps the game's own sky dome. |
-| `SPLATPORT_SKY_ANYWHERE` | `1` | `0` restricts the replacement sky to the plaza. |
-| `SPLATPORT_ENV_LIGHT` | `1` | `0` keeps the game's own light objects. |
-| `SPLATPORT_SHADERS_ANYWHERE` | `1`, or `all` | `0` restricts shader patches to the plaza; `all` patches every draw. |
-| `SPLATPORT_LEVEL_EFFECTS` | `1` | `0` disables picture effects in story levels. |
-| `SPLATPORT_LIGHT_FADE` | `1` | `0` applies the new lighting without the fade-in. |
-| `SPLATPORT_BLOOM` | `1` | `0` disables bloom. |
-| `SPLATPORT_DOF` | `1` | `0` disables depth of field. |
-| `SPLATPORT_HAZE` | `1` | `0` disables aerial haze. |
-| `SPLATPORT_HAZE_ANYWHERE` | `0` | `1` also applies haze outside the plaza. |
-| `SPLATPORT_HERO_CLOUD` | `1` | `0` removes the hero cumulus clouds. |
-| `SPLATPORT_LOOK_STRENGTH` | `0.3` (0..1) | Strength of the realistic colour look. |
-| `SPLATPORT_SHADOW_MIN_ELEVATION` | `14` | Minimum sun elevation in degrees before shadow direction is clamped. |
-| `SPLATPORT_ENV_AMBIENT_SCALE` | `1.0` | Scale applied to ambient light intensities. |
-| `SPLATPORT_SUN_FRAME` | unset | `game` derives the sky frame angle from the game's sun instead of the reference angle. |
-| `SPLATPORT_LIGHTNING_TEST` | `0` | `1` forces a full lightning flash during storms. |
-| `SPLATPORT_ENV_SCAN` | `0` | Frame index at which to dump the environment heap scan. |
-| `SPLATPORT_ENV_SCAN_OUT` | `env_scan.txt` | Output file for `SPLATPORT_ENV_SCAN`. |

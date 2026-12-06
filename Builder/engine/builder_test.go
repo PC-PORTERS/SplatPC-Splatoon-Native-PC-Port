@@ -164,16 +164,43 @@ func TestCopyBuiltModsCopiesSharedLibraries(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		ext = ".dll"
 	}
-	writeDummy(t, filepath.Join(srcMods, "AtmosphereMod"+ext))
-	writeDummy(t, filepath.Join(srcMods, "AtmosphereMod.lib"))
+	writeDummy(t, filepath.Join(srcMods, "SplatPortDiscordRpcMod"+ext))
+	writeDummy(t, filepath.Join(srcMods, "SplatPortDiscordRpcMod.lib"))
 
 	if err := copyBuiltMods(filepath.Join(dir, "src", "mods"), dstMods, nil); err != nil {
 		t.Fatalf("copyBuiltMods failed: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dstMods, "AtmosphereMod"+ext)); err != nil {
-		t.Errorf("expected AtmosphereMod%s to be copied: %v", ext, err)
+	if _, err := os.Stat(filepath.Join(dstMods, "SplatPortDiscordRpcMod"+ext)); err != nil {
+		t.Errorf("expected SplatPortDiscordRpcMod%s to be copied: %v", ext, err)
 	}
-	if _, err := os.Stat(filepath.Join(dstMods, "AtmosphereMod.lib")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dstMods, "SplatPortDiscordRpcMod.lib")); !os.IsNotExist(err) {
 		t.Errorf("expected non-mod .lib file not to be copied")
+	}
+}
+
+func TestCopyBuiltModsPrunesRemovedMods(t *testing.T) {
+	dir := t.TempDir()
+	srcMods := filepath.Join(dir, "src", "mods", buildConfig)
+	dstMods := filepath.Join(dir, "Game", "mods")
+	ext := ".so"
+	if runtime.GOOS == "windows" {
+		ext = ".dll"
+	}
+	writeDummy(t, filepath.Join(srcMods, "SplatPortDiscordRpcMod"+ext))
+	writeDummy(t, filepath.Join(dstMods, "SplatPortDiscordRpcMod"+ext))
+	writeDummy(t, filepath.Join(dstMods, "AtmosphereMod"+ext))
+	writeDummy(t, filepath.Join(dstMods, "CinemaCameraMod"+ext))
+	writeDummy(t, filepath.Join(dstMods, "AtmosphereMod.ini"))
+
+	if err := copyBuiltMods(filepath.Join(dir, "src", "mods"), dstMods, nil); err != nil {
+		t.Fatalf("copyBuiltMods failed: %v", err)
+	}
+	for _, stale := range []string{"AtmosphereMod" + ext, "CinemaCameraMod" + ext, "AtmosphereMod.ini"} {
+		if _, err := os.Stat(filepath.Join(dstMods, stale)); !os.IsNotExist(err) {
+			t.Errorf("expected stale %s to be removed", stale)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dstMods, "SplatPortDiscordRpcMod"+ext)); err != nil {
+		t.Errorf("expected current mod to be kept: %v", err)
 	}
 }

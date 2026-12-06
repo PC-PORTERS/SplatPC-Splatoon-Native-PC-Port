@@ -289,45 +289,6 @@ func TestLoadThenWriteKeepsPlayerSettings(t *testing.T) {
 	}
 }
 
-func TestAtmosphereIniRoundTripPreservesUnmanagedKeys(t *testing.T) {
-	outDir := t.TempDir()
-	modsDir := filepath.Join(outDir, "mods")
-	if err := os.MkdirAll(modsDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	iniPath := filepath.Join(modsDir, "AtmosphereMod.ini")
-	existing := "quality=1\nweather=2\ntime_of_day=1200\nday_cycle=0\nclouds=1\nsun_rays=0\nbloom=15\nlook0=100,100,0,100,0,0,100,100,0\n"
-	if err := os.WriteFile(iniPath, []byte(existing), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := DefaultConfiguration("/tmp")
-	if err := LoadAtmosphereIni(outDir, &cfg); err != nil {
-		t.Fatalf("LoadAtmosphereIni failed: %v", err)
-	}
-	if cfg.ShaderQuality != 1 || cfg.DayCycle || !cfg.Clouds || cfg.SunRays || cfg.Bloom != 15 {
-		t.Fatalf("unexpected loaded Atmosphere settings: %+v", cfg)
-	}
-
-	cfg.ShaderQuality = 3
-	cfg.DayCycle = true
-	cfg.Bloom = 40
-	if err := WriteAtmosphereIni(cfg, outDir); err != nil {
-		t.Fatalf("WriteAtmosphereIni failed: %v", err)
-	}
-
-	data, err := os.ReadFile(iniPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := string(data)
-	for _, want := range []string{"quality=3", "day_cycle=1", "bloom=40", "weather=2", "time_of_day=1200", "look0=100,100,0,100,0,0,100,100,0"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("expected %q in AtmosphereMod.ini, got:\n%s", want, got)
-		}
-	}
-}
-
 func TestCalculateDefaultJobsRespectsMemoryAndCPU(t *testing.T) {
 	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 		if avail := availableMemoryBytes(); avail == 0 {

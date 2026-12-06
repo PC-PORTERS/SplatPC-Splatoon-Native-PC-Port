@@ -118,7 +118,8 @@ void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t H
         ImGui::Separator();
         ImGui::Text("Frame  %.2f ms (avg)", DisplayFps > 0.0f ? 1000.0f / DisplayFps : 0.0f);
         ImGui::Text("P95    %.1f ms | Worst %.1f ms", P95Ms, WorstMs);
-        ImGui::Text("Draws  %llu / frame", static_cast<unsigned long long>(Gx2::GpuDrawCount.load()));
+        ImGui::Text("Draws  %llu / frame",
+                    static_cast<unsigned long long>(Gx2::PerfLastGpuDraws.load(std::memory_order_relaxed)));
 
         if (!S.FrameHistory.empty()) {
             const float GraphMax = std::max(33.3f, WorstMs);
@@ -202,10 +203,10 @@ void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t H
             ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f), "Shaders compiling");
         else
             ImGui::TextDisabled("Shaders idle");
-        ImGui::SameLine();
-        ImGui::TextDisabled("(%llu compiled, %llu cache hits)", static_cast<unsigned long long>(S.ShaderCompiles),
+        const uint64_t Modules = Vulkan::GetShaderModuleCount();
+        ImGui::Text("Shaders loaded %llu", static_cast<unsigned long long>(Modules));
+        ImGui::TextDisabled("  %llu compiled, %llu disk cache hits", static_cast<unsigned long long>(S.ShaderCompiles),
                             static_cast<unsigned long long>(S.ShaderHits));
-        ImGui::Text("Shader modules %llu", static_cast<unsigned long long>(Vulkan::GetShaderModuleCount()));
         bool Simple = IsSimpleOverlayVisible();
         if (ImGui::Checkbox("Simple FPS overlay", &Simple)) SetSimpleOverlayVisible(Simple);
     }

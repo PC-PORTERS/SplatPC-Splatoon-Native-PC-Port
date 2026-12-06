@@ -58,6 +58,7 @@ extern std::array<std::atomic<uint64_t>, PerfSlotCount> PerfLastNs;
 extern std::array<PerfFunctionSnapshot, 8> PerfLastTopDl;
 extern std::atomic<uint64_t> FrameEpoch;
 extern std::atomic<uint64_t> GpuDrawCount;
+extern std::atomic<uint64_t> PerfLastGpuDraws;
 extern std::atomic<bool> PerfLiveEnabled;
 extern thread_local uint64_t ThreadPerfWaitNs;
 

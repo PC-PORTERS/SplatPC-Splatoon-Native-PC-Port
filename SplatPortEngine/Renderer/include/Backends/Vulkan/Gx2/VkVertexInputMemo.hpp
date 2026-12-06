@@ -72,7 +72,6 @@ inline bool TryReplayFastInputs(FastInputMemo& Fast, uint8_t* Mem, const Program
                         return false;
                     }
                 }
-                Fast.Epoch = Epoch;
             }
         } else {
             std::array<WriteRange, 16> CurChecks;
@@ -96,6 +95,12 @@ inline bool TryReplayFastInputs(FastInputMemo& Fast, uint8_t* Mem, const Program
             }
         }
     }
+    if ((Fast.Epoch != Epoch || Fast.Serial != Serial) && Fast.CheckCount > 0u) {
+        for (uint8_t I = 0u; I < Fast.CheckCount; ++I) {
+            TouchVertexBufferSlice(Mem, Fast.Checks[I].Address, Fast.Checks[I].Size, Epoch, Serial);
+        }
+    }
+    Fast.Epoch = Epoch;
     Fast.Serial = Serial;
     OutCount = Fast.Count;
     if (OutCount) {

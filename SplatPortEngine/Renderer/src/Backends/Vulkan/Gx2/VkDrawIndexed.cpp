@@ -3,6 +3,7 @@
 #include "Gx2/Perf.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
+#include "Backends/Vulkan/Gx2/GuestCachePrune.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkBufferSlab.hpp"
@@ -151,6 +152,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
             }
         }
         if (Hit) {
+            Cached->Epoch = Epoch;
             if (Cached->Slab) {
                 Stream.Span = {Cached->Slab.Buffer, Cached->Slab.Offset, IdxBytes, nullptr, UINT64_MAX};
                 Cached->ReservedSerial = Serial;
@@ -190,13 +192,10 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
                 std::memcpy(Stream.Span.Data, Mem + IdxGuestAddr, IdxBytes);
             if (Stream.Span.ChunkId) {
                 if (IndexDetail::Chunk != Stream.Span.ChunkId) {
-                    std::erase_if(IndexDetail::Spans, [](const auto& Item) {
-                        return !Item.second.Slab && !Vk::IsUploadSpanResident(Item.second.Span);
-                    });
+                    Internal::PruneStaleGuestBufferCache(
+                        IndexDetail::Spans, IndexDetail::Mru, IndexDetail::LastKey, IndexDetail::LastEntry, Epoch,
+                        [](const CachedIndices& Entry) { return Entry.ReservedSerial; });
                     IndexDetail::Chunk = Stream.Span.ChunkId;
-                    IndexDetail::Mru.fill({});
-                    IndexDetail::LastKey = {};
-                    IndexDetail::LastEntry = nullptr;
                     Cached = nullptr;
                 }
                 if (!Cached) Cached = &IndexDetail::Spans[Key];

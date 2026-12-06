@@ -11,6 +11,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -169,6 +170,46 @@ static bool ParseWarmFile(std::vector<WarmDetail::WarmProgRec>& OutPrograms) {
     return ValidFile;
 }
 
+// 0 means auto: prelink only the programs that warm pipeline records need.
+static size_t WarmProgramBudgetOverride() {
+    static const size_t Budget = [] {
+        if (Utils::GetEnvFlag("SPLATPORT_WARM_ALL", false)) return SIZE_MAX;
+        const std::string Raw = Utils::GetEnv("SPLATPORT_WARM_PROGRAMS");
+        if (!Raw.empty()) {
+            char* End = nullptr;
+            const unsigned long Parsed = std::strtoul(Raw.c_str(), &End, 10);
+            if (End != Raw.c_str()) return static_cast<size_t>(std::min<unsigned long>(Parsed, 1u << 20));
+        }
+        return size_t(0);
+    }();
+    return Budget;
+}
+
+static constexpr size_t WarmSpeculativePrograms = 512u;
+static constexpr size_t WarmAutoProgramCap = 8192u;
+
+static void ApplyWarmBudget(std::vector<WarmDetail::WarmProgRec>& Programs) {
+    std::unordered_set<uint64_t> Needed;
+    Needed.reserve(WarmDetail::PendingPipelines.size() * 2u + 1u);
+    for (const auto& W : WarmDetail::PendingPipelines) Needed.insert(W.ProgramKey);
+
+    const size_t Override = WarmProgramBudgetOverride();
+    size_t Budget = Override;
+    if (Override == 0u)
+        Budget = Needed.empty() ? WarmSpeculativePrograms
+                                : std::clamp(Needed.size(), WarmSpeculativePrograms, WarmAutoProgramCap);
+    if (Programs.size() <= Budget) return;
+
+    std::stable_partition(Programs.begin(), Programs.end(),
+                          [&](const WarmDetail::WarmProgRec& P) { return Needed.count(P.Key) != 0u; });
+    const size_t Total = Programs.size();
+    Programs.resize(Budget);
+    Utils::TraceLog(Utils::LogLevel::Info, "warm",
+                    "Warmup capped to %zu/%zu programs keeping %zu pipeline-linked ones (SPLATPORT_WARM_ALL=1 preloads "
+                    "all, SPLATPORT_WARM_PROGRAMS=N tunes the cap)",
+                    Budget, Total, Needed.size());
+}
+
 static void OpenWarmFileForAppend(bool ValidFile) {
     const std::string Path = WarmDetail::WarmFilePath();
     if (Path.empty()) return;
@@ -219,6 +260,7 @@ void WarmStart(void (*Progress)(double)) {
         std::vector<WarmDetail::WarmProgRec> Programs;
         const bool ValidFile = ParseWarmFile(Programs);
         OpenWarmFileForAppend(ValidFile);
+        ApplyWarmBudget(Programs);
         if (Programs.empty()) return;
         WarmDetail::WarmThread = std::thread([Programs = std::move(Programs)]() mutable {
             (void)::SplatPortEngine::Renderer::Vulkan::GetPipelineCache();
@@ -229,6 +271,7 @@ void WarmStart(void (*Progress)(double)) {
 
     std::vector<WarmDetail::WarmProgRec> Programs;
     const bool ValidFile = ParseWarmFile(Programs);
+    ApplyWarmBudget(Programs);
     if (!Programs.empty()) {
         const size_t Total = Programs.size();
         std::atomic<size_t> Done{0};

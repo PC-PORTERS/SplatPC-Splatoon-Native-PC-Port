@@ -36,9 +36,8 @@ func LaunchGame(gameDir string, cfg settings.Configuration, log func(string, ...
 		return nil, fmt.Errorf("executable not found: %s", exePath)
 	}
 
-	// Persist latest settings.ini and mods/AtmosphereMod.ini before launching directly into the binary
+	// Persist latest settings.ini before launching directly into the binary
 	_ = settings.WriteSettingsIni(cfg, gameDir)
-	_ = settings.WriteAtmosphereIni(cfg, gameDir)
 
 	cmd := exec.Command(exePath)
 	cmd.Dir = gameDir

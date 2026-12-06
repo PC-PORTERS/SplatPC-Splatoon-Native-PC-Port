@@ -132,7 +132,7 @@ static void RegisterOsModules(CPUState* Cpu, uint8_t* Arena, OverlayHostMapping*
     PltAutoRegister(Cpu);
     const HostFunc BlankStub = Cpu->dispatch_table[Manifest::Globals::BlankStub >> 2];
 
-    Cafe::CoreInitMemoryInit(Arena);
+    Cafe::CoreInitMemoryInit(Arena, true);
     Cafe::RegisterCoreInit(Cpu);
     Cafe::OverlaySetMapper(Cpu, MapOverlayArena, OverlayMap);
     Cafe::RegisterGx2(Cpu);
@@ -192,11 +192,20 @@ int main(int Argc, char** Argv) {
                                          "Failed to allocate guest arena");
         return 1;
     }
-    std::vector<HostFunc> DispatchTable(DispatchEntries, nullptr);
+    auto DispatchDeleter = [](HostFunc* Ptr) {
+        if (Ptr) FreeDispatchTable(Ptr, DispatchEntries);
+    };
+    std::unique_ptr<HostFunc[], decltype(DispatchDeleter)> DispatchTable(AllocateDispatchTable(DispatchEntries),
+                                                                         DispatchDeleter);
+    if (!DispatchTable) {
+        SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Error, "BOOT",
+                                         "Failed to allocate dispatch table");
+        return 1;
+    }
 
     CPUState CpuReg{};
     CpuReg.mem = Arena.get();
-    CpuReg.dispatch_table = DispatchTable.data();
+    CpuReg.dispatch_table = DispatchTable.get();
     CpuReg.dispatch_size = DispatchEntries;
     CpuReg.guest_memory_size = ArenaSize;
     auto OverlayMap = std::make_unique<OverlayHostMapping>(Arena.get());
@@ -213,7 +222,7 @@ int main(int Argc, char** Argv) {
 
     CPUState Cpu{};
     Cpu.mem = Arena.get();
-    Cpu.dispatch_table = DispatchTable.data();
+    Cpu.dispatch_table = DispatchTable.get();
     Cpu.dispatch_size = DispatchEntries;
     Cpu.guest_memory_size = ArenaSize;
     Cpu.gqr[2] = (4u << 16) | 4u;
