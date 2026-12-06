@@ -61,7 +61,7 @@ struct ContinuedDrawState {
                 const std::array<VkFormat, 8>& Cfmts, const std::array<VkPipelineColorBlendAttachmentState, 8>& Cblend,
                 VkFormat Dfmt, uint32_t Umask, uint32_t Smask, VkPipeline Pipeline, uint32_t InCount,
                 const VertexAttrInput* InAttrs, const VkBuffer* VbBufs, const VkDeviceSize* VbOffs,
-                const StageDescriptors& Sd, VkImageAspectFlags FbAspects, bool SameMeta, bool SamePipe, bool Cont) {
+                const StageDescriptors& Sd, VkImageAspectFlags FbAspects, bool SameMeta, bool SamePipe, bool SameVb) {
         Valid = true;
         StreamoutOnly = false;
         Restart = RestartFlag;
@@ -88,7 +88,7 @@ struct ContinuedDrawState {
             InputCount = InCount;
             if (InCount) std::memcpy(InputAttrs.data(), InAttrs, InCount * sizeof(VertexAttrInput));
         }
-        if (InCount && (!Cont || !MatchesVertexBuffers(InCount, VbBufs, VbOffs))) {
+        if (InCount && !SameVb) {
             std::memcpy(VbBuffers.data(), VbBufs, InCount * sizeof(VkBuffer));
             std::memcpy(VbOffsets.data(), VbOffs, InCount * sizeof(VkDeviceSize));
         }

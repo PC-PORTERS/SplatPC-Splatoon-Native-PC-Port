@@ -50,8 +50,9 @@ struct PipelineReqMru {
 using PipelineJob = ::SplatPortEngine::Renderer::Vulkan::ResolvedCompileJob<VkPipeline>;
 
 std::unordered_map<std::string, PipelineJob, PipelineKeyHash, std::equal_to<>> Pipelines;
-std::array<PipelineReqMru, 512> Mru{};
-PipelineReqMru LastMru{};
+std::array<std::array<PipelineReqMru, 2>, 256> Mru{};
+std::array<uint8_t, 256> MruVictim{};
+const PipelineReqMru* LastMruPtr{nullptr};
 uint64_t LookupEpoch{1};
 
 constexpr size_t KeyCapacity = 128u + sizeof(std::array<VkFormat, 8>) +
@@ -136,18 +137,26 @@ VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::a
         }
         return AttrBytes == 0u || std::memcmp(M.InputAttrs.data(), InputAttrs, AttrBytes) == 0;
     };
-    if (MatchesMru(PipelineLookupDetail::LastMru)) return PipelineLookupDetail::LastMru.Pipe;
+    if (PipelineLookupDetail::LastMruPtr && MatchesMru(*PipelineLookupDetail::LastMruPtr)) {
+        return PipelineLookupDetail::LastMruPtr->Pipe;
+    }
 
     uint32_t Ph = Prog.Id * 2654435761u ^ (uint32_t(Topology) * 2246822519u) ^ (uint32_t(Colors[0]) << 5) ^
                   (uint32_t(Depth) << 11) ^ (uint32_t(Blend[0].blendEnable) << 17) ^
                   (uint32_t(Blend[0].colorWriteMask) << 19) ^ (ClampedInputs << 23) ^ (uint32_t(Sw.Discard) << 28) ^
                   (uint32_t(Xfb) << 29) ^ (uint32_t(Sw.LogicOp) << 13);
     Ph ^= Ph >> 15;
-    auto& M = PipelineLookupDetail::Mru[Ph & (PipelineLookupDetail::Mru.size() - 1u)];
-    if (MatchesMru(M)) {
-        PipelineLookupDetail::LastMru = M;
-        return M.Pipe;
+    const size_t SetIdx = Ph & (PipelineLookupDetail::Mru.size() - 1u);
+    auto& Set = PipelineLookupDetail::Mru[SetIdx];
+    for (size_t I = 0u; I < Set.size(); ++I) {
+        if (MatchesMru(Set[I])) {
+            PipelineLookupDetail::LastMruPtr = &Set[I];
+            return Set[I].Pipe;
+        }
     }
+    const uint8_t Victim = PipelineLookupDetail::MruVictim[SetIdx];
+    PipelineLookupDetail::MruVictim[SetIdx] = Victim ^ 1u;
+    auto& M = Set[Victim];
 
     WarmPipelineSpec Spec{&Prog,      Topology,   Colors,        Blend, Depth, Stencil,
                           PsUintMask, PsSintMask, ClampedInputs, {},    Sw};
@@ -174,7 +183,7 @@ VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::a
         if (AttrBytes > 0u) std::memcpy(M.InputAttrs.data(), InputAttrs, AttrBytes);
         M.Pipe = Pipe;
         M.Epoch = PipelineLookupDetail::LookupEpoch;
-        PipelineLookupDetail::LastMru = M;
+        PipelineLookupDetail::LastMruPtr = &M;
     }
     return Pipe;
 }
@@ -191,8 +200,9 @@ void ShutdownShadersAndPipelines() {
         }
     }
     PipelineLookupDetail::Pipelines.clear();
-    PipelineLookupDetail::Mru.fill({});
-    PipelineLookupDetail::LastMru = {};
+    for (auto& Set : PipelineLookupDetail::Mru) Set.fill({});
+    PipelineLookupDetail::MruVictim.fill(0u);
+    PipelineLookupDetail::LastMruPtr = nullptr;
     ++PipelineLookupDetail::LookupEpoch;
 }
 
