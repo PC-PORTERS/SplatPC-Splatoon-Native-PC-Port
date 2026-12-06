@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,11 +41,16 @@ type Configuration struct {
 	ConsoleRegion    string // "EUR", "USA", "JPN"
 	EnableOnline     bool   // default true (community multiplayer)
 	OnlineServer     string // e.g. "173.249.46.125:60000"
+	OnlineRegister   string // online_register: sign-up URL of a community server
+	OnlineAccount    string // online_account: account server URL (PC account + NEX token), e.g. Protarium
+	OnlineBoss       string // online_boss: URL of the server's SpotPass files (rotation, Splatfest)
+	OnlineNncs1      string // online_nncs1/online_nncs2: NAT check servers
+	OnlineNncs2      string
 	Resolution       string // "720p", "1080p", "1440p", "native"
 	FrameRate        int    // 30, 60, 120, 180
 	Plaza60FPS       bool
 	ShaderQuality    int  // 0: Off, 1: Low, 2: Balanced, 3: High
-	Fullscreen       bool // default true
+	Fullscreen       bool // default false
 	GSync            bool // default false
 	FPSOverlay       bool
 	Gyro             bool
@@ -100,7 +104,7 @@ func DefaultConfiguration(repoRoot string) Configuration {
 	gpu := prereq.DetectGPU()
 	server := DefaultOnlineServer(repoRoot)
 
-	return Configuration{
+	cfg := Configuration{
 		BaseDumpPath:     "",
 		OutputDir:        outDir,
 		PlayerName:       "default",
@@ -112,7 +116,7 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		FrameRate:        60,
 		Plaza60FPS:       true,
 		ShaderQuality:    0, // Original clean game at 60 fps
-		Fullscreen:       true,
+		Fullscreen:       false,
 		GSync:            false,
 		FPSOverlay:       false,
 		Gyro:             true,
@@ -133,24 +137,36 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		ParallelJobs:     CalculateDefaultJobs(),
 		CleanBuild:       false,
 	}
+	if presets := ServerPresets(repoRoot); len(presets) > 0 && presets[0].Server == server {
+		cfg.ApplyPreset(presets[0])
+	}
+	return cfg
 }
 
-// OutputDirFor returns the folder the built game goes to: next to the program
-// in a standalone release (beside the AppImage when one is running), or
-// repoRoot/Game inside the repository.
+// OutputDirFor returns the folder the built game goes to: RECOMPLAUNCHER_DATA/Game
+// under RecompLauncher, next to the program in a standalone release (beside the
+// AppImage when one is running), or repoRoot/Game inside the repository.
 func OutputDirFor(repoRoot string, standalone bool) string {
-	if standalone {
-		if appImage := os.Getenv("APPIMAGE"); appImage != "" {
-			return filepath.Join(filepath.Dir(appImage), "Game")
+	if data := os.Getenv("RECOMPLAUNCHER_DATA"); data != "" {
+		return filepath.Join(data, "Game")
+	}
+	if !standalone {
+		return filepath.Join(repoRoot, "Game")
+	}
+	if appImage := os.Getenv("APPIMAGE"); appImage != "" {
+		return filepath.Join(filepath.Dir(appImage), "Game")
+	}
+	return besideProgram(repoRoot)
+}
+
+func besideProgram(repoRoot string) string {
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		if !strings.HasPrefix(exeDir, os.TempDir()) {
+			return filepath.Join(exeDir, "Game")
 		}
-		if exe, err := os.Executable(); err == nil {
-			exeDir := filepath.Dir(exe)
-			if !strings.HasPrefix(exeDir, os.TempDir()) {
-				return filepath.Join(exeDir, "Game")
-			}
-		} else if cwd, err := os.Getwd(); err == nil {
-			return filepath.Join(cwd, "Game")
-		}
+	} else if cwd, err := os.Getwd(); err == nil {
+		return filepath.Join(cwd, "Game")
 	}
 	return filepath.Join(repoRoot, "Game")
 }
@@ -161,26 +177,17 @@ func CalculateDefaultJobs() int {
 		cpus = 1
 	}
 
-	if runtime.GOOS == "linux" {
-		// Parse /proc/meminfo to calculate memory-safe jobs
-		if data, err := os.ReadFile("/proc/meminfo"); err == nil {
-			lines := strings.Split(string(data), "\n")
-			for _, line := range lines {
-				if strings.HasPrefix(line, "MemAvailable:") {
-					fields := strings.Fields(line)
-					if len(fields) >= 2 {
-						var kb int
-						fmt.Sscanf(fields[1], "%d", &kb)
-						memJobs := kb / (3 * 1024 * 1024)
-						if memJobs < 1 {
-							memJobs = 1
-						}
-						if cpus > memJobs {
-							return memJobs
-						}
-					}
-				}
-			}
+	if avail := availableMemoryBytes(); avail > 0 {
+		bytesPerJob := uint64(3) * 1024 * 1024 * 1024
+		if runtime.GOOS == "windows" {
+			bytesPerJob = 4 * 1024 * 1024 * 1024
+		}
+		memJobs := int(avail / bytesPerJob)
+		if memJobs < 1 {
+			memJobs = 1
+		}
+		if cpus > memJobs {
+			return memJobs
 		}
 	}
 	return cpus

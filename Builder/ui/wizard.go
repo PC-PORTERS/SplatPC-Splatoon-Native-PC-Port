@@ -82,7 +82,6 @@ func NewWizard(a fyne.App, w fyne.Window, repoRoot string, isStandalone bool) *W
 			break
 		}
 	}
-
 	wiz.initViews()
 	wiz.settingsView.SyncUIFromConfig()
 	wiz.initUI()

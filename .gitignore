@@ -1,6 +1,7 @@
 # Build outputs, downloads and the installed game are created by SplatPC Builder
 # and must never be committed (they contain or derive from your game files).
 /build/
+build_vscode/
 /Game/
 /Out/
 /dist/
@@ -55,8 +56,6 @@ save/
 # Tools
 __pycache__/
 *.pyc
-.vs/
-.vscode/
 
 # Local developer artifacts: screenshots, frame dumps, logs and backups made
 # while testing. They stay on disk but are never committed.
@@ -77,6 +76,13 @@ server.json
 /original_cpp_emitter.cpp
 /check_parts.py
 
+# Local pre-review scanner : personal dev tool
+/prereview.py
+
+# IDE caches that must never be committed (.vscode/ is tracked on purpose:
+# shared build/debug configs, so do NOT add it here).
+.idea/
+.vs/
 # scripts/: only the maintained tools are tracked. One-off experiment scripts
 # and generated files (such as integrity-manifest.txt) stay untracked.
 /scripts/*
@@ -90,9 +96,11 @@ server.json
 !/scripts/bundle_builder_assets.py
 !/scripts/tests/
 !/scripts/tests/**
+# Local pre-review test: personal dev tool, stays untracked.
+/scripts/tests/test_prereview.py
 
 # Online config and integrity tool (integrity-manifest.txt is generated at release/build time)
-!/scripts/server.public.txt
+!/scripts/server.*.txt
 !/scripts/integrity.py
 
 *.lnk

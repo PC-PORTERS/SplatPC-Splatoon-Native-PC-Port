@@ -42,26 +42,32 @@ func LaunchGame(gameDir string, cfg settings.Configuration, log func(string, ...
 	cmd := exec.Command(exePath)
 	cmd.Dir = gameDir
 
+	plaza60Val := "0"
+	if cfg.Plaza60FPS {
+		plaza60Val = "1"
+	}
+
 	// Inherit process environment and pass game configuration
 	cmd.Env = os.Environ()
 	cmd.Env = append(cmd.Env,
-		fmt.Sprintf("RBREW_PLAYER_NAME=%s", cfg.PlayerName),
-		fmt.Sprintf("RBREW_MII_NAME=%s", cfg.PlayerName),
-		fmt.Sprintf("RBREW_CONSOLE_LANGUAGE=%d", cfg.LanguageID),
-		fmt.Sprintf("RBREW_CONSOLE_REGION=%s", settings.RegionMask(cfg.ConsoleRegion)),
+		fmt.Sprintf("SPLATPORT_PLAYER_NAME=%s", cfg.PlayerName),
+		fmt.Sprintf("SPLATPORT_MII_NAME=%s", cfg.PlayerName),
+		fmt.Sprintf("SPLATPORT_CONSOLE_LANGUAGE=%d", cfg.LanguageID),
+		fmt.Sprintf("SPLATPORT_CONSOLE_REGION=%s", settings.RegionMask(cfg.ConsoleRegion)),
+		fmt.Sprintf("SPLATPORT_PLAZA_60FPS=%s", plaza60Val),
 	)
 
 	if cfg.UpscaleTextures {
 		dumpDir := filepath.Join(gameDir, "texture-dump")
 		_ = os.MkdirAll(dumpDir, 0755)
-		cmd.Env = append(cmd.Env, fmt.Sprintf("RBREW_TEXTURE_DUMP=%s", dumpDir))
+		cmd.Env = append(cmd.Env, fmt.Sprintf("SPLAT_TEXTURE_DUMP=%s", dumpDir))
 	}
 
 	if cfg.EnableOnline && strings.TrimSpace(cfg.OnlineServer) != "" {
 		server := strings.TrimSpace(cfg.OnlineServer)
 		cmd.Env = append(cmd.Env,
-			fmt.Sprintf("RBREW_ONLINE_SERVER=%s", server),
-			fmt.Sprintf("RBREW_PSEUDO=%s", cfg.PlayerName),
+			fmt.Sprintf("SPLATPORT_ONLINE_SERVER=%s", server),
+			fmt.Sprintf("SPLATPORT_PSEUDO=%s", cfg.PlayerName),
 		)
 		if log != nil {
 			log("Online multiplayer active: server %s (pseudo: '%s')", server, cfg.PlayerName)
