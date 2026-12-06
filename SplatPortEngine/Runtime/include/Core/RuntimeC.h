@@ -477,7 +477,7 @@ static inline void SplatPsqStoreInt(uint8_t* SPLAT_RESTRICT Mem, uint32_t Ea, do
         Q = (Bits >> 63) ? Lo : Hi;
     } else {
         const double Scaled = V * Factor;
-        Q = Scaled < (double)Lo ? Lo : Scaled > (double)Hi ? Hi : (int32_t)Scaled;
+        Q = Scaled<(double)Lo ? Lo : Scaled>(double) Hi ? Hi : (int32_t)Scaled;
     }
     if (Wide)
         SplatWrite16(Mem, Ea, (uint16_t)Q);
@@ -591,13 +591,13 @@ static inline void SplatPsCommit(CPUState* Cpu, uint32_t D, double P0, double P1
 
 SPLAT_DEFINE_PS_OP(SplatPsSum0, 1, 0, A0 + B1, C1)
 SPLAT_DEFINE_PS_OP(SplatPsSum1, 0, 1, C0, A0 + B1)
-SPLAT_DEFINE_PS_OP(SplatPsMuls0, 1, 1, A0 * C0, A1 * C0)
-SPLAT_DEFINE_PS_OP(SplatPsMuls1, 1, 1, A0 * C1, A1 * C1)
+SPLAT_DEFINE_PS_OP(SplatPsMuls0, 1, 1, A0* C0, A1* C0)
+SPLAT_DEFINE_PS_OP(SplatPsMuls1, 1, 1, A0* C1, A1* C1)
 SPLAT_DEFINE_PS_OP(SplatPsMadds0, 1, 1, fma(A0, C0, B0), fma(A1, C0, B1))
 SPLAT_DEFINE_PS_OP(SplatPsMadds1, 1, 1, fma(A0, C1, B0), fma(A1, C1, B1))
 SPLAT_DEFINE_PS_OP(SplatPsSub, 1, 1, A0 - B0, A1 - B1)
 SPLAT_DEFINE_PS_OP(SplatPsAdd, 1, 1, A0 + B0, A1 + B1)
-SPLAT_DEFINE_PS_OP(SplatPsMul, 1, 1, A0 * C0, A1 * C1)
+SPLAT_DEFINE_PS_OP(SplatPsMul, 1, 1, A0* C0, A1* C1)
 SPLAT_DEFINE_PS_OP(SplatPsMsub, 1, 1, fma(A0, C0, -B0), fma(A1, C1, -B1))
 SPLAT_DEFINE_PS_OP(SplatPsMadd, 1, 1, fma(A0, C0, B0), fma(A1, C1, B1))
 #undef SPLAT_DEFINE_PS_OP

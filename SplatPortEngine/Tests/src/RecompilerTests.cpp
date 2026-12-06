@@ -108,7 +108,8 @@ TEST_CASE("CppEmitter emits C11 shards, data, register, and archives stale cpp f
     // psq_l f1, 0(r3), 0, 2 (0xE0230000) + ps_add f2, f1, f1 (0x1041082A) + fctiwz + call leaf + undefined
     MainBlk.Append(Ir::IrInstr(Ir::Opcode::PairedSingle, std::nullopt, {Ir::Imm(0xE0230000u)}, 0x02002000u));
     MainBlk.Append(Ir::IrInstr(Ir::Opcode::PairedSingle, std::nullopt, {Ir::Imm(0x1041082Au)}, 0x02002004u));
-    MainBlk.Append(Ir::IrInstr(Ir::Opcode::FCvtToIntZero, FTemp, {Ir::Reg(Ir::VReg::Fpr(2)), Ir::Imm(1u)}, 0x02002008u));
+    MainBlk.Append(
+        Ir::IrInstr(Ir::Opcode::FCvtToIntZero, FTemp, {Ir::Reg(Ir::VReg::Fpr(2)), Ir::Imm(1u)}, 0x02002008u));
     MainBlk.Append(Ir::IrInstr(Ir::Opcode::Call, std::nullopt, {Ir::Imm(0x02001000u)}, 0x0200200Cu));
     MainBlk.Append(Ir::IrInstr(Ir::Opcode::Undefined, std::nullopt, {}, 0x02002010u));
     MainBlk.Append(Ir::IrInstr(Ir::Opcode::Return, std::nullopt, {}, 0x02002014u));

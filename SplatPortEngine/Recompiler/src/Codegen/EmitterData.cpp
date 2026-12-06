@@ -50,7 +50,8 @@ void CppEmitter::EmitData(std::ostream& Out) {
         Out << "#include <cstring>\n"
             << "extern \"C\" void " << Ir.Name << "_data_init(uint8_t* Arena) {\n";
         for (const auto& [DName, Addr] : Sections) {
-            Out << "    std::memcpy(Arena + 0x" << std::hex << Addr << "u, " << DName << ", sizeof(" << DName << "));\n";
+            Out << "    std::memcpy(Arena + 0x" << std::hex << Addr << "u, " << DName << ", sizeof(" << DName
+                << "));\n";
         }
     }
     Out << "}\n";

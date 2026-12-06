@@ -4,7 +4,8 @@
 #include <stdint.h>
 #include <string.h>
 
-SPLAT_GUEST_BODY uint32_t SplatTestC11Helper(CPUState* SPLAT_RESTRICT Cpu, uint8_t* SPLAT_RESTRICT Mem, int UnreachableFlag) {
+SPLAT_GUEST_BODY uint32_t SplatTestC11Helper(CPUState* SPLAT_RESTRICT Cpu, uint8_t* SPLAT_RESTRICT Mem,
+                                             int UnreachableFlag) {
     if (UnreachableFlag) {
         SPLAT_UNREACHABLE();
     }

@@ -168,8 +168,7 @@ bool CppEmitter::Emit(const std::filesystem::path& OutDir) {
     {
         const auto Path = OutDir / (Ir.Name + "_register" + Ext);
         std::ostringstream Out;
-        Out << Detail::GeneratedBanner << "\n#include <" << Config.RuntimeHeader << ">\n#include \"" << Hdr
-            << "\"\n\n";
+        Out << Detail::GeneratedBanner << "\n#include <" << Config.RuntimeHeader << ">\n#include \"" << Hdr << "\"\n\n";
         if (Config.EmitC)
             Out << "void " << Ir.Name << "_game_register(CPUState* Cpu) {\n";
         else

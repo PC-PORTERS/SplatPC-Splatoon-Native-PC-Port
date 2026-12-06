@@ -163,8 +163,8 @@ void Stwcx(CPUState* Cpu, uint32_t Addr, uint32_t Value) {
 extern "C" {
 
 void SplatLogOobRead(uint32_t Width, uint32_t Addr) {
-    SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Info, "runtime", "OOB read%u addr=0x%08X",
-                                     Width, Addr);
+    SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Info, "runtime", "OOB read%u addr=0x%08X", Width,
+                                     Addr);
 }
 
 bool SplatOverlayAccessible(const uint8_t* Mem) {

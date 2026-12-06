@@ -46,8 +46,12 @@ void CppEmitter::EmitInstr(const IrInstr& Instr, std::ostream& Out, int Indent) 
 
     case Opcode::Add: EMIT(Dst << " = " << Op(0) << " + " << Op(1) << ";"); return;
     case Opcode::Sub: EMIT(Dst << " = " << Op(0) << " - " << Op(1) << ";"); return;
-    case Opcode::AddCarryIn: EMIT(Dst << " = " << Rt << "AddCi32(" << Op(0) << ", " << Op(1) << ", " << Op(2) << ");"); return;
-    case Opcode::CarryFromAdd: EMIT(Dst << " = " << Rt << "CarryOut32(" << Op(0) << ", " << Op(1) << ", " << Op(2) << ");"); return;
+    case Opcode::AddCarryIn:
+        EMIT(Dst << " = " << Rt << "AddCi32(" << Op(0) << ", " << Op(1) << ", " << Op(2) << ");");
+        return;
+    case Opcode::CarryFromAdd:
+        EMIT(Dst << " = " << Rt << "CarryOut32(" << Op(0) << ", " << Op(1) << ", " << Op(2) << ");");
+        return;
     case Opcode::SarResult: EMIT(Dst << " = " << Rt << "SrawResult(" << Op(0) << ", " << Op(1) << ");"); return;
     case Opcode::SarCarryOut: EMIT(Dst << " = " << Rt << "SrawCarry(" << Op(0) << ", " << Op(1) << ");"); return;
     case Opcode::Mul: EMIT(Dst << " = (uint32_t)((int32_t)" << Op(0) << " * (int32_t)" << Op(1) << ");"); return;
@@ -85,7 +89,9 @@ void CppEmitter::EmitInstr(const IrInstr& Instr, std::ostream& Out, int Indent) 
     case Opcode::Load8: EMIT(Dst << " = " << Rt << "Read8(Mem, " << Op(0) << ");"); return;
     case Opcode::Load8S: EMIT(Dst << " = (uint32_t)(int32_t)(int8_t)" << Rt << "Read8(Mem, " << Op(0) << ");"); return;
     case Opcode::Load16: EMIT(Dst << " = " << Rt << "Read16(Mem, " << Op(0) << ");"); return;
-    case Opcode::Load16S: EMIT(Dst << " = (uint32_t)(int32_t)(int16_t)" << Rt << "Read16(Mem, " << Op(0) << ");"); return;
+    case Opcode::Load16S:
+        EMIT(Dst << " = (uint32_t)(int32_t)(int16_t)" << Rt << "Read16(Mem, " << Op(0) << ");");
+        return;
     case Opcode::Load32: EMIT(Dst << " = " << Rt << "Read32(Mem, " << Op(0) << ");"); return;
     case Opcode::LoadReserve32: EMIT(Dst << " = " << Rt << "LwarxMem(Cpu, Mem, " << Op(0) << ");"); return;
     case Opcode::Load64: EMIT(Dst << " = " << Rt << "Read64(Mem, " << Op(0) << ");"); return;
@@ -103,7 +109,9 @@ void CppEmitter::EmitInstr(const IrInstr& Instr, std::ostream& Out, int Indent) 
     case Opcode::Store16Reversed: EMIT(Rt << "Write16Rev(Mem, " << Op(1) << ", (uint16_t)" << Op(0) << ");"); return;
     case Opcode::Store32Reversed: EMIT(Rt << "Write32Rev(Mem, " << Op(1) << ", " << Op(0) << ");"); return;
     case Opcode::Zero32Bytes: EMIT(Rt << "Zero32(Mem, " << Op(0) << ");"); return;
-    case Opcode::StoreFloatInteger32: EMIT(Rt << "Write32(Mem, " << Op(1) << ", " << Rt << "FprLowWord(" << Op(0) << "));"); return;
+    case Opcode::StoreFloatInteger32:
+        EMIT(Rt << "Write32(Mem, " << Op(1) << ", " << Rt << "FprLowWord(" << Op(0) << "));");
+        return;
     case Opcode::PairedSingle: {
         const uint32_t W = static_cast<uint32_t>(ImmVal(0));
         char Word[16];
@@ -176,10 +184,18 @@ void CppEmitter::EmitInstr(const IrInstr& Instr, std::ostream& Out, int Indent) 
     case Opcode::FAbs: EMIT(Dst << " = " << MathNs << "fabs(" << Op(0) << ");"); return;
     case Opcode::FSqrt: EMIT(Dst << " = " << MathNs << "sqrt(" << Op(0) << ");"); return;
     case Opcode::FRound: EMIT(Dst << " = " << Rt << "FRound(" << Op(0) << ");"); return;
-    case Opcode::FMadd: EMIT(Dst << " = " << MathNs << "fma(" << Op(0) << ", " << Op(1) << ", " << Op(2) << ");"); return;
-    case Opcode::FMsub: EMIT(Dst << " = " << MathNs << "fma(" << Op(0) << ", " << Op(1) << ", -(" << Op(2) << "));"); return;
-    case Opcode::FNmadd: EMIT(Dst << " = -" << MathNs << "fma(" << Op(0) << ", " << Op(1) << ", " << Op(2) << ");"); return;
-    case Opcode::FNmsub: EMIT(Dst << " = -" << MathNs << "fma(" << Op(0) << ", " << Op(1) << ", -(" << Op(2) << "));"); return;
+    case Opcode::FMadd:
+        EMIT(Dst << " = " << MathNs << "fma(" << Op(0) << ", " << Op(1) << ", " << Op(2) << ");");
+        return;
+    case Opcode::FMsub:
+        EMIT(Dst << " = " << MathNs << "fma(" << Op(0) << ", " << Op(1) << ", -(" << Op(2) << "));");
+        return;
+    case Opcode::FNmadd:
+        EMIT(Dst << " = -" << MathNs << "fma(" << Op(0) << ", " << Op(1) << ", " << Op(2) << ");");
+        return;
+    case Opcode::FNmsub:
+        EMIT(Dst << " = -" << MathNs << "fma(" << Op(0) << ", " << Op(1) << ", -(" << Op(2) << "));");
+        return;
     case Opcode::FCvtToInt: EMIT(Dst << " = (uint32_t)(int32_t)" << Op(0) << ";"); return;
     case Opcode::FCvtToIntZero:
         if (Config.EmitC)
