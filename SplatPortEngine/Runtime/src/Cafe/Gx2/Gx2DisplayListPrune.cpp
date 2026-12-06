@@ -76,11 +76,13 @@ static uint64_t ArchiveEntryPayload(const RecordingEntry& R, bool StillAtOrigin)
     return NotArchivedOffset();
 }
 
-static bool ResolveOriginAddressLocked(DisplayListStoreState& S, uint8_t* Mem, uint32_t Id, RecordingEntry& R) {
+static bool ResolveOriginAddressLocked(DisplayListStoreState& S, uint8_t* Mem, uint32_t Id, RecordingEntry& R,
+                                       uint32_t PendingBuffer) {
     if (!(R.Flags & RecordingEntry::FlagTagged)) return false;
-    if (IsTagMatchAtOrigin(Mem, R.Buffer, Id)) return true;
+    if (R.Buffer && R.Buffer != PendingBuffer && IsTagMatchAtOrigin(Mem, R.Buffer, Id)) return true;
     const uint32_t ExecAddr = R.Baked ? R.Baked->LastExecAddr.load(std::memory_order_relaxed) : 0u;
-    if (!ExecAddr || ExecAddr == R.Buffer || !IsTagMatchAtOrigin(Mem, ExecAddr, Id)) return false;
+    if (!ExecAddr || ExecAddr == PendingBuffer || ExecAddr == R.Buffer || !IsTagMatchAtOrigin(Mem, ExecAddr, Id))
+        return false;
     ClearBufferMappingLocked(S, Id, R.Buffer);
     R.Buffer = ExecAddr;
     S.ListByBuffer[ExecAddr] = Id;
@@ -88,11 +90,12 @@ static bool ResolveOriginAddressLocked(DisplayListStoreState& S, uint8_t* Mem, u
     return true;
 }
 
-void PruneResidentLocked(DisplayListStoreState& S, uint8_t* Mem) {
+void PruneResidentLocked(DisplayListStoreState& S, uint8_t* Mem, uint32_t ExcludeId, uint32_t PendingBuffer) {
     const size_t Budget = std::min<size_t>(S.ResidentLru.size(), 1024u);
     size_t Checked = 0u;
     while ((S.ResidentLru.size() > S.MaxResidentEntries || S.TotalResidentBytes > S.MaxResidentBytes) &&
            Checked < Budget && !S.ResidentLru.empty()) {
+        if (S.ResidentLru.front() == ExcludeId) break;
         const uint32_t OldId = S.ResidentLru.front();
         S.ResidentLru.pop_front();
         ++Checked;
@@ -104,7 +107,7 @@ void PruneResidentLocked(DisplayListStoreState& S, uint8_t* Mem) {
             continue;
         }
         const bool IsTagged = (R->Flags & RecordingEntry::FlagTagged) != 0u;
-        const bool StillAtOrigin = ResolveOriginAddressLocked(S, Mem, OldId, *R);
+        const bool StillAtOrigin = ResolveOriginAddressLocked(S, Mem, OldId, *R, PendingBuffer);
         if (!StillAtOrigin) {
             if (IsTagged) {
                 // Copied display lists reuse staging buffers; archive into bounded cold storage.
@@ -148,7 +151,7 @@ void PruneResidentLocked(DisplayListStoreState& S, uint8_t* Mem) {
             continue;
         }
         R->Flags &= ~RecordingEntry::FlagInBakedLru;
-        const bool StillAtOrigin = ResolveOriginAddressLocked(S, Mem, OldId, *R);
+        const bool StillAtOrigin = ResolveOriginAddressLocked(S, Mem, OldId, *R, PendingBuffer);
         const bool WasTouched =
             R->Touched.Load() || (R->Baked && R->Baked->Touched.load(std::memory_order_relaxed) != 0u);
         if (StillAtOrigin && WasTouched) {

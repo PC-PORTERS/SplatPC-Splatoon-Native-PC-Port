@@ -71,7 +71,9 @@ template <typename T> bool ReadVec(std::FILE* File, uint32_t Count, std::vector<
 
 template <class WriteBodyFn>
 uint64_t WritePayload(bool IsBaked, ArchiveKind Kind, uint64_t EstBytes, WriteBodyFn&& WriteBody) {
-    if (Kind != ArchiveKind::Static && EstBytes > RollingMaxEntryBytes) return NotArchivedOffset();
+    if ((Kind == ArchiveKind::Dynamic || Kind == ArchiveKind::Transient) && EstBytes > RollingMaxEntryBytes) {
+        return NotArchivedOffset();
+    }
     auto& T = TierByKind(Kind);
     std::lock_guard Guard(T.Mutex);
     if (EstBytes > T.MaxGenBytes) return NotArchivedOffset();

@@ -112,8 +112,8 @@ TEST_CASE("TLS Baked cache hits preserve StillAtOrigin lists and PinnedOrigin su
     using namespace Runtime::Cafe::Gx2Detail;
 
     ResetDisplayListStoreForTest();
-    SetDisplayListLimitsForTest(4u, 8192u);
-    SetArchiveGenerationLimitForTest(2048u);
+    SetDisplayListLimitsForTest(4u, 64u << 10);
+    SetArchiveGenerationLimitForTest(65536u);
 
     std::vector<uint8_t> Mem(0x80000u, 0u);
     auto TagAt = [&](uint32_t Addr, uint32_t Id) {
@@ -128,9 +128,9 @@ TEST_CASE("TLS Baked cache hits preserve StillAtOrigin lists and PinnedOrigin su
     const uint32_t HotId = PublishRecording(Mem.data(), 0x1000u, true, false, 0u, 0ull, {}, HotBaked);
     TagAt(0x1000u, HotId);
 
-    // Cold StillAtOrigin entry left untouched after initial build -> evicted to PinnedOrigin tier.
+    // Cold StillAtOrigin entry (~15 KB) left untouched -> evicted to PinnedOrigin once Snap + St push > 64 KB.
     auto ColdBaked = std::make_shared<BakedList>();
-    for (uint32_t K = 0u; K < 24u; ++K) ColdBaked->Ops.push_back(BakedOp{BakedOpKind::SetShader, 1u, 0u, 0xB000u + K});
+    for (uint32_t K = 0u; K < 450u; ++K) ColdBaked->Ops.push_back(BakedOp{BakedOpKind::SetShader, 1u, 0u, 0xB000u + K});
     const uint32_t ColdId = PublishRecording(Mem.data(), 0x2000u, true, false, 0u, 0ull, {}, ColdBaked);
     TagAt(0x2000u, ColdId);
 
@@ -154,13 +154,13 @@ TEST_CASE("TLS Baked cache hits preserve StillAtOrigin lists and PinnedOrigin su
         SnapBaked->Ops.push_back(BakedOp{BakedOpKind::Descriptor, 0u, 0u, 0u});
         const uint32_t SnapId = PublishRecording(Mem.data(), 0x4000u, true, false, 0u, 0ull, {}, SnapBaked);
         TagAt(0x4000u, SnapId);
+        REQUIRE(FindBakedListFast(Mem.data(), 0x1000u, 32u, Keep) == HotBaked.get());
+        REQUIRE(FindBakedListFast(Mem.data(), CopiedAddr, 32u, Keep) == CopiedBaked.get());
 
         auto StaticBaked = std::make_shared<BakedList>();
-        for (uint32_t K = 0u; K < 20u; ++K) StaticBaked->Ops.push_back(BakedOp{BakedOpKind::SetShader, 0u, 0u, K + I});
+        for (uint32_t K = 0u; K < 450u; ++K) StaticBaked->Ops.push_back(BakedOp{BakedOpKind::SetShader, 0u, 0u, K + I});
         const uint32_t StId = PublishRecording(Mem.data(), 0x5000u, true, false, 0u, 0ull, {}, StaticBaked);
         TagAt(0x5000u, StId);
-
-        // Repeatedly execute HotId via TLS TaggedCache so Clock must preserve it in RAM.
         REQUIRE(FindBakedListFast(Mem.data(), 0x1000u, 32u, Keep) == HotBaked.get());
         REQUIRE(FindBakedListFast(Mem.data(), CopiedAddr, 32u, Keep) == CopiedBaked.get());
     }
@@ -172,7 +172,7 @@ TEST_CASE("TLS Baked cache hits preserve StillAtOrigin lists and PinnedOrigin su
     REQUIRE(FindBakedListFast(Mem.data(), CopiedAddr, 32u, Keep) == CopiedBaked.get());
     REQUIRE(FindRecordedList(Mem.data(), 0x2000u, 32u, DummyCmds, OutBaked));
     REQUIRE(OutBaked != nullptr);
-    REQUIRE(OutBaked->Ops.size() == 24u);
+    REQUIRE(OutBaked->Ops.size() == 450u);
     REQUIRE(OutBaked->Ops[0].Arg0 == 0xB000u);
 
     ResetDisplayListStoreForTest();

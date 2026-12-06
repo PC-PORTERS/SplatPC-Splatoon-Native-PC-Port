@@ -102,7 +102,8 @@ void ReleaseEntryPayloadsLocked(DisplayListStoreState& S, uint32_t Id, Recording
 void ClearBufferMappingLocked(DisplayListStoreState& S, uint32_t Id, uint32_t Buffer);
 bool IsTagMatchAtOrigin(uint8_t* Mem, uint32_t Buffer, uint32_t Id);
 void ReclaimDeadChunksLocked(DisplayListStoreState& S, uint8_t* Mem);
-void PruneResidentLocked(DisplayListStoreState& S, uint8_t* Mem);
+void PruneResidentLocked(DisplayListStoreState& S, uint8_t* Mem, uint32_t ExcludeId = UINT32_MAX,
+                         uint32_t PendingBuffer = 0u);
 void ClearAllRecordingsLocked(DisplayListStoreState& S);
 
 } // namespace SplatPortEngine::Runtime::Cafe::Gx2Detail

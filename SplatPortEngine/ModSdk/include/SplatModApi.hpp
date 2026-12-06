@@ -86,7 +86,7 @@ typedef struct SplatModUi {
     void (*set_clipboard_text)(void* user, const char* text);
 } SplatModUi;
 
-// Vulkan context & draw hooks exposed to rendering mods (e.g. AtmosphereMod).
+// Vulkan context & draw hooks exposed to rendering mods.
 typedef struct SplatModVulkanContext {
     void* instance;        // VkInstance
     void* physical_device; // VkPhysicalDevice

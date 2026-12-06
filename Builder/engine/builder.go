@@ -390,7 +390,7 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 		_ = os.MkdirAll(filepath.Join(cfg.OutputDir, "texture-dump"), 0755)
 	}
 
-	// Write settings.ini and mods/AtmosphereMod.ini
+	// Write settings.ini
 	log("Writing custom settings (player nickname: %s)...", cfg.PlayerName)
 	if cfg.EnableOnline && strings.TrimSpace(cfg.OnlineServer) != "" {
 		log("Online multiplayer configured: server %s (pseudo: '%s')", strings.TrimSpace(cfg.OnlineServer), cfg.PlayerName)
@@ -398,9 +398,8 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 	if err := settings.WriteSettingsIni(cfg, cfg.OutputDir); err != nil {
 		log("Warning: Failed to write settings.ini: %v", err)
 	}
-	if err := settings.WriteAtmosphereIni(cfg, cfg.OutputDir); err != nil {
-		log("Warning: Failed to write mods/AtmosphereMod.ini: %v", err)
-	}
+	// Remove the legacy AtmosphereMod.ini left by older builds (mod moved out of tree).
+	_ = os.Remove(filepath.Join(cfg.OutputDir, "mods", "AtmosphereMod.ini"))
 	// Remove legacy launcher scripts if present from earlier builds
 	_ = os.Remove(filepath.Join(cfg.OutputDir, "Splatoon.sh"))
 	_ = os.Remove(filepath.Join(cfg.OutputDir, "Launch_Splatoon.bat"))
@@ -623,10 +622,12 @@ func copyBuiltMods(srcDir, dstDir string, log logFunc) error {
 	}
 	updated := 0
 	unchanged := 0
+	built := make(map[string]bool)
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), modExt) {
 			continue
 		}
+		built[entry.Name()] = true
 		src := filepath.Join(searchDir, entry.Name())
 		dst := filepath.Join(dstDir, entry.Name())
 		copied, err := copyFileIfDifferent(src, dst)
@@ -640,8 +641,25 @@ func copyBuiltMods(srcDir, dstDir string, log logFunc) error {
 			unchanged++
 		}
 	}
+	// Remove stale mods deleted from the build (e.g. AtmosphereMod,
+	// CinemaCameraMod, IdleLookAroundMod moved out of tree) so old
+	// binaries do not linger in the game folder.
+	removed := 0
+	if dstEntries, err := os.ReadDir(dstDir); err == nil {
+		for _, entry := range dstEntries {
+			if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), modExt) {
+				continue
+			}
+			if !built[entry.Name()] {
+				if err := os.Remove(filepath.Join(dstDir, entry.Name())); err == nil {
+					removed++
+				}
+			}
+		}
+	}
+	_ = os.Remove(filepath.Join(dstDir, "AtmosphereMod.ini"))
 	if log != nil {
-		log("Packaged %d native mod(s) (%d updated, %d unchanged) into %s.", updated+unchanged, updated, unchanged, dstDir)
+		log("Packaged %d native mod(s) (%d updated, %d unchanged, %d removed) into %s.", updated+unchanged, updated, unchanged, removed, dstDir)
 	}
 	return nil
 }

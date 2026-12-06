@@ -86,7 +86,7 @@ bool FindRecordedList(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedComm
         if (E->Baked) MarkBakedTouched(*E->Baked, HasTag ? ListAddr : 0u);
         UpdateEntryBytesLocked(S, *E);
         S.ResidentLru.push_back(Id);
-        PruneResidentLocked(S, Mem);
+        PruneResidentLocked(S, Mem, Id);
         E = S.Recordings.Find(Id);
         if (!E || (!E->Commands && !E->Baked)) return false;
     }
@@ -220,7 +220,7 @@ uint32_t PublishRecording(uint8_t* Mem, uint32_t Buffer, bool Tagged, bool Reuse
             S.EmptyListId = Id;
         } else {
             S.ResidentLru.push_back(Id);
-            PruneResidentLocked(S, Mem);
+            PruneResidentLocked(S, Mem, Id, Tagged ? Buffer : 0u);
         }
     }
     S.ListByBuffer[Buffer] = Id;
