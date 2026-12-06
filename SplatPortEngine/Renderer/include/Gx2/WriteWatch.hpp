@@ -45,12 +45,16 @@ using WriteObserverInstallerFn = void (*)(uint8_t* Mem, void (*Callback)(uint32_
 void SetWriteWatchHooks(WriteReplayCheckFn ReplayCheck, WriteObserverInstallerFn ObserverInstaller);
 namespace Detail {
 extern std::atomic<bool> GuestWriteActive;
+extern std::atomic<uint64_t> GlobalGuestWriteSeq;
 } // namespace Detail
 
 void NotifyGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept;
 void EnableGuestWriteTracking(bool Enabled = true) noexcept;
 inline bool GuestWriteTrackingEnabled() noexcept {
     return Detail::GuestWriteActive.load(std::memory_order_relaxed);
+}
+inline uint64_t GuestWriteSequence() noexcept {
+    return Detail::GlobalGuestWriteSeq.load(std::memory_order_acquire);
 }
 uint64_t GuestWriteGeneration(uint32_t Addr, uint32_t Size) noexcept;
 

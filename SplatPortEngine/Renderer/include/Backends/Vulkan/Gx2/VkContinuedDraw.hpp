@@ -41,7 +41,7 @@ struct ContinuedDrawState {
 
     [[nodiscard]] bool MatchesAttachmentMeta(const RenderState& S, const Program* P, VkPrimitiveTopology Top,
                                              bool SoOnly) const {
-        return Valid && Prog == P && Topology == Top && RegGen == S.RegGeneration && TargetMasks == S.TargetMasks &&
+        return Valid && Prog == P && Topology == Top && RegGen == S.PipelineRegGen && TargetMasks == S.TargetMasks &&
                Colors == S.Framebuffer.Colors && Depth == S.Framebuffer.Depth && !StreamoutOnly && !SoOnly;
     }
 
@@ -69,7 +69,7 @@ struct ContinuedDrawState {
         Prog = P;
         Mem = MemPtr;
         Topology = Top;
-        RegGen = S.RegGeneration;
+        RegGen = S.PipelineRegGen;
         Serial = RecSerial;
         DynEpoch = Epoch;
         ImgWriteGen = ImgGen;

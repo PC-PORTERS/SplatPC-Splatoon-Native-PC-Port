@@ -24,17 +24,12 @@ void ResetDrawSubmitCounter();
 
 struct PipelineReqTemplate {
     Program* Prog{nullptr};
-    uint32_t FboId{0};
-    uint32_t DepthId{0};
-    uint32_t TargetMasks{0};
-    std::array<uint32_t, 8> ColorIds{};
-    uint8_t BlendMask{0};
-    bool Stencil{false};
-    std::array<TargetBlendState, 8> TargetBlends{};
-    std::array<uint8_t, 8> ColorMasks{};
+    uint64_t FramebufferGen{UINT64_MAX};
+    uint64_t PipelineRegGen{UINT64_MAX};
     std::array<VkFormat, 8> Colors{};
     std::array<VkPipelineColorBlendAttachmentState, 8> BlendStates{};
     VkFormat Depth{VK_FORMAT_UNDEFINED};
+    bool Stencil{false};
     uint32_t UintMask{0};
     uint32_t SintMask{0};
 };
@@ -84,19 +79,7 @@ void ResolveDrawAttachments(Program& Prog, std::array<VkFormat, 8>& OutColors,
                             bool& OutStencil, uint32_t& OutUintMask, uint32_t& OutSintMask) {
     const auto& S = State();
     auto& Tpl = AttachmentDetail::ReqTpl;
-    const uint32_t DepthId = S.Framebuffer.Depth ? S.Framebuffer.Depth->Id : 0u;
-    const VkFormat DepthFmt = S.Framebuffer.Depth ? S.Framebuffer.Depth->Format : VK_FORMAT_UNDEFINED;
-    const bool Stencil = S.Framebuffer.Depth && S.Framebuffer.Depth->Stencil;
-    std::array<uint32_t, 8> ColorIds{};
-    for (unsigned I = 0u; I < 8u; ++I) {
-        if (S.Framebuffer.Colors[I]) ColorIds[I] = S.Framebuffer.Colors[I]->Id;
-    }
-    const bool Match = Tpl.Prog == &Prog && Tpl.FboId == S.CurrentFboId && Tpl.DepthId == DepthId &&
-                       Tpl.Depth == DepthFmt && Tpl.Stencil == Stencil && Tpl.TargetMasks == S.TargetMasks &&
-                       Tpl.ColorIds == ColorIds && Tpl.BlendMask == S.Raster.BlendMask &&
-                       Tpl.ColorMasks == S.Raster.ColorMask &&
-                       (!S.Raster.BlendMask || Tpl.TargetBlends == S.Raster.TargetBlends);
-    if (Match) {
+    if (Tpl.Prog == &Prog && Tpl.FramebufferGen == S.FramebufferGen && Tpl.PipelineRegGen == S.PipelineRegGen) {
         OutColors = Tpl.Colors;
         OutBlend = Tpl.BlendStates;
         OutDepth = Tpl.Depth;
@@ -105,6 +88,8 @@ void ResolveDrawAttachments(Program& Prog, std::array<VkFormat, 8>& OutColors,
         OutSintMask = Tpl.SintMask;
         return;
     }
+    const VkFormat DepthFmt = S.Framebuffer.Depth ? S.Framebuffer.Depth->Format : VK_FORMAT_UNDEFINED;
+    const bool Stencil = S.Framebuffer.Depth && S.Framebuffer.Depth->Stencil;
     OutUintMask = OutSintMask = 0u;
     OutColors.fill(VK_FORMAT_UNDEFINED);
     OutBlend = {};
@@ -139,20 +124,7 @@ void ResolveDrawAttachments(Program& Prog, std::array<VkFormat, 8>& OutColors,
     }
     OutDepth = DepthFmt;
     OutStencil = Stencil;
-    Tpl = {&Prog,
-           S.CurrentFboId,
-           DepthId,
-           S.TargetMasks,
-           ColorIds,
-           S.Raster.BlendMask,
-           Stencil,
-           S.Raster.TargetBlends,
-           S.Raster.ColorMask,
-           OutColors,
-           OutBlend,
-           DepthFmt,
-           OutUintMask,
-           OutSintMask};
+    Tpl = {&Prog, S.FramebufferGen, S.PipelineRegGen, OutColors, OutBlend, DepthFmt, Stencil, OutUintMask, OutSintMask};
 }
 } // namespace Internal
 

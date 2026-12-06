@@ -153,6 +153,7 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
     }
 
     if (ImgPtr && Upload) {
+        ++S.TextureGen[Slot < 32u ? 1u : 0u];
         ++Internal::Counters().TextureUploads;
         Entry.ImageAddr = ImgPtr;
         Entry.ImageSize = ImgSz;

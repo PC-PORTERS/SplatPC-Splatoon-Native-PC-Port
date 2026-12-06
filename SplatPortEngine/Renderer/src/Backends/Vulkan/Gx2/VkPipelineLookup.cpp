@@ -124,8 +124,7 @@ VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::a
     auto MatchesMru = [&](const PipelineLookupDetail::PipelineReqMru& M) {
         if (M.Epoch != PipelineLookupDetail::LookupEpoch || M.Pipe == VK_NULL_HANDLE || M.Prog != &Prog ||
             M.Topology != Topology || M.Depth != Depth || M.Stencil != Stencil || M.Xfb != Xfb ||
-            M.PsUintMask != PsUintMask || M.PsSintMask != PsSintMask || M.Sw.Discard != Sw.Discard ||
-            M.Sw.HalfZ != Sw.HalfZ || M.Sw.ZClip != Sw.ZClip || M.Sw.LogicOp != Sw.LogicOp ||
+            M.PsUintMask != PsUintMask || M.PsSintMask != PsSintMask || std::memcmp(&M.Sw, &Sw, sizeof(Sw)) != 0 ||
             M.InputCount != ClampedInputs || M.Colors != Colors) {
             return false;
         }

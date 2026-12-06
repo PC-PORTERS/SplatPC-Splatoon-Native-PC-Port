@@ -15,6 +15,7 @@ WriteObserverInstallerFn ObserverInstallerHook{nullptr};
 
 std::atomic<bool> GuestWriteActive{false};
 std::atomic<uint64_t> GlobalGuestWriteEpoch{0};
+std::atomic<uint64_t> GlobalGuestWriteSeq{0};
 std::atomic<uint32_t> NextGuestWriterTag{1};
 std::array<std::atomic<uint64_t>, 65536> PageGuestWriteSeq{};
 
@@ -35,6 +36,7 @@ bool WriteWatchReuseEnabled() {
 
 void RecordGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept {
     if (!Size) return;
+    GlobalGuestWriteSeq.fetch_add(1u, std::memory_order_release);
     if (Size >= 0x40000000u) {
         GlobalGuestWriteEpoch.fetch_add(1u, std::memory_order_release);
         return;

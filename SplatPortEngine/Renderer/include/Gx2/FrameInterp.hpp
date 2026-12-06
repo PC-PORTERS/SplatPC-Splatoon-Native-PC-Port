@@ -17,8 +17,12 @@ bool IsPlazaMode();
 void NoteFrameDraw();
 void SetQueryPollHook(void (*PollCompleted)());
 
-bool IsCapturing();
-bool IsReplaying();
+inline bool IsCapturing() {
+    return false;
+}
+inline bool IsReplaying() {
+    return false;
+}
 void KeepWork(std::unique_ptr<AsyncWork> Work);
 void BeginDrawUnit(uint64_t Key, bool Transparent = false);
 bool IsReplayDrawKnown();

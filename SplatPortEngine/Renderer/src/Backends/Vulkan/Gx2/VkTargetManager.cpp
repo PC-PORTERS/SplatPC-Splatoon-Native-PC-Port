@@ -11,6 +11,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 void BindTargetFramebuffer() {
     auto& S = State();
+    ++S.FramebufferGen;
     ++Counters().FramebufferBinds;
     if (!S.TargetMasks && S.DepthTargetPtr) {
         FramebufferState Fb{};
@@ -73,6 +74,7 @@ void SetTargetChannelMasks(uint32_t Masks) {
     S.TargetMasks = Masks;
     Internal::ApplyChannelMasks();
     Internal::BindTargetFramebuffer();
+    ++S.PipelineRegGen;
     ++S.UniformGeneration[0];
     ++S.UniformGeneration[1];
 }

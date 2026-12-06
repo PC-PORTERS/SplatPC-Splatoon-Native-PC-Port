@@ -1,10 +1,12 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/FrameInterp.hpp"
 #include "Gx2/Perf.hpp"
+#include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkStageDescriptorCache.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
@@ -46,12 +48,55 @@ static bool BuildStageUniforms(uint8_t* Mem, RenderState& S, Program& Prog, unsi
     const auto& Info = Prog.Info[Stage];
     const auto& Vk = Info.Vk;
     const bool InterpActive = FrameInterp::IsReplaying() || FrameInterp::IsCapturing();
+    const bool PendingSo = HasPendingStreamouts();
+    const bool GpuSo = HasGpuStreamouts();
+    const uint64_t Serial = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
+    const bool NeedBanks = (Prog.LiveBanks[Stage] != 0u);
+    const bool NeedUfVars = (Vk.UniformVarsBinding >= 0);
+    const bool NeedTexScale = NeedUfVars && (Prog.TexScaleMask[Stage] != 0u);
+    const uint64_t BatchId = NeedBanks ? ::SplatPortEngine::Renderer::Gx2::WriteWatchBatchId() : 0u;
+    const uint64_t WriteSeq = NeedBanks ? ::SplatPortEngine::Renderer::Gx2::GuestWriteSequence() : 0u;
+
+    auto& Cache = Prog.StageUniformCache[Stage];
+    if (Cache.Valid && Cache.Mem == Mem && Cache.Serial == Serial && !PendingSo && !GpuSo && !InterpActive) {
+        const bool BanksOk =
+            !NeedBanks ||
+            (BatchId != 0u && BatchId == Cache.BatchId && WriteSeq == Cache.GuestWriteSeq &&
+             S.UniformGeneration[Stage] == Cache.BankUniformGen && S.UboInvalidationGen == Cache.UboInvGen);
+        bool UfOk = true;
+        if (BanksOk && NeedUfVars) {
+            if (Prog.UfFast[Stage].MemRemap < 0) {
+                UfOk = false;
+            } else {
+                const uint64_t GenWant =
+                    (Prog.UfFast[Stage].MemRemap == 0) ? S.UniformRegGen[Stage] : S.UniformGeneration[Stage];
+                UfOk =
+                    (GenWant == Cache.UfGenWant && S.UfRegGeneration == Cache.UfRegGen &&
+                     (Vk.OffsetPointSize < 0 || S.Raster.PointSize == Cache.PointSize) &&
+                     (Vk.OffsetFragCoordScale < 0 || FramebufferCoordinateScale() == Cache.FbScale) &&
+                     (!NeedTexScale ||
+                      (S.TextureGen[Stage] == Cache.TexGen && !S.HasPendingTargetClears &&
+                       S.EffectiveColorRevision() == Cache.ColorRev && S.EffectiveDepthRevision() == Cache.DepthRev &&
+                       ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration() == Cache.ImgWriteGen)));
+            }
+        }
+        if (BanksOk && UfOk) {
+            for (uint32_t I = 0u; I < Cache.Count; ++I) {
+                const auto& B = Cache.Buffers[I];
+                AppendStageBufferWrite(D, B.Handle, B.Offset, B.Range, B.Binding);
+            }
+            OutUboHash = Cache.UboHash;
+            return true;
+        }
+    }
+
+    const uint32_t BaseBuf = D.BufferCount;
     const auto& CapsLimits = ::SplatPortEngine::Renderer::Vulkan::GetCaps().Limits;
     const VkDeviceSize Align = std::max<VkDeviceSize>(CapsLimits.minUniformBufferOffsetAlignment, 16);
     const VkDeviceSize MaxUboRange = CapsLimits.maxUniformBufferRange;
     uint64_t Hash = uint64_t(Prog.Id) ^ (uint64_t(Stage) << 32);
 
-    if (Vk.UniformVarsBinding >= 0) {
+    if (NeedUfVars) {
         const uint32_t BlockSize = std::max<uint32_t>(Vk.UniformBlockBytes, 16u);
         const ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span =
             BuildAndUploadProgramUfBlock(Mem, Prog, Stage, Align);
@@ -62,6 +107,7 @@ static bool BuildStageUniforms(uint8_t* Mem, RenderState& S, Program& Prog, unsi
             DescriptorDetail::MixHash64(Hash, (Span.Offset << 16) ^ (BlockSize << 5) ^ uint32_t(Vk.UniformVarsBinding));
     }
 
+    bool UsedFallback = false;
     for (uint32_t M = Prog.LiveBanks[Stage]; M != 0u; M &= M - 1u) {
         const unsigned Bank = static_cast<unsigned>(std::countr_zero(M));
         const int GlBind = Info.BufferBindings[Bank];
@@ -72,11 +118,13 @@ static bool BuildStageUniforms(uint8_t* Mem, RenderState& S, Program& Prog, unsi
             const VkDeviceSize Bytes = std::max<VkDeviceSize>(std::max<VkDeviceSize>(Blk.Size, Declared), 16u);
             VkBuffer GpuUboBuf = VK_NULL_HANDLE;
             VkDeviceSize GpuUboOff = 0u;
-            if (!InterpActive && TryResolveGpuStreamoutBuffer(Mem, Blk.Address, Blk.Size, GpuUboBuf, GpuUboOff)) {
+            if (!InterpActive && GpuSo &&
+                TryResolveGpuStreamoutBuffer(Mem, Blk.Address, Blk.Size, GpuUboBuf, GpuUboOff)) {
                 Span = {GpuUboBuf, GpuUboOff, Bytes, nullptr, UINT64_MAX};
                 S.UboBindingPoints[GlBind] = Span;
+                UsedFallback = true;
             } else {
-                if (HasPendingStreamouts()) FlushStreamoutsIfOverlaps(Mem, Blk.Address, Blk.Size);
+                if (PendingSo) FlushStreamoutsIfOverlaps(Mem, Blk.Address, Blk.Size);
                 const uint8_t* Src = nullptr;
                 if (FrameInterp::IsReplaying())
                     Src = FrameInterp::ReplayUniformBank(Stage, Bank, Blk.Size);
@@ -89,6 +137,7 @@ static bool BuildStageUniforms(uint8_t* Mem, RenderState& S, Program& Prog, unsi
         } else if (GlBind >= 0 && GlBind < 48 &&
                    ::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(S.UboBindingPoints[GlBind])) {
             Span = S.UboBindingPoints[GlBind];
+            UsedFallback = true;
         } else {
             const char* Reason = (GlBind < 0 || GlBind >= 48)  ? "bad_bind"
                                  : (!Blk.Address || !Blk.Size) ? "empty_blk"
@@ -96,6 +145,7 @@ static bool BuildStageUniforms(uint8_t* Mem, RenderState& S, Program& Prog, unsi
             ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteZeroUbo(Prog.Id, Stage, Bank, Blk.Address, Blk.Size,
                                                                         Reason);
             Span = DescriptorDetail::GetZeroUbo();
+            UsedFallback = true;
         }
         if (!Span.BufferHandle) return false;
         const VkDeviceSize Range = std::min<VkDeviceSize>(std::max<VkDeviceSize>(Span.Size, 16u), MaxUboRange);
@@ -106,6 +156,37 @@ static bool BuildStageUniforms(uint8_t* Mem, RenderState& S, Program& Prog, unsi
     }
 
     OutUboHash = Hash | 1ull;
+    const uint32_t WrittenBufs = D.BufferCount - BaseBuf;
+    if (!UsedFallback && !PendingSo && !GpuSo && !InterpActive && (!NeedBanks || BatchId != 0u) &&
+        (!NeedUfVars || Prog.UfFast[Stage].MemRemap >= 0) && WrittenBufs <= Cache.Buffers.size()) {
+        Cache.Valid = true;
+        Cache.Mem = Mem;
+        Cache.Serial = Serial;
+        Cache.BatchId = BatchId;
+        Cache.GuestWriteSeq = WriteSeq;
+        Cache.BankUniformGen = S.UniformGeneration[Stage];
+        Cache.UboInvGen = S.UboInvalidationGen;
+        Cache.UfGenWant =
+            NeedUfVars ? ((Prog.UfFast[Stage].MemRemap == 0) ? S.UniformRegGen[Stage] : S.UniformGeneration[Stage])
+                       : 0u;
+        Cache.UfRegGen = S.UfRegGeneration;
+        Cache.TexGen = S.TextureGen[Stage];
+        Cache.ColorRev = NeedTexScale ? S.EffectiveColorRevision() : 0u;
+        Cache.DepthRev = NeedTexScale ? S.EffectiveDepthRevision() : 0u;
+        Cache.ImgWriteGen = NeedTexScale ? ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration() : 0u;
+        Cache.PointSize = S.Raster.PointSize;
+        Cache.FbScale = (NeedUfVars && Vk.OffsetFragCoordScale >= 0) ? FramebufferCoordinateScale()
+                                                                     : std::array<float, 2>{1.0f, 1.0f};
+        Cache.UboHash = OutUboHash;
+        Cache.Count = WrittenBufs;
+        for (uint32_t I = 0u; I < WrittenBufs; ++I) {
+            const uint32_t WIdx = D.WriteCount - WrittenBufs + I;
+            const auto& Buf = D.Buffers[BaseBuf + I];
+            Cache.Buffers[I] = {Buf.buffer, Buf.offset, Buf.range, D.Writes[WIdx].dstBinding};
+        }
+    } else {
+        Cache.Valid = false;
+    }
     return true;
 }
 

@@ -75,6 +75,7 @@ void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count) {
     if (Mask) SetTargetChannelMasks(S.Regs[0xA08Eu]);
     if (Blend) S.Raster.BlendColor = {ReadF(0xA105u), ReadF(0xA106u), ReadF(0xA107u), ReadF(0xA108u)};
     if (BlendCtrlMask || ColorCtrl) {
+        ++S.PipelineRegGen;
         for (unsigned Target = 0u; Target < 8u; ++Target) {
             if (!(BlendCtrlMask & (1u << Target))) continue;
             const uint32_t W = S.Regs[0xA1E0u + Target];
@@ -224,6 +225,7 @@ void SetBlendControl(bool BlendEnable, uint32_t SrcColor, uint32_t DstColor, uin
     auto& S = Internal::State();
     auto& R = S.Raster;
     ++S.RegGeneration;
+    ++S.PipelineRegGen;
     R.Blend = BlendEnable;
     R.BlendMask = BlendEnable ? 1u : 0u;
     S.Regs[0xA202u] = (S.Regs[0xA202u] & ~0xFF00u) | (uint32_t(R.BlendMask) << 8);
@@ -242,6 +244,7 @@ void SetColorWrite(bool Enable) {
     S.Regs[0xA202u] = (S.Regs[0xA202u] & ~(7u << 4)) | (Enable ? 0u : (1u << 4));
     Internal::ApplyChannelMasks();
     ++S.RegGeneration;
+    ++S.PipelineRegGen;
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2

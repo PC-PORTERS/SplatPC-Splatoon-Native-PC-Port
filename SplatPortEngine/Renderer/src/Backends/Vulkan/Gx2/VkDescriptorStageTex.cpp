@@ -30,8 +30,28 @@ void BuildStageTextures(uint8_t* Mem, RenderState& S, Program& Prog, unsigned St
     const auto& Vk = Info.Vk;
     const uint64_t EffColorRev = S.EffectiveColorRevision();
     const uint64_t EffDepthRev = S.EffectiveDepthRevision();
+    const uint64_t ImgWriteGen = ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration();
+    auto& Cache = Prog.StageTexCache[Stage];
+    if (Cache.Valid && Cache.TexGen == S.TextureGen[Stage] && Cache.SamplerGen == S.SamplerGen[Stage] &&
+        Cache.TexInvGen == S.TexInvalidationGen && Cache.ColorRev == EffColorRev && Cache.DepthRev == EffDepthRev &&
+        Cache.ImgWriteGen == ImgWriteGen && !S.HasPendingTargetClears) {
+        for (uint32_t I = 0u; I < Cache.Count; ++I) {
+            const auto& Img = Cache.Images[I];
+            AppendStageImageWrite(D, Img.Sampler, Img.View, Img.Binding);
+            if (Img.ReadImage && D.ReadImageCount < D.ReadImages.size()) {
+                D.ReadImages[D.ReadImageCount] = Img.ReadImage;
+                D.ReadStages[D.ReadImageCount++] = Img.ReadStage;
+            }
+        }
+        OutTexBuildId = Cache.TexBuildId;
+        OutTexWriteHash = Cache.TexWriteHash;
+        return;
+    }
+
     uint64_t ReadHash = 0x517CC1B727220A95ull ^ uint64_t(Stage);
     uint64_t WriteHash = 0x9E3779B97F4A7C15ull ^ (uint64_t(Stage) << 32) ^ Prog.LiveTextures[Stage];
+    bool AllPlainAndOk = !S.HasPendingTargetClears;
+    uint32_t CachedCount = 0u;
 
     for (uint32_t M = Prog.LiveTextures[Stage]; M != 0u; M &= M - 1u) {
         const unsigned T = static_cast<unsigned>(std::countr_zero(M));
@@ -42,6 +62,7 @@ void BuildStageTextures(uint8_t* Mem, RenderState& S, Program& Prog, unsigned St
         if (!Ent || Ent->Verify || !Ent->NoColorAlias || !Ent->NoDepthAlias || Ent->ColorRevision != EffColorRev ||
             Ent->DepthRevision != EffDepthRev) {
             RefreshBoundRenderTexture(Unit, Mem);
+            Ent = S.TextureEntries[Unit];
         }
 
         const uint32_t Dim = Vk.TextureDim[T];
@@ -56,6 +77,7 @@ void BuildStageTextures(uint8_t* Mem, RenderState& S, Program& Prog, unsigned St
         bool Ok = Tex && Tex->ImagePtr && Tex->ImagePtr->Handle && Tex->CompleteStorage;
         if (!Ok) DummyReason = !Tex ? "no_tex" : (!Tex->ImagePtr || !Tex->ImagePtr->Handle) ? "no_img" : "incomplete";
         if (Ok && Shadow && !Tex->Depth) {
+            AllPlainAndOk = false;
             Tex = EnsureShadowDepthCopy(*Tex);
             if (!Tex) {
                 Ok = false;
@@ -65,6 +87,10 @@ void BuildStageTextures(uint8_t* Mem, RenderState& S, Program& Prog, unsigned St
         if (Ok && Integer != Tex->Integer && (Tex->Compressed || !Integer)) {
             Ok = false;
             DummyReason = "int_mismatch";
+        }
+        if (!Ok || !Ent || Ent->Verify || !Ent->NoColorAlias || !Ent->NoDepthAlias ||
+            Ent->ColorRevision != EffColorRev || Ent->DepthRevision != EffDepthRev) {
+            AllPlainAndOk = false;
         }
         if (!Ok) {
             ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDummyTexture(
@@ -76,6 +102,7 @@ void BuildStageTextures(uint8_t* Mem, RenderState& S, Program& Prog, unsigned St
         }
         VkImageView View = FastTextureObjectView(*Tex, Dim ? Dim : 2u, Integer);
         if (!View) {
+            AllPlainAndOk = false;
             ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDummyTexture(
                 Prog.Id, Stage, Unit, Dim, Integer, Shadow, S.BoundTextures[Unit].Address, Tex ? Tex->Gx2Format : 0u,
                 (Tex && Tex->ImagePtr) ? Tex->ImagePtr->Desc.Width : 0u,
@@ -96,17 +123,22 @@ void BuildStageTextures(uint8_t* Mem, RenderState& S, Program& Prog, unsigned St
                 Samp.CachedInteger = IntSamp;
             }
         }
+        ::SplatPortEngine::Renderer::Vulkan::Image* ReadImg = nullptr;
+        VkPipelineStageFlags2 ReadStage = 0u;
         if (Tex && Tex->ImagePtr && Tex->ImagePtr->Handle && D.ReadImageCount < D.ReadImages.size()) {
-            const VkPipelineStageFlags2 ReadStage =
-                (Stage == 0) ? VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-            D.ReadImages[D.ReadImageCount] = Tex->ImagePtr;
+            ReadStage = (Stage == 0) ? VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+            ReadImg = Tex->ImagePtr;
+            D.ReadImages[D.ReadImageCount] = ReadImg;
             D.ReadStages[D.ReadImageCount++] = ReadStage;
             ReadHash ^=
-                reinterpret_cast<uintptr_t>(Tex->ImagePtr) + 0x9E3779B97F4A7C15ull + (ReadHash << 6) + (ReadHash >> 2);
+                reinterpret_cast<uintptr_t>(ReadImg) + 0x9E3779B97F4A7C15ull + (ReadHash << 6) + (ReadHash >> 2);
             ReadHash *= 0xBF58476D1CE4E5B9ull;
         }
         const uint32_t DstBind = uint32_t(Vk.TextureBindings[T]);
         AppendStageImageWrite(D, Sampler, View, DstBind);
+        if (AllPlainAndOk && CachedCount < Cache.Images.size()) {
+            Cache.Images[CachedCount++] = {Sampler, View, ReadImg, ReadStage, DstBind};
+        }
         const uint64_t Item = reinterpret_cast<uintptr_t>(View) ^
                               (reinterpret_cast<uintptr_t>(Sampler) * 0x9E3779B97F4A7C15ull) ^ uint64_t(DstBind);
         WriteHash = (WriteHash ^ Item) * 0x94D049BB133111EBull;
@@ -114,6 +146,20 @@ void BuildStageTextures(uint8_t* Mem, RenderState& S, Program& Prog, unsigned St
 
     OutTexBuildId = ReadHash | 1ull;
     OutTexWriteHash = WriteHash | 1ull;
+    if (AllPlainAndOk && CachedCount <= Cache.Images.size()) {
+        Cache.Valid = true;
+        Cache.TexGen = S.TextureGen[Stage];
+        Cache.SamplerGen = S.SamplerGen[Stage];
+        Cache.TexInvGen = S.TexInvalidationGen;
+        Cache.ColorRev = EffColorRev;
+        Cache.DepthRev = EffDepthRev;
+        Cache.ImgWriteGen = ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration();
+        Cache.TexBuildId = OutTexBuildId;
+        Cache.TexWriteHash = OutTexWriteHash;
+        Cache.Count = CachedCount;
+    } else {
+        Cache.Valid = false;
+    }
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

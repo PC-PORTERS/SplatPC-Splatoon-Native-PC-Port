@@ -70,6 +70,8 @@ struct RenderState {
 
     std::array<uint32_t, LatteRegisterCount> Regs{};
     uint64_t RegGeneration{0};
+    uint64_t PipelineRegGen{0};
+    uint64_t FramebufferGen{0};
     uint64_t UfRegGeneration{0};
     uint64_t VsImportRegGen{0};
     uint64_t TranslatorRegGen{0};
