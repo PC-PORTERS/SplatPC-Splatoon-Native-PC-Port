@@ -52,6 +52,16 @@ void FlushGpuAsync() {
     });
 }
 
+void DrainGpuAsync() {
+    AsyncDetail::FlushCount.fetch_add(1, std::memory_order_relaxed);
+    // Synchronize the RenderThread so guest CPU memory reads complete before PPC mutates buffers,
+    // without blocking on GPU submission completion.
+    RunOnRenderThread(true, [] {
+        if (AsyncDetail::FlushHook) AsyncDetail::FlushHook();
+        if (AsyncDetail::PollQueriesHook) AsyncDetail::PollQueriesHook();
+    });
+}
+
 bool FinishGpuSync() {
     AsyncDetail::FinishCount.fetch_add(1, std::memory_order_relaxed);
     bool Ok = false;

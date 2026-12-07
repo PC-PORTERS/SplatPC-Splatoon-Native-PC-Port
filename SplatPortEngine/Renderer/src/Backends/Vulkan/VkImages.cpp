@@ -138,6 +138,11 @@ void NoteImageGpuWrite(Image& Img) {
                         VK_ACCESS_2_MEMORY_WRITE_BIT, false);
 }
 
+void NoteImageTransferWrite(Image& Img) {
+    Img.ContentGeneration = ++Detail::GetImageCounters().ImageGeneration;
+    NoteImageWriteStage(Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
+}
+
 uint64_t GetImageWriteGeneration() {
     return Detail::GetImageCounters().ImageGeneration;
 }

@@ -201,8 +201,9 @@ void DestroySplash();
 bool HasPendingStreamouts();
 bool OverlapsPendingStreamout(uint32_t Address, uint64_t Size);
 bool HasGpuStreamouts();
-void CopyStreamoutToGpuMirror(VkCommandBuffer Cb, uint8_t* Mem, uint32_t Addr, uint32_t Size, uint32_t Off,
+bool CopyStreamoutToGpuMirror(VkCommandBuffer Cb, uint8_t* Mem, uint32_t Addr, uint32_t Size, uint32_t Off,
                               uint32_t CopyBytes, VkBuffer SrcBuffer, VkDeviceSize SrcBaseOffset = 0u);
+void EmitStreamoutMirrorBarrier(VkCommandBuffer Cb);
 bool TryResolveGpuStreamoutBuffer(uint8_t* Mem, uint32_t Addr, uint32_t Size, VkBuffer& OutBuf,
                                   VkDeviceSize& OutOffset);
 void InvalidateGpuStreamoutRange(uint32_t Addr, uint32_t Size);
@@ -210,6 +211,7 @@ void WritebackStreamoutEntry(uint8_t* Mem, uint32_t Addr, uint32_t Offset, uint3
                              const std::vector<uint8_t>& Words, const uint8_t* Mapped);
 void ShutdownGpuStreamoutMirrors();
 void FlushStreamouts(uint8_t* Mem);
+void FlushCompletedStreamouts(uint8_t* Mem);
 void FlushStreamoutsIfOverlaps(uint8_t* Mem, uint32_t Address, uint64_t Size);
 bool DrawWithStreamout(VkCommandBuffer Cb, uint8_t* Mem, Program& Prog, VkPrimitiveTopology Topology, uint32_t Vertices,
                        uint32_t Instances, const IndexStream& Indices, uint32_t FirstVertex, bool Xfb);
@@ -224,6 +226,7 @@ void BindIndexStream(VkCommandBuffer Cb, VkBuffer Buffer, VkDeviceSize Offset, V
 
 bool HasOpenQueries();
 bool HasActiveQuerySegment();
+bool HasEndedUnsubmittedQueries();
 void QueryRenderingBegin(VkCommandBuffer Cb);
 void QueryRenderingEnd(VkCommandBuffer Cb);
 void ShutdownQueries();

@@ -9,6 +9,7 @@
 #include "Backends/Vulkan/Gx2/VkTextureViewFormat.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
 #include <algorithm>
@@ -141,9 +142,14 @@ void ClearBoundTargets(bool Color, bool Depth, bool Stencil) {
                               Clears.data(), 1, &Rect);
         for (const auto& C : Clears) {
             if (C.aspectMask & VK_IMAGE_ASPECT_COLOR_BIT) {
-                ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.Framebuffer.Colors[C.colorAttachment]->Img);
+                ::SplatPortEngine::Renderer::Vulkan::NoteImageWriteStage(
+                    S.Framebuffer.Colors[C.colorAttachment]->Img, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
             } else {
-                ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.Framebuffer.Depth->Img);
+                ::SplatPortEngine::Renderer::Vulkan::NoteImageWriteStage(
+                    S.Framebuffer.Depth->Img,
+                    VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                    VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
             }
         }
     }
@@ -153,14 +159,16 @@ void ClearBoundTargets(bool Color, bool Depth, bool Stencil) {
             ((Stencil && S.DepthTargetPtr->Stencil) ? VkImageAspectFlags(VK_IMAGE_ASPECT_STENCIL_BIT) : 0u);
         if (Aspect) {
             EndRendering();
-            ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_CLEAR_BIT,
-                                                                   VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(S.DepthTargetPtr->Img, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                                                                   VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                                                   Aspect == S.DepthTargetPtr->Img.Aspect);
             const VkClearDepthStencilValue Val{float(std::clamp(S.Raster.ClearDepth, 0.0, 1.0)),
                                                S.Raster.ClearStencil & 255u};
             const VkImageSubresourceRange Range{Aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
             vkCmdClearDepthStencilImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(),
                                         S.DepthTargetPtr->Img.Handle, VK_IMAGE_LAYOUT_GENERAL, &Val, 1, &Range);
-            ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(S.DepthTargetPtr->Img);
+            ::SplatPortEngine::Renderer::Vulkan::NoteImageWriteStage(
+                S.DepthTargetPtr->Img, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         }
     }
 }

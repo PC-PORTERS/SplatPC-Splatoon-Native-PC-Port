@@ -209,7 +209,6 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
                 if (!Copied && PrevIt != Entry.CopiedSources.end() && PrevIt->second == Cb.Img.ContentGeneration)
                     continue;
                 Internal::EndRendering();
-                ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
                 const bool Is3d = (Entry.Img.Desc.Type == VK_IMAGE_TYPE_3D);
                 const VkImageCopy Region{
                     {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
@@ -218,7 +217,7 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
                     {0, 0, Is3d ? int32_t(Key[6] - FirstSlice) : 0},
                     {std::min(Cb.Width, std::max(1u, W >> Key[5])), std::min(Cb.Height, std::max(1u, H >> Key[5])), 1}};
                 if (Internal::CopyColorViewSlice(Cb, Entry.Img, Region)) {
-                    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Entry.Img);
+                    ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Entry.Img);
                     Entry.CopiedDestination = Entry.Img.ContentGeneration;
                     Entry.CopiedSources[Cb.Id] = Cb.Img.ContentGeneration;
                     Internal::WatchAliasColorTarget(Entry, Cb);

@@ -1,6 +1,7 @@
 #include "Backends/Vulkan/Resolution.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkShader.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -123,30 +124,35 @@ static bool DepthTransferPass(DepthTarget& Source, ::SplatPortEngine::Renderer::
     if (!(Destination.Desc.Usage & Usage)) return false;
     const VkPipeline Pipe = EnsureTransferPipeline(Format, DepthOut);
     if (!Pipe) return false;
-    EndRendering();
-    VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
-        VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
-            VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
-        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
-            VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
-    ::SplatPortEngine::Renderer::Vulkan::ImageViewDesc Dv{};
-    Dv.Type = VK_IMAGE_VIEW_TYPE_2D;
-    Dv.Format = Format;
-    Dv.Aspect = DepthOut ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-    Dv.BaseLevel = Level;
-    Dv.BaseLayer = Layer;
     const uint32_t Tw = std::max(1u, Destination.Desc.Width >> Level);
     const uint32_t Th = std::max(1u, Destination.Desc.Height >> Level);
     const auto DstScale = std::array<float, 2>{float(Tw) / GuestW, float(Th) / GuestH};
     const auto SrcScale = ImageCoordinateScale(Source.Img, Source.Width, Source.Height);
     const uint32_t Nw = std::min(Tw, uint32_t(std::max(1.0f, float(W) * DstScale[0] + 0.5f)));
     const uint32_t Nh = std::min(Th, uint32_t(std::max(1.0f, float(H) * DstScale[1] + 0.5f)));
+    const bool FullOverwrite = (Nw == Tw && Nh == Th);
+    EndRendering();
+    VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(Source.Img, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                                                          VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(
+        Destination,
+        DepthOut ? (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
+                 : VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        DepthOut ? (VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
+                 : (VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT),
+        FullOverwrite);
+    ::SplatPortEngine::Renderer::Vulkan::ImageViewDesc Dv{};
+    Dv.Type = VK_IMAGE_VIEW_TYPE_2D;
+    Dv.Format = Format;
+    Dv.Aspect = DepthOut ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    Dv.BaseLevel = Level;
+    Dv.BaseLayer = Layer;
     VkRenderingAttachmentInfo Att{};
     Att.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
     Att.imageView = ::SplatPortEngine::Renderer::Vulkan::GetImageView(Destination, Dv);
     Att.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-    Att.loadOp = (Nw == Tw && Nh == Th) ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
+    Att.loadOp = FullOverwrite ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
     Att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     VkRenderingInfo Info{};
     Info.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
@@ -181,7 +187,11 @@ static bool DepthTransferPass(DepthTarget& Source, ::SplatPortEngine::Renderer::
     vkCmdDraw(Cb, 3, 1, 0, 0);
     vkCmdEndRendering(Cb);
     ResetCommandTracking();
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Destination);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageWriteStage(
+        Destination,
+        DepthOut ? (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
+                 : VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+        DepthOut ? VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT : VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     return true;
 }
 

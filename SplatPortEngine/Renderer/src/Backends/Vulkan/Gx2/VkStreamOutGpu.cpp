@@ -1,6 +1,7 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkStreamOutRing.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -16,9 +17,12 @@ struct GpuMirror {
     uint32_t Addr{0};
     uint32_t Size{0};
     uint64_t CpuWritten{WriteUntracked};
+    uint64_t GuestWritten{0};
+    uint64_t GuestHash{0};
     uint64_t LastUseSerial{0};
     ::SplatPortEngine::Renderer::Vulkan::Buffer Buf{};
     bool Valid{false};
+    bool HasGuestHash{false};
 };
 
 std::array<GpuMirror, 128> Mirrors{};
@@ -29,10 +33,26 @@ bool HasGpuStreamouts() {
     return StreamOutMirrorDetail::ActiveCount != 0u;
 }
 
-void CopyStreamoutToGpuMirror(VkCommandBuffer Cb, uint8_t* Mem, uint32_t Addr, uint32_t Size, uint32_t Off,
+void EmitStreamoutMirrorBarrier(VkCommandBuffer Cb) {
+    VkMemoryBarrier2 MemBar{};
+    MemBar.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    MemBar.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    MemBar.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    MemBar.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT |
+                          VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+    MemBar.dstAccessMask =
+        VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_UNIFORM_READ_BIT;
+    VkDependencyInfo Dep{};
+    Dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    Dep.memoryBarrierCount = 1u;
+    Dep.pMemoryBarriers = &MemBar;
+    vkCmdPipelineBarrier2(Cb, &Dep);
+}
+
+bool CopyStreamoutToGpuMirror(VkCommandBuffer Cb, uint8_t* Mem, uint32_t Addr, uint32_t Size, uint32_t Off,
                               uint32_t CopyBytes, VkBuffer SrcBuffer, VkDeviceSize SrcBaseOffset) {
     namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
-    if (!Addr || !Size) return;
+    if (!Addr || !Size) return false;
     auto& StateRef = State();
     auto& Mirrors = StreamOutMirrorDetail::Mirrors;
     StreamOutMirrorDetail::GpuMirror* Slot = nullptr;
@@ -47,8 +67,17 @@ void CopyStreamoutToGpuMirror(VkCommandBuffer Cb, uint8_t* Mem, uint32_t Addr, u
     }
     if (!Slot) Slot = Evict;
     const bool WasValid = Slot->Valid;
+    const uint64_t OverlapEnd = uint64_t(Addr) + Size;
+    for (auto& M : Mirrors) {
+        if (!M.Valid || &M == Slot) continue;
+        if (uint64_t(M.Addr) < OverlapEnd && uint64_t(M.Addr) + M.Size > Addr) {
+            M.Valid = false;
+            if (StreamOutMirrorDetail::ActiveCount > 0u) --StreamOutMirrorDetail::ActiveCount;
+        }
+    }
     const bool NeedsInit = (!Slot->Valid || Slot->Addr != Addr || Slot->Size != Size);
-    if (Slot->Buf.Size < Size) {
+    const bool Reallocated = (Slot->Buf.Size < Size);
+    if (Reallocated) {
         const VkDeviceSize AllocBytes = (VkDeviceSize(std::max(Size, 4096u)) + 4095u) & ~VkDeviceSize(4095u);
         Vk::DestroyBuffer(Slot->Buf);
         Slot->Buf =
@@ -58,8 +87,27 @@ void CopyStreamoutToGpuMirror(VkCommandBuffer Cb, uint8_t* Mem, uint32_t Addr, u
                                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                              Vk::MemoryUse::DeviceLocal);
     }
-    if (!Slot->Buf.Handle) return;
+    if (!Slot->Buf.Handle) return false;
 
+    const VkDeviceSize CurSerial = Vk::GetRecordingSerial();
+    if (!Reallocated && Slot->LastUseSerial != 0u && Slot->LastUseSerial == CurSerial) {
+        VkMemoryBarrier2 WarBar{};
+        WarBar.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+        WarBar.srcStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT |
+                              VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                              VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        WarBar.srcAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT |
+                               VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        WarBar.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        WarBar.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        VkDependencyInfo WarDep{};
+        WarDep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+        WarDep.memoryBarrierCount = 1u;
+        WarDep.pMemoryBarriers = &WarBar;
+        vkCmdPipelineBarrier2(Cb, &WarDep);
+    }
+
+    bool Copied = false;
     const uint32_t SafeOff = std::min(Off, Size);
     const uint32_t SafeCopy = std::min(CopyBytes, Size - SafeOff);
     const uint32_t TailOff = SafeOff + SafeCopy;
@@ -81,36 +129,31 @@ void CopyStreamoutToGpuMirror(VkCommandBuffer Cb, uint8_t* Mem, uint32_t Addr, u
                 Copies[CopyCount++] = {Init.Offset + UploadCursor, TailOff, TailBytes};
             }
             vkCmdCopyBuffer(Cb, Init.BufferHandle, Slot->Buf.Handle, CopyCount, Copies.data());
+            Copied = true;
         }
     }
 
     if (SafeCopy > 0u && SafeOff + SafeCopy <= Slot->Buf.Size) {
         const VkBufferCopy Copy{SrcBaseOffset + SafeOff, SafeOff, SafeCopy};
         vkCmdCopyBuffer(Cb, SrcBuffer, Slot->Buf.Handle, 1u, &Copy);
-        VkMemoryBarrier2 MemBar{};
-        MemBar.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-        MemBar.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-        MemBar.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        MemBar.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT |
-                              VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
-        MemBar.dstAccessMask =
-            VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_UNIFORM_READ_BIT;
-        VkDependencyInfo Dep{};
-        Dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-        Dep.memoryBarrierCount = 1u;
-        Dep.pMemoryBarriers = &MemBar;
-        vkCmdPipelineBarrier2(Cb, &Dep);
+        Copied = true;
     }
     Slot->Addr = Addr;
     Slot->Size = Size;
     Slot->CpuWritten = Mem ? WriteGeneration(Mem, Addr, Size) : WriteUntracked;
-    Slot->LastUseSerial = Vk::GetRecordingSerial();
+    Slot->GuestWritten = (Mem && ::SplatPortEngine::Renderer::Gx2::GuestWriteTrackingEnabled())
+                             ? ::SplatPortEngine::Renderer::Gx2::GuestWriteGeneration(Addr, Size)
+                             : 0u;
+    Slot->HasGuestHash = (Mem && MemoryAccessible(Mem, Addr, Size));
+    Slot->GuestHash = Slot->HasGuestHash ? StreamOutDetail::HashStreamoutGuestBytes(Mem + Addr, Size) : 0u;
+    Slot->LastUseSerial = CurSerial;
     Slot->Valid = true;
     if (!WasValid) ++StreamOutMirrorDetail::ActiveCount;
     ++StateRef.StreamoutGen;
     InvalidateVertexCache(Addr, Size);
     InvalidateIndexCache(Addr, Size);
     InvalidateUniformCache(Addr, Size);
+    return Copied;
 }
 
 bool TryResolveGpuStreamoutBuffer(uint8_t* Mem, uint32_t Addr, uint32_t Size, VkBuffer& OutBuf,
@@ -120,13 +163,23 @@ bool TryResolveGpuStreamoutBuffer(uint8_t* Mem, uint32_t Addr, uint32_t Size, Vk
     for (auto& M : StreamOutMirrorDetail::Mirrors) {
         if (!M.Valid || !M.Buf.Handle) continue;
         if (Addr < M.Addr || End > uint64_t(M.Addr) + M.Size) continue;
+        bool Stale = false;
         if (M.CpuWritten != WriteUntracked && Mem) {
             const uint64_t Cur = WriteGeneration(Mem, M.Addr, M.Size);
-            if (Cur == WriteUntracked || Cur > M.CpuWritten) {
-                M.Valid = false;
-                if (StreamOutMirrorDetail::ActiveCount > 0u) --StreamOutMirrorDetail::ActiveCount;
-                continue;
-            }
+            Stale = (Cur == WriteUntracked || Cur > M.CpuWritten);
+        } else if (::SplatPortEngine::Renderer::Gx2::GuestWriteTrackingEnabled() && Mem &&
+                   ::SplatPortEngine::Renderer::Gx2::GuestWriteGeneration(M.Addr, M.Size) != M.GuestWritten) {
+            Stale = true;
+        }
+        if (!Stale && M.HasGuestHash && Mem && MemoryAccessible(Mem, M.Addr, M.Size) &&
+            StreamOutDetail::HashStreamoutGuestBytes(Mem + M.Addr, M.Size) != M.GuestHash) {
+            Stale = true;
+        }
+        if (Stale) {
+            M.Valid = false;
+            if (StreamOutMirrorDetail::ActiveCount > 0u) --StreamOutMirrorDetail::ActiveCount;
+            ++State().StreamoutGen;
+            continue;
         }
         M.LastUseSerial = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
         OutBuf = M.Buf.Handle;

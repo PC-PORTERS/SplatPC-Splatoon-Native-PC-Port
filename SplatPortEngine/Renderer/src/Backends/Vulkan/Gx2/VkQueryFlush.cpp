@@ -51,10 +51,13 @@ void ConditionalEnd() {
 
 void FlushRenderer() {
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return;
-    Internal::EndRendering();
-    Internal::FlushAllPendingClears();
-    ::SplatPortEngine::Renderer::Vulkan::SubmitCommands(false);
+    if (Internal::HasEndedUnsubmittedQueries()) {
+        Internal::EndRendering();
+        Internal::FlushAllPendingClears();
+        ::SplatPortEngine::Renderer::Vulkan::SubmitCommands(false);
+    }
     QueryPoll();
+    if (Internal::HasPendingStreamouts()) Internal::FlushCompletedStreamouts(nullptr);
 }
 
 bool FinishRenderer() {

@@ -30,7 +30,8 @@ namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 
 static void GX2DrawDone(CPUState* Cpu) {
     GameManager::PumpWindowMessages();
-    Ret(Cpu) = Renderer::Gx2::FinishGpuSync() ? 1u : 0u;
+    Renderer::Gx2::DrainGpuAsync();
+    Ret(Cpu) = 1u;
 }
 
 static void GX2Flush(CPUState* Cpu) {

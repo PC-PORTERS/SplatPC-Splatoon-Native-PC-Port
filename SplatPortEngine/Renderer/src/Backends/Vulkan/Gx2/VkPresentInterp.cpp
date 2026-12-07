@@ -3,6 +3,7 @@
 #include "HostBridge.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkInternal.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkSwapchain.hpp"
@@ -39,14 +40,16 @@ void CopyScanImage(::SplatPortEngine::Renderer::Vulkan::Image& Source,
         Desc.Usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
         if (!::SplatPortEngine::Renderer::Vulkan::CreateImage(Target, Desc)) return;
     }
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
-        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(Source, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                          VK_ACCESS_2_TRANSFER_READ_BIT);
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Target, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
     VkImageCopy Copy{};
     Copy.srcSubresource = Copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     Copy.extent = {Source.Desc.Width, Source.Desc.Height, 1};
     vkCmdCopyImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Source.Handle, VK_IMAGE_LAYOUT_GENERAL,
                    Target.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Copy);
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Target);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Target);
 }
 
 void SavePhotoPpm(const std::vector<uint8_t>& Rgba, uint32_t W, uint32_t H) {

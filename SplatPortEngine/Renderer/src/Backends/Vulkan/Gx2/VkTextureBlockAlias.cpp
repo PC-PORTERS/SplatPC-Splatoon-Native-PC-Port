@@ -3,6 +3,7 @@
 #include "Gx2/SurfaceLayout.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -22,8 +23,10 @@ void CopyBlockEncodedImage(::SplatPortEngine::Renderer::Vulkan::Image& Src, uint
                            uint32_t DstLevel, uint32_t DstLayer, uint32_t DstW, uint32_t DstH, uint32_t Block) {
     EndRendering();
     VkCommandBuffer CbCmd = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
-        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(Src, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                          VK_ACCESS_2_TRANSFER_READ_BIT);
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Dst, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
     if (DstW % 4u != 0u || DstH % 4u != 0u) {
         const VkDeviceSize Bytes = VkDeviceSize(SrcW) * SrcH * Block;
         if (AliasDetail::BlockStaging.Size < Bytes) {
@@ -57,7 +60,7 @@ void CopyBlockEncodedImage(::SplatPortEngine::Renderer::Vulkan::Image& Src, uint
             In.imageExtent = {DstW, DstH, 1};
             vkCmdCopyBufferToImage(CbCmd, AliasDetail::BlockStaging.Handle, Dst.Handle, VK_IMAGE_LAYOUT_GENERAL, 1,
                                    &In);
-            ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Dst);
+            ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Dst);
             return;
         }
     }
@@ -66,7 +69,7 @@ void CopyBlockEncodedImage(::SplatPortEngine::Renderer::Vulkan::Image& Src, uint
     Region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, DstLevel, DstLayer, 1};
     Region.extent = {SrcW, SrcH, 1};
     vkCmdCopyImage(CbCmd, Src.Handle, VK_IMAGE_LAYOUT_GENERAL, Dst.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Dst);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Dst);
 }
 
 bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* Data, TexTarget Target, uint32_t W,
@@ -166,14 +169,17 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
                                   Item.Slice, Mw, Mh, Compressed.Block);
         } else {
             EndRendering();
-            ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+            ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(Item.Cb->Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                  VK_ACCESS_2_TRANSFER_READ_BIT);
+            ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Entry.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                   VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
             VkImageCopy Region{};
             Region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
             Region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, Item.Mip, Item.Slice, 1u};
             Region.extent = {std::min(Item.Cb->Width, Mw), std::min(Item.Cb->Height, Mh), 1u};
             vkCmdCopyImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Item.Cb->Img.Handle,
                            VK_IMAGE_LAYOUT_GENERAL, Entry.Img.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
-            ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Entry.Img);
+            ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Entry.Img);
         }
         Entry.CopiedDestination = Entry.Img.ContentGeneration;
         Entry.CopiedSources[Item.Cb->Id] = Item.Cb->Img.ContentGeneration;
