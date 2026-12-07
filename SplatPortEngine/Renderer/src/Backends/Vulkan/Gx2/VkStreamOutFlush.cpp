@@ -2,6 +2,7 @@
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkStreamOutRing.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <array>
@@ -65,7 +66,7 @@ static void FlushStreamoutsImpl(uint8_t* Mem, bool OnlyCompleted) {
             const uint32_t End = std::min(Written, E.Sizes[I]);
             const bool CpuIntact =
                 !MemoryAccessible(Mem, E.Addresses[I], E.Sizes[I]) ||
-                StreamOutDetail::HashStreamoutGuestBytes(Mem + E.Addresses[I], E.Sizes[I]) == E.MemHashes[I];
+                ::SplatPortEngine::Utils::HashBytes(Mem + E.Addresses[I], E.Sizes[I]) == E.MemHashes[I];
             if (CpuIntact) {
                 WritebackStreamoutEntry(Mem, E.Addresses[I], E.Offsets[I], End, E.Info->StreamoutStrides[I],
                                         E.Info->StreamoutWrittenWords[I], Mapped);

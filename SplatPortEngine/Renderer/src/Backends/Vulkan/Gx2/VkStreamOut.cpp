@@ -2,6 +2,7 @@
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkStreamOutRing.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <array>
@@ -83,7 +84,7 @@ bool DrawWithStreamout(VkCommandBuffer Cb, uint8_t* Mem, Program& Prog, VkPrimit
         Entry.Addresses[I] = Addr;
         Entry.Sizes[I] = Size;
         Entry.Offsets[I] = Off;
-        Entry.MemHashes[I] = StreamOutDetail::HashStreamoutGuestBytes(Mem + Addr, Size);
+        Entry.MemHashes[I] = ::SplatPortEngine::Utils::HashBytes(Mem + Addr, Size);
         Counters[I] = R.CounterRing.Handle;
         CtrOffsets[I] = CtrOff;
     }

@@ -3,6 +3,7 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkStreamOutRing.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Utils.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
@@ -145,7 +146,7 @@ bool CopyStreamoutToGpuMirror(VkCommandBuffer Cb, uint8_t* Mem, uint32_t Addr, u
                              ? ::SplatPortEngine::Renderer::Gx2::GuestWriteGeneration(Addr, Size)
                              : 0u;
     Slot->HasGuestHash = (Mem && MemoryAccessible(Mem, Addr, Size));
-    Slot->GuestHash = Slot->HasGuestHash ? StreamOutDetail::HashStreamoutGuestBytes(Mem + Addr, Size) : 0u;
+    Slot->GuestHash = Slot->HasGuestHash ? ::SplatPortEngine::Utils::HashBytes(Mem + Addr, Size) : 0u;
     Slot->LastUseSerial = CurSerial;
     Slot->Valid = true;
     if (!WasValid) ++StreamOutMirrorDetail::ActiveCount;
@@ -172,7 +173,7 @@ bool TryResolveGpuStreamoutBuffer(uint8_t* Mem, uint32_t Addr, uint32_t Size, Vk
             Stale = true;
         }
         if (!Stale && M.HasGuestHash && Mem && MemoryAccessible(Mem, M.Addr, M.Size) &&
-            StreamOutDetail::HashStreamoutGuestBytes(Mem + M.Addr, M.Size) != M.GuestHash) {
+            ::SplatPortEngine::Utils::HashBytes(Mem + M.Addr, M.Size) != M.GuestHash) {
             Stale = true;
         }
         if (Stale) {

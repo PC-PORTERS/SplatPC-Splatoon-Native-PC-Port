@@ -6,7 +6,6 @@
 #include "Backends/Vulkan/VkSync.hpp"
 
 #include <array>
-#include <cstring>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal::StreamOutDetail {
 
@@ -30,23 +29,6 @@ struct BatchEntry {
     const R700TranslationInfo* Info{nullptr};
     bool Active{false};
 };
-
-inline uint64_t HashStreamoutGuestBytes(const uint8_t* Data, uint32_t Size) noexcept {
-    uint64_t H = 0xCBF29CE484222325ull ^ Size;
-    uint32_t I = 0u;
-    for (; I + 8u <= Size; I += 8u) {
-        uint64_t W = 0u;
-        std::memcpy(&W, Data + I, 8u);
-        H ^= W;
-        H *= 0x9E3779B97F4A7C15ull;
-        H ^= H >> 33;
-    }
-    for (; I < Size; ++I) {
-        H ^= Data[I];
-        H *= 0x100000001B3ull;
-    }
-    return H;
-}
 
 struct StreamOutRingState {
     std::array<BatchEntry, MaxBatch> Entries{};
