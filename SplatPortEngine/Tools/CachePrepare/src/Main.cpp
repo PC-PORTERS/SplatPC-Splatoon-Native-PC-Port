@@ -148,8 +148,8 @@ int RunAot(const Fs::path& RomOrContent, const Fs::path& CacheDir) {
 
     const double Secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - T0).count();
     Utils::TraceLog(Utils::LogLevel::Info, "aot",
-                    "AOT shader preparation completed in %.2f s (%spack.bin & %swarm.bin)", Secs, CachePrefix,
-                    CachePrefix);
+                    "AOT shader preparation completed in %.2f s (%zu translations & %swarm.bin)", Secs,
+                    Collector.KeyToBody.size(), CachePrefix);
     return SpirvOk && Collector.Stats.TranslationFailures == 0u ? 0 : 6;
 }
 

@@ -55,29 +55,11 @@ bool AotCollector::WriteOutputs(const Fs::path& TranslatedDir) const {
     }
     if (!TlOk.load()) return false;
 
-    const Fs::path PackPath = TranslatedDir / (std::string(CachePrefix) + "pack.bin");
-    const Fs::path PackTmp = PackPath.string() + ".tmp";
+    // The runtime only reads *.tl and warm.bin, so drop stale packs written by older tools.
     {
-        std::FILE* File = std::fopen(PackTmp.string().c_str(), "wb");
-        if (!File) return false;
-        std::setvbuf(File, nullptr, _IOFBF, 8u << 20);
-        const uint32_t Hdr[4] = {TranslationPackMagic, TranslationPackVersion, static_cast<uint32_t>(Sorted.size()),
-                                 static_cast<uint32_t>(Bodies.size())};
-        bool Ok = std::fwrite(Hdr, 4u, 4u, File) == 4u;
-        for (const auto& [Key, BodyId] : Sorted) {
-            Ok = Ok && std::fwrite(&Key, 8u, 1u, File) == 1u && std::fwrite(&BodyId, 4u, 1u, File) == 1u;
-        }
-        for (const auto& Body : Bodies) {
-            const uint32_t Sz = static_cast<uint32_t>(Body.size());
-            Ok = Ok && std::fwrite(&Sz, 4u, 1u, File) == 1u;
-        }
-        for (const auto& Body : Bodies) Ok = Ok && std::fwrite(Body.data(), 1u, Body.size(), File) == Body.size();
-        Ok = (std::fclose(File) == 0) && Ok;
-        if (Ok) Fs::rename(PackTmp, PackPath, Error);
-        if (!Ok || Error) {
-            Fs::remove(PackTmp, Error);
-            return false;
-        }
+        std::error_code RemoveErr;
+        Fs::remove(TranslatedDir / (std::string(CachePrefix) + "pack.bin"), RemoveErr);
+        Fs::remove(TranslatedDir / "v1_c1_pack.bin", RemoveErr);
     }
 
     const Fs::path WarmPath = TranslatedDir / (std::string(CachePrefix) + "warm.bin");
