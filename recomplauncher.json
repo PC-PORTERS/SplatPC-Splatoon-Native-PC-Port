@@ -15,20 +15,19 @@
   "prepare": {
     "program": ["SplatPC-Builder.exe", "SplatPC-Builder-x86_64.AppImage"],
     "args": ["--prepare", "--game", "{game}"],
-    "label": "Recompiler, fonts and game files from your dump",
-    "timeout": 10800
+    "label": "Recompiler, fonts and game files from your dump"
   },
   "config": [
     {
       "id": "main",
       "format": "ini",
-      "file": [{ "path": "{install}/Game/settings.ini" }],
+      "file": [{ "path": "{data}/Game/settings.ini" }],
       "new": {
         "resolution": "720p",
         "plaza_60fps": "1",
         "frame_rate": "60",
         "gsync": "0",
-        "fullscreen": "1",
+        "fullscreen": "0",
         "simple_overlay": "0",
         "shader_quality": "0",
         "antialiasing": "1",
@@ -37,8 +36,8 @@
     }
   ],
   "folders": {
-    "saves": [{ "path": "{install}/Game/save" }],
-    "game": [{ "path": "{install}/Game" }]
+    "saves": [{ "path": "{data}/Game/save" }],
+    "game": [{ "path": "{data}/Game" }]
   },
   "exit_codes": {
     "2": "The setup needs a few free tools on this PC (CMake, a C++ compiler, Python). Install them and set up again.",
@@ -66,7 +65,7 @@
         { "label": "Fullscreen", "set": { "fullscreen": "1" } },
         { "label": "Windowed", "set": { "fullscreen": "0" } }
       ],
-      "defaults": { "fullscreen": "1" }
+      "defaults": { "fullscreen": "0" }
     },
     {
       "id": "frame_rate",
@@ -135,7 +134,7 @@
       "defaults": { "antialiasing": "1" }
     }
   ],
-  "saves": ["{install}/Game/save", "{install}/Game/settings.ini"],
+  "saves": ["{data}/Game/save", "{data}/Game/settings.ini"],
   "looks": { "graphics": "vulkan" },
   "actions": [
     { "id": "saves", "label": "Saves", "help": "Your progress in the game.", "open": "saves" },

@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -50,7 +49,7 @@ type Configuration struct {
 	Resolution           string // "720p", "1080p", "1440p", "4k", "8k", "native"
 	FrameRate            int    // 30, 60, 120, 180
 	Plaza60FPS           bool
-	ShaderQuality        int  // 0: Off, 1: Low, 2: Balanced, 3: High
+	ShaderQuality        int    // 0: Off, 1: Low, 2: Balanced, 3: High
 	AnisotropicFiltering int    // 0: Auto, 2, 4, 8, 16
 	DepthOfField         bool   // Background DOF blur
 	AntiAliasing         bool   // FXAA + TAA edge smoothing
@@ -58,8 +57,8 @@ type Configuration struct {
 	Upscaler             string // "off", "fsr", "anime4k"
 	UpscalerSharpness    int    // 0..100
 	MotionBlur           bool   // Camera motion blur
-	Fullscreen           bool // default true
-	GSync                bool // default false
+	Fullscreen           bool   // default false
+	GSync                bool   // default false
 	FPSOverlay           bool
 	Gyro                 bool
 	GyroSensitivity      int
@@ -132,7 +131,7 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		Upscaler:             "off",
 		UpscalerSharpness:    70,
 		MotionBlur:           true,
-		Fullscreen:           true,
+		Fullscreen:           false,
 		GSync:                false,
 		FPSOverlay:           false,
 		Gyro:                 true,
@@ -160,22 +159,30 @@ func DefaultConfiguration(repoRoot string) Configuration {
 	return cfg
 }
 
-// OutputDirFor returns the folder the built game goes to: next to the program
-// in a standalone release (beside the AppImage when one is running), or
-// repoRoot/Game inside the repository.
+// OutputDirFor returns the folder the built game goes to: RECOMPLAUNCHER_DATA/Game
+// under RecompLauncher, next to the program in a standalone release (beside the
+// AppImage when one is running), or repoRoot/Game inside the repository.
 func OutputDirFor(repoRoot string, standalone bool) string {
-	if standalone {
-		if appImage := os.Getenv("APPIMAGE"); appImage != "" {
-			return filepath.Join(filepath.Dir(appImage), "Game")
+	if data := os.Getenv("RECOMPLAUNCHER_DATA"); data != "" {
+		return filepath.Join(data, "Game")
+	}
+	if !standalone {
+		return filepath.Join(repoRoot, "Game")
+	}
+	if appImage := os.Getenv("APPIMAGE"); appImage != "" {
+		return filepath.Join(filepath.Dir(appImage), "Game")
+	}
+	return besideProgram(repoRoot)
+}
+
+func besideProgram(repoRoot string) string {
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		if !strings.HasPrefix(exeDir, os.TempDir()) {
+			return filepath.Join(exeDir, "Game")
 		}
-		if exe, err := os.Executable(); err == nil {
-			exeDir := filepath.Dir(exe)
-			if !strings.HasPrefix(exeDir, os.TempDir()) {
-				return filepath.Join(exeDir, "Game")
-			}
-		} else if cwd, err := os.Getwd(); err == nil {
-			return filepath.Join(cwd, "Game")
-		}
+	} else if cwd, err := os.Getwd(); err == nil {
+		return filepath.Join(cwd, "Game")
 	}
 	return filepath.Join(repoRoot, "Game")
 }
@@ -186,26 +193,17 @@ func CalculateDefaultJobs() int {
 		cpus = 1
 	}
 
-	if runtime.GOOS == "linux" {
-		// Parse /proc/meminfo to calculate memory-safe jobs
-		if data, err := os.ReadFile("/proc/meminfo"); err == nil {
-			lines := strings.Split(string(data), "\n")
-			for _, line := range lines {
-				if strings.HasPrefix(line, "MemAvailable:") {
-					fields := strings.Fields(line)
-					if len(fields) >= 2 {
-						var kb int
-						fmt.Sscanf(fields[1], "%d", &kb)
-						memJobs := kb / (3 * 1024 * 1024)
-						if memJobs < 1 {
-							memJobs = 1
-						}
-						if cpus > memJobs {
-							return memJobs
-						}
-					}
-				}
-			}
+	if avail := availableMemoryBytes(); avail > 0 {
+		bytesPerJob := uint64(3) * 1024 * 1024 * 1024
+		if runtime.GOOS == "windows" {
+			bytesPerJob = 4 * 1024 * 1024 * 1024
+		}
+		memJobs := int(avail / bytesPerJob)
+		if memJobs < 1 {
+			memJobs = 1
+		}
+		if cpus > memJobs {
+			return memJobs
 		}
 	}
 	return cpus

@@ -24,7 +24,7 @@ It also exercises a cached buffer whose required padding grows.
 
 ## Other portability changes
 
-- GPU selection checks required features before ranking adapters. `RBREW_GPU`
+- GPU selection checks required features before ranking adapters. `SPLATPORT_GPU`
   accepts a Vulkan adapter index or a case-insensitive device-name substring.
 - Warm-up skips attachment formats unsupported by the current GPU, including
   D24 depth records created on another adapter.
@@ -60,7 +60,7 @@ array slice as well as scaled image edges.
 Local verification on 2 November 2026 uses GPU 0, AMD Radeon(TM) Graphics,
 Vulkan 1.4.359, Windows driver 32.0.32015.7029. Authored GPU tests cover vertex
 fetch, shader translation, descriptor and pipeline handling, buffer transfers,
-allocation recovery, and command recording. Run them with `RBREW_BUILD_TESTS=ON`.
+allocation recovery, and command recording. Run them with `SPLATPORT_BUILD_TESTS=ON`.
 All 17 targeted cases pass with synchronization validation enabled. The normal
 executable is rebuilt with tests and diagnostic logging disabled, then launched
 on GPU 0 for a separate smoke check. The previous executable is retained as
@@ -74,5 +74,5 @@ One warning remains for a shader color output without a bound attachment; that
 output is unused. This does not certify validation coverage for every game mode.
 
 Gameplay builds compile out diagnostic logging. For investigation, use a separate
-build with `RBREW_DIAGNOSTIC_RUNTIME=ON`; Vulkan validation additionally needs the
+build with `SPLATPORT_DIAGNOSTIC_RUNTIME=ON`; Vulkan validation additionally needs the
 Khronos validation layer. Captures contain private game data and must stay local.

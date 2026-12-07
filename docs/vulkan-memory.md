@@ -59,7 +59,7 @@ of dedicated VRAM usage or driver residency.
 
 ## Verification
 
-Configure `-DRBREW_BUILD_TESTS=ON`, build the Release test targets, and run CTest.
+Configure `-DSPLATPORT_BUILD_TESTS=ON`, build the Release test targets, and run CTest.
 `gambit_memory_tests` adds policy, allocator and transfer checks, including serial
 command recording. Tests use synthetic resources without loading the game or its
 saves. Fault injection rejects allocations rather than exhausting the system.
