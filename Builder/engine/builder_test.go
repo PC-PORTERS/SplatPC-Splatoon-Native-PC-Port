@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -119,13 +121,86 @@ func TestFindVolkConfigNotFound(t *testing.T) {
 }
 
 func TestVersionDefines(t *testing.T) {
-	if got, want := versionDefines(""), []string{"-DRBREW_APP_VERSION=", "-DRBREW_BUILD_VERSION=dev"}; !reflect.DeepEqual(got, want) {
+	if got, want := versionDefines(""), []string{"-DSPLATPORT_APP_VERSION=", "-DSPLATPORT_BUILD_VERSION=dev"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("empty release tag: got %v, want %v", got, want)
 	}
-	if got, want := versionDefines("  \t\n "), []string{"-DRBREW_APP_VERSION=", "-DRBREW_BUILD_VERSION=dev"}; !reflect.DeepEqual(got, want) {
+	if got, want := versionDefines("  \t\n "), []string{"-DSPLATPORT_APP_VERSION=", "-DSPLATPORT_BUILD_VERSION=dev"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("whitespace release tag: got %v, want %v", got, want)
 	}
-	if got, want := versionDefines(" v1.0.10 "), []string{"-DRBREW_APP_VERSION=v1.0.10", "-DRBREW_BUILD_VERSION=v1.0.10"}; !reflect.DeepEqual(got, want) {
+	if got, want := versionDefines(" v1.0.10 "), []string{"-DSPLATPORT_APP_VERSION=v1.0.10", "-DSPLATPORT_BUILD_VERSION=v1.0.10"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("release tag: got %v, want %v", got, want)
+	}
+}
+
+func TestEngineBaseDefinesUsesSDL3AndVulkanBackend(t *testing.T) {
+	depsDir := t.TempDir()
+	sdlCfgDir := filepath.Join(depsDir, "sdl3-vulkan", "cmake")
+	glslangCfgDir := filepath.Join(depsDir, "glslang-vulkan", "lib", "cmake", "glslang")
+	writeDummy(t, filepath.Join(sdlCfgDir, "SDL3Config.cmake"))
+	writeDummy(t, filepath.Join(glslangCfgDir, "glslang-config.cmake"))
+
+	defines := strings.Join(engineBaseDefines(depsDir, "/volk/cmake", "/volk", bundledLibraries{
+		gameDefines: []string{"-DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui"},
+		prefixes:    []string{"/nlohmann"},
+	}), " ")
+	for _, want := range []string{
+		"-DSPLATPORT_RENDERER_BACKEND=Vulkan",
+		"-DSDL3_DIR=" + sdlCfgDir,
+		"-Dglslang_DIR=" + glslangCfgDir,
+		"-Dvolk_DIR=/volk/cmake",
+		"-DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui",
+	} {
+		if !strings.Contains(defines, want) {
+			t.Errorf("expected %q in engineBaseDefines: %s", want, defines)
+		}
+	}
+}
+
+func TestCopyBuiltModsCopiesSharedLibraries(t *testing.T) {
+	dir := t.TempDir()
+	srcMods := filepath.Join(dir, "src", "mods", buildConfig)
+	dstMods := filepath.Join(dir, "Game", "mods")
+	ext := ".so"
+	if runtime.GOOS == "windows" {
+		ext = ".dll"
+	}
+	writeDummy(t, filepath.Join(srcMods, "SplatPortDiscordRpcMod"+ext))
+	writeDummy(t, filepath.Join(srcMods, "SplatPortDiscordRpcMod.lib"))
+
+	if err := copyBuiltMods(filepath.Join(dir, "src", "mods"), dstMods, nil); err != nil {
+		t.Fatalf("copyBuiltMods failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dstMods, "SplatPortDiscordRpcMod"+ext)); err != nil {
+		t.Errorf("expected SplatPortDiscordRpcMod%s to be copied: %v", ext, err)
+	}
+	if _, err := os.Stat(filepath.Join(dstMods, "SplatPortDiscordRpcMod.lib")); !os.IsNotExist(err) {
+		t.Errorf("expected non-mod .lib file not to be copied")
+	}
+}
+
+func TestCopyBuiltModsPrunesRemovedMods(t *testing.T) {
+	dir := t.TempDir()
+	srcMods := filepath.Join(dir, "src", "mods", buildConfig)
+	dstMods := filepath.Join(dir, "Game", "mods")
+	ext := ".so"
+	if runtime.GOOS == "windows" {
+		ext = ".dll"
+	}
+	writeDummy(t, filepath.Join(srcMods, "SplatPortDiscordRpcMod"+ext))
+	writeDummy(t, filepath.Join(dstMods, "SplatPortDiscordRpcMod"+ext))
+	writeDummy(t, filepath.Join(dstMods, "AtmosphereMod"+ext))
+	writeDummy(t, filepath.Join(dstMods, "CinemaCameraMod"+ext))
+	writeDummy(t, filepath.Join(dstMods, "AtmosphereMod.ini"))
+
+	if err := copyBuiltMods(filepath.Join(dir, "src", "mods"), dstMods, nil); err != nil {
+		t.Fatalf("copyBuiltMods failed: %v", err)
+	}
+	for _, stale := range []string{"AtmosphereMod" + ext, "CinemaCameraMod" + ext, "AtmosphereMod.ini"} {
+		if _, err := os.Stat(filepath.Join(dstMods, stale)); !os.IsNotExist(err) {
+			t.Errorf("expected stale %s to be removed", stale)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dstMods, "SplatPortDiscordRpcMod"+ext)); err != nil {
+		t.Errorf("expected current mod to be kept: %v", err)
 	}
 }

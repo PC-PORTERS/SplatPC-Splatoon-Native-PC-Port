@@ -22,7 +22,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANIFEST = os.path.join(ROOT, "scripts", "integrity-manifest.txt")
-COVERED_DIRS = ("recompiler", "profiles", "Manifest", "scripts")
+COVERED_DIRS = ("SplatPortEngine", "Manifest", "scripts")
 SKIPPED = ("scripts/tests/", "scripts/integrity-manifest.txt", "scripts/server.txt")
 
 

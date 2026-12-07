@@ -23,7 +23,7 @@ rebrewu manifest show --rpx /path/to/code/Gambit.rpx   # selected manifest
 `--manifest <file>` forces one manifest, and `--manifest-dir <dir>` adds a
 directory to the discovery roots (the working directory, its parents and the
 executable directory are always searched). The CMake build accepts
-`-DRBREW_RPX=<image>` (or `-DRBREW_MANIFEST=<file>`) and performs the same
+`-DSPLATPORT_RPX=<image>` (or `-DSPLATPORT_MANIFEST=<file>`) and performs the same
 selection before generating the address headers.
 
 ## Sections

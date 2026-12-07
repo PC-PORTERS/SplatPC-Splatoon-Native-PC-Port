@@ -1,0 +1,2 @@
+add_subdirectory(DiscordRpcMod)
+add_subdirectory(PlazaSixtyFpsMod)

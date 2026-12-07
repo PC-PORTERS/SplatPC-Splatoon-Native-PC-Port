@@ -1,0 +1,593 @@
+#include "Mods/ModLoader.hpp"
+#include "Core/ControlDefaults.hpp"
+#include "Core/MemoryAccess.hpp"
+#include "Core/Paths.hpp"
+#include "Core/Reservations.hpp"
+#include "Gx2/RenderApi.hpp"
+#include "Mods/ModHookState.hpp"
+#include "Mods/ModNativeState.hpp"
+#include "Online/OnlineIdentity.hpp"
+#include "Utils.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdarg>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace SplatPortEngine::Runtime::Mods {
+
+namespace ModDetail {
+
+static std::mutex& ToggleMutex() {
+    static std::mutex M;
+    return M;
+}
+static std::string& ModsDirCache() {
+    static std::string S;
+    return S;
+}
+static bool& RuntimeInitializedFlag() {
+    static bool Ready = false;
+    return Ready;
+}
+static int (*&SceneProvider())() {
+    static int (*Fn)() = nullptr;
+    return Fn;
+}
+
+static std::string TrimAscii(std::string S) {
+    auto NotSpace = [](unsigned char C) { return !std::isspace(C); };
+    S.erase(S.begin(), std::find_if(S.begin(), S.end(), NotSpace));
+    S.erase(std::find_if(S.rbegin(), S.rend(), NotSpace).base(), S.end());
+    return S;
+}
+
+static void EnsureModsDirInitializedLocked() {
+    if (ModsDirCache().empty()) ModsDirCache() = ResolveModsDirectory().string();
+}
+
+static std::filesystem::path ModsStateFilePathLocked() {
+    EnsureModsDirInitializedLocked();
+    return std::filesystem::path(ModsDirCache()) / "mods_state.ini";
+}
+
+static void LoadDisabledModsLocked() {
+    DisabledModIds().clear();
+    const std::filesystem::path StatePath = ModsStateFilePathLocked();
+    std::ifstream In(StatePath);
+    if (!In.is_open()) return;
+    std::string Line;
+    while (std::getline(In, Line)) {
+        Line = TrimAscii(Line);
+        if (Line.empty() || Line[0] == '#' || Line[0] == ';' || Line[0] == '[') continue;
+        const size_t Eq = Line.find('=');
+        if (Eq == std::string::npos) continue;
+        const std::string Id = TrimAscii(Line.substr(0, Eq));
+        std::string Val = TrimAscii(Line.substr(Eq + 1));
+        for (char& Ch : Val) Ch = char(std::tolower(static_cast<unsigned char>(Ch)));
+        if (!Id.empty() && (Val == "0" || Val == "false" || Val == "off" || Val == "disabled")) {
+            DisabledModIds().insert(Id);
+        }
+    }
+}
+
+static void SaveDisabledModsLocked() {
+    const std::filesystem::path StatePath = ModsStateFilePathLocked();
+    std::error_code Ec;
+    if (StatePath.has_parent_path()) std::filesystem::create_directories(StatePath.parent_path(), Ec);
+    const std::filesystem::path TmpPath(StatePath.string() + ".tmp");
+    {
+        std::ofstream Out(TmpPath, std::ios::trunc);
+        if (!Out.is_open()) {
+            Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Failed to save mod state to '%s'",
+                            StatePath.string().c_str());
+            return;
+        }
+        Out << "# SplatPC mod state (0 = disabled)\n[mods]\n";
+        std::vector<std::string> SortedIds(DisabledModIds().begin(), DisabledModIds().end());
+        std::sort(SortedIds.begin(), SortedIds.end());
+        for (const auto& Id : SortedIds) Out << Id << "=0\n";
+    }
+    std::filesystem::rename(TmpPath, StatePath, Ec);
+    if (Ec) {
+        std::filesystem::remove(StatePath, Ec);
+        Ec.clear();
+        std::filesystem::rename(TmpPath, StatePath, Ec);
+    }
+}
+
+static void CleanupModHooksAndExtensions(const std::string& ModId) {
+    if (ModId.empty()) return;
+    {
+        std::lock_guard Lock(HookMutex());
+        RemoveGuestHooksByOwnerLocked(ModId);
+        RemoveNativeHooksByOwnerLocked(ModId);
+    }
+    ResetExtensionsByOwner(ModId);
+}
+
+static void HostLog(SplatModLogLevel Level, const char* Tag, const char* Fmt, ...) {
+    char Buf[2048];
+    va_list Ap;
+    va_start(Ap, Fmt);
+    const int N = std::vsnprintf(Buf, sizeof(Buf), Fmt ? Fmt : "", Ap);
+    va_end(Ap);
+    if (N < 0) return;
+    size_t Len = std::min<size_t>(size_t(N), sizeof(Buf) - 1);
+    while (Len > 0 && (Buf[Len - 1] == '\n' || Buf[Len - 1] == '\r')) Buf[--Len] = '\0';
+    Utils::LogLevel Lv = Utils::LogLevel::Info;
+    if (Level == SPLATMOD_LOG_WARN)
+        Lv = Utils::LogLevel::Warning;
+    else if (Level == SPLATMOD_LOG_ERROR)
+        Lv = Utils::LogLevel::Error;
+    else if (Level == SPLATMOD_LOG_DEBUG)
+        Lv = Utils::LogLevel::Debug;
+    Utils::Logger::WriteLine(Lv, (Tag && *Tag) ? Tag : "mod", Buf);
+}
+
+static const char* HostModsDir() {
+    std::lock_guard Lock(ModMutex());
+    EnsureModsDirInitializedLocked();
+    return ModsDirCache().c_str();
+}
+
+static int ApiActiveSceneType(uint8_t* Mem, int* OutSceneId) {
+    if (Mem) return ControlDefaults::ActiveSceneType(Mem, OutSceneId);
+    return SceneProvider() ? SceneProvider()() : 0;
+}
+static bool ApiMemoryAccessible(const uint8_t* Mem, uint32_t Addr, uint64_t Size) {
+    return MemoryAccessible(Mem, Addr, Size);
+}
+static void ApiWriteMemory(uint8_t* Mem, uint32_t Addr, const void* Bytes, uint32_t Size) {
+    if (!MemoryAccessible(Mem, Addr, Size) || (!Bytes && Size > 0)) return;
+    WriteMemory(Mem, Addr, Bytes, Size);
+}
+static bool ApiIsOnlineMode() {
+    return Online::GetOnlineConfig().Online;
+}
+
+static SplatModEarlyHost EarlyHostInstance = {SPLATMOD_ABI_VERSION, sizeof(SplatModEarlyHost), 0u, &HostLog,
+                                              &HostModsDir};
+static SplatModHost HostInstance = {
+    SPLATMOD_ABI_VERSION,
+    sizeof(SplatModHost),
+    0u,
+    &HostLog,
+    &HostModsDir,
+    &ApiHookGuest,
+    &ApiUnhookGuest,
+    &ApiHookNative,
+    &ApiUnhookNative,
+    &ApiCallGuest,
+    &ApiActiveSceneType,
+    &ApiMemoryAccessible,
+    &ApiWriteMemory,
+    &ApiIsOnlineMode,
+    &ApiAddMenuPage,
+    &ApiAddVpadHook,
+    &ApiAddKpadProvider,
+    &ApiAddAudioTap,
+    &ApiSetFrameCapture,
+    &ApiAddFrameSwapHook,
+    &ApiAddSdlEventHook,
+    &ApiSetRenderHook,
+    &ApiUnhookExtension,
+    &ApiSetDualViewActive,
+    &ApiSetSuppressCinemaHud,
+    &ApiSetRelativeMouseInGamepad,
+    &ApiSetWindowTitle,
+    &ApiRequestScreenMode,
+    &ApiCurrentScreenMode,
+    &ApiRequestPhoto,
+    &ApiRequestQuit,
+    &ApiOpenMenuPage,
+    &ApiCloseMenu,
+};
+
+} // namespace ModDetail
+
+void SetSceneTypeProvider(int (*Provider)()) {
+    ModDetail::SceneProvider() = Provider;
+}
+int GetActiveSceneType() {
+    return ModDetail::SceneProvider() ? ModDetail::SceneProvider()() : 0;
+}
+
+int LoadAndEarlyInit(int Argc, char** Argv, uint32_t GameRevision) {
+    if (Utils::GetEnvFlag("SPLATPORT_NO_MODS", false)) return -1;
+    std::vector<std::filesystem::path> Files;
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        ModDetail::EnsureModsDirInitializedLocked();
+        ModDetail::LoadDisabledModsLocked();
+        ModDetail::EarlyHostInstance.game_revision = GameRevision;
+        ModDetail::HostInstance.game_revision = GameRevision;
+        const std::filesystem::path Dir(ModDetail::ModsDirCache());
+        std::error_code Ec;
+        if (std::filesystem::exists(Dir, Ec) && std::filesystem::is_directory(Dir, Ec)) {
+#if defined(_WIN32)
+            constexpr const char* Ext = ".dll";
+#else
+            constexpr const char* Ext = ".so";
+#endif
+            for (const auto& E : std::filesystem::directory_iterator(Dir, Ec)) {
+                if (E.is_regular_file(Ec) && E.path().extension() == Ext) Files.push_back(E.path());
+            }
+            std::sort(Files.begin(), Files.end());
+        }
+    }
+    std::vector<std::pair<std::string, SplatModEarlyInitFn>> Early;
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        for (const auto& P : Files) {
+            ModDetail::LoadedMod* Mod = nullptr;
+            if (ModDetail::TryLoadModLocked(P, Mod) && Mod && Mod->Enabled && Mod->EarlyInit) {
+                Early.emplace_back(Mod->Id, Mod->EarlyInit);
+            } else if (Mod && !Mod->Enabled) {
+                Utils::TraceLog(Utils::LogLevel::Info, "mods", "Mod '%s' (%s) is disabled in mods_state.ini",
+                                Mod->Name.c_str(), Mod->Id.c_str());
+            }
+        }
+    }
+    for (const auto& [Id, Fn] : Early) {
+        ModDetail::ActiveModScope Scope(Id);
+        const int Code = Fn(&ModDetail::EarlyHostInstance, Argc, Argv);
+        if (Code >= 0) return Code;
+    }
+    return -1;
+}
+
+void InitMods(CPUState* Cpu) {
+    {
+        std::lock_guard Lock(ModDetail::HookMutex());
+        ModDetail::DispatchCpuPtr() = Cpu;
+    }
+    struct PendingInit {
+        size_t Index;
+        std::string Id;
+        SplatModInitFn Fn;
+    };
+    std::vector<PendingInit> Pending;
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        ModDetail::RuntimeInitializedFlag() = true;
+        for (size_t I = 0; I < ModDetail::LoadedMods().size(); ++I) {
+            const auto& M = ModDetail::LoadedMods()[I];
+            if (M.Enabled && !M.Initialized && M.Init) Pending.push_back({I, M.Id, M.Init});
+        }
+    }
+    for (const auto& Item : Pending) {
+        bool Ok = false;
+        {
+            ModDetail::ActiveModScope Scope(Item.Id);
+            Ok = Item.Fn(&ModDetail::HostInstance);
+        }
+        if (Ok) {
+            std::lock_guard Lock(ModDetail::ModMutex());
+            if (Item.Index < ModDetail::LoadedMods().size() && ModDetail::LoadedMods()[Item.Index].Id == Item.Id) {
+                ModDetail::LoadedMods()[Item.Index].Initialized = true;
+            }
+        } else {
+            ModDetail::CleanupModHooksAndExtensions(Item.Id);
+            Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Mod '%s' returned false from splatmod_init",
+                            Item.Id.c_str());
+        }
+    }
+}
+
+void ShutdownMods() {
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        ModDetail::RuntimeInitializedFlag() = false;
+    }
+    std::vector<SplatModShutdownFn> ToShutdown;
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        for (size_t I = ModDetail::LoadedMods().size(); I > 0; --I) {
+            auto& M = ModDetail::LoadedMods()[I - 1];
+            if (M.Initialized && M.Shutdown) ToShutdown.push_back(M.Shutdown);
+            M.Initialized = false;
+        }
+    }
+    for (auto Fn : ToShutdown) Fn();
+    {
+        std::lock_guard Lock(ModDetail::HookMutex());
+        ModDetail::ResetAllGuestHooksLocked();
+        ModDetail::ResetAllNativeHooksLocked();
+        ModDetail::DispatchCpuPtr() = nullptr;
+    }
+    ModDetail::ResetAllExtensions();
+    std::vector<void*> Libs;
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        for (size_t I = ModDetail::LoadedMods().size(); I > 0; --I)
+            Libs.push_back(ModDetail::LoadedMods()[I - 1].LibHandle);
+        ModDetail::LoadedMods().clear();
+    }
+    for (void* Lib : Libs) ModDetail::CloseLib(Lib);
+}
+
+bool LoadModFromPath(const char* Path, uint32_t GameRevision) {
+    if (!Path || !*Path) return false;
+    SplatModInitFn InitFn = nullptr;
+    std::string Id;
+    bool Enabled = true;
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        ModDetail::EnsureModsDirInitializedLocked();
+        ModDetail::LoadDisabledModsLocked();
+        ModDetail::EarlyHostInstance.game_revision = GameRevision;
+        ModDetail::HostInstance.game_revision = GameRevision;
+        ModDetail::RuntimeInitializedFlag() = true;
+        ModDetail::LoadedMod* Mod = nullptr;
+        if (!ModDetail::TryLoadModLocked(Path, Mod) || !Mod) return false;
+        InitFn = Mod->Init;
+        Id = Mod->Id;
+        Enabled = Mod->Enabled;
+    }
+    if (!Enabled) return true;
+    if (!InitFn) return false;
+    bool Ok = false;
+    {
+        ModDetail::ActiveModScope Scope(Id);
+        Ok = InitFn(&ModDetail::HostInstance);
+    }
+    if (Ok) {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        for (auto& M : ModDetail::LoadedMods()) {
+            if (M.Id == Id) {
+                M.Initialized = true;
+                break;
+            }
+        }
+        return true;
+    }
+    ModDetail::CleanupModHooksAndExtensions(Id);
+    return false;
+}
+
+void SetModsDirForTest(const char* Dir) {
+    std::lock_guard Lock(ModDetail::ModMutex());
+    ModDetail::ModsDirCache() = Dir ? Dir : "";
+    ModDetail::DisabledModIds().clear();
+}
+
+void UnloadModsForTest() {
+    ShutdownMods();
+    std::lock_guard Lock(ModDetail::ModMutex());
+    ModDetail::DisabledModIds().clear();
+    ModDetail::ModsDirCache().clear();
+}
+
+bool IsModEnabled(const std::string& ModId) {
+    std::lock_guard Lock(ModDetail::ModMutex());
+    for (const auto& M : ModDetail::LoadedMods()) {
+        if (M.Id == ModId) return M.Enabled;
+    }
+    return false;
+}
+
+bool SetModEnabled(const std::string& ModId, bool Enabled, std::string* OutError) {
+    if (OutError) OutError->clear();
+    std::lock_guard ToggleLock(ModDetail::ToggleMutex());
+
+    if (!Enabled) {
+        bool Found = false;
+        bool WasInit = false;
+        SplatModShutdownFn ShutdownFn = nullptr;
+        {
+            std::lock_guard Lock(ModDetail::ModMutex());
+            for (auto& M : ModDetail::LoadedMods()) {
+                if (M.Id == ModId) {
+                    Found = true;
+                    M.Enabled = false;
+                    WasInit = M.Initialized;
+                    M.Initialized = false;
+                    ShutdownFn = M.Shutdown;
+                    ModDetail::DisabledModIds().insert(ModId);
+                    ModDetail::SaveDisabledModsLocked();
+                    break;
+                }
+            }
+        }
+        if (!Found) {
+            if (OutError) *OutError = "Mod not found";
+            return false;
+        }
+        if (WasInit) {
+            if (ShutdownFn) ShutdownFn();
+            ModDetail::CleanupModHooksAndExtensions(ModId);
+        }
+        Utils::TraceLog(Utils::LogLevel::Info, "mods", "Disabled mod '%s'", ModId.c_str());
+        return true;
+    }
+
+    bool Found = false;
+    bool RuntimeReady = false;
+    bool AlreadyInit = false;
+    SplatModInitFn InitFn = nullptr;
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        RuntimeReady = ModDetail::RuntimeInitializedFlag();
+        for (auto& M : ModDetail::LoadedMods()) {
+            if (M.Id == ModId) {
+                Found = true;
+                AlreadyInit = M.Initialized;
+                InitFn = M.Init;
+                if (!RuntimeReady || AlreadyInit) {
+                    M.Enabled = true;
+                    ModDetail::DisabledModIds().erase(ModId);
+                    ModDetail::SaveDisabledModsLocked();
+                }
+                break;
+            }
+        }
+    }
+    if (!Found) {
+        if (OutError) *OutError = "Mod not found";
+        return false;
+    }
+    if (!RuntimeReady || AlreadyInit) return true;
+    if (!InitFn) {
+        if (OutError) *OutError = "Mod has no init entry point";
+        return false;
+    }
+
+    bool Ok = false;
+    {
+        ModDetail::ActiveModScope Scope(ModId);
+        Ok = InitFn(&ModDetail::HostInstance);
+    }
+    if (!Ok) {
+        ModDetail::CleanupModHooksAndExtensions(ModId);
+        if (OutError) *OutError = "Mod failed to initialize";
+        return false;
+    }
+
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        for (auto& M : ModDetail::LoadedMods()) {
+            if (M.Id == ModId) {
+                M.Enabled = true;
+                M.Initialized = true;
+                ModDetail::DisabledModIds().erase(ModId);
+                ModDetail::SaveDisabledModsLocked();
+                break;
+            }
+        }
+    }
+    Utils::TraceLog(Utils::LogLevel::Info, "mods", "Enabled mod '%s'", ModId.c_str());
+    return true;
+}
+
+bool DeleteMod(const std::string& ModId, std::string* OutError) {
+    if (OutError) OutError->clear();
+    std::lock_guard ToggleLock(ModDetail::ToggleMutex());
+
+    bool Found = false;
+    bool WasInit = false;
+    SplatModShutdownFn ShutdownFn = nullptr;
+    void* LibHandle = nullptr;
+    std::string ModPath;
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        for (size_t I = 0; I < ModDetail::LoadedMods().size(); ++I) {
+            if (ModDetail::LoadedMods()[I].Id == ModId) {
+                Found = true;
+                WasInit = ModDetail::LoadedMods()[I].Initialized;
+                ShutdownFn = ModDetail::LoadedMods()[I].Shutdown;
+                LibHandle = ModDetail::LoadedMods()[I].LibHandle;
+                ModPath = ModDetail::LoadedMods()[I].Path;
+                ModDetail::LoadedMods().erase(ModDetail::LoadedMods().begin() + ptrdiff_t(I));
+                ModDetail::DisabledModIds().erase(ModId);
+                ModDetail::SaveDisabledModsLocked();
+                break;
+            }
+        }
+    }
+    if (!Found) {
+        if (OutError) *OutError = "Mod not found";
+        return false;
+    }
+    if (WasInit) {
+        if (ShutdownFn) ShutdownFn();
+        ModDetail::CleanupModHooksAndExtensions(ModId);
+    }
+    ModDetail::CloseLib(LibHandle);
+
+    std::error_code Ec;
+    const std::filesystem::path FilePath(ModPath);
+    if (!std::filesystem::remove(FilePath, Ec) && std::filesystem::exists(FilePath, Ec)) {
+        if (OutError) *OutError = Ec ? Ec.message() : "Failed to delete mod file";
+        Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Unloaded mod '%s' but could not delete '%s': %s",
+                        ModId.c_str(), ModPath.c_str(), Ec.message().c_str());
+        return false;
+    }
+    Utils::TraceLog(Utils::LogLevel::Info, "mods", "Deleted mod '%s' (%s)", ModId.c_str(), ModPath.c_str());
+    return true;
+}
+
+size_t RescanMods() {
+    std::lock_guard ToggleLock(ModDetail::ToggleMutex());
+
+    struct PendingRescan {
+        std::string Id;
+        SplatModInitFn Init;
+    };
+    std::vector<PendingRescan> PendingInit;
+    size_t AddedCount = 0;
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        ModDetail::EnsureModsDirInitializedLocked();
+        ModDetail::LoadDisabledModsLocked();
+        const bool RuntimeReady = ModDetail::RuntimeInitializedFlag();
+        const std::filesystem::path ModsDir(ModDetail::ModsDirCache());
+        std::error_code Ec;
+        if (!std::filesystem::exists(ModsDir, Ec) || !std::filesystem::is_directory(ModsDir, Ec)) return 0;
+
+        std::vector<std::filesystem::path> CandidateFiles;
+#if defined(_WIN32)
+        constexpr const char* Ext = ".dll";
+#else
+        constexpr const char* Ext = ".so";
+#endif
+        for (const auto& Entry : std::filesystem::directory_iterator(ModsDir, Ec)) {
+            if (!Entry.is_regular_file(Ec)) continue;
+            if (Entry.path().extension() == Ext) CandidateFiles.push_back(Entry.path());
+        }
+        std::sort(CandidateFiles.begin(), CandidateFiles.end(),
+                  [](const auto& A, const auto& B) { return A.filename() < B.filename(); });
+
+        for (const auto& FilePath : CandidateFiles) {
+            bool AlreadyLoaded = false;
+            for (const auto& Existing : ModDetail::LoadedMods()) {
+                std::error_code EqEc;
+                if (Existing.Path == FilePath.string() ||
+                    std::filesystem::equivalent(std::filesystem::path(Existing.Path), FilePath, EqEc)) {
+                    AlreadyLoaded = true;
+                    break;
+                }
+            }
+            if (AlreadyLoaded) continue;
+            ModDetail::LoadedMod* Mod = nullptr;
+            if (ModDetail::TryLoadModLocked(FilePath, Mod) && Mod) {
+                ++AddedCount;
+                if (RuntimeReady && Mod->Enabled && Mod->Init) PendingInit.push_back({Mod->Id, Mod->Init});
+            }
+        }
+    }
+    for (const auto& Item : PendingInit) {
+        bool Ok = false;
+        {
+            ModDetail::ActiveModScope Scope(Item.Id);
+            Ok = Item.Init(&ModDetail::HostInstance);
+        }
+        if (Ok) {
+            std::lock_guard Lock(ModDetail::ModMutex());
+            for (auto& M : ModDetail::LoadedMods()) {
+                if (M.Id == Item.Id) {
+                    M.Initialized = true;
+                    break;
+                }
+            }
+        } else {
+            ModDetail::CleanupModHooksAndExtensions(Item.Id);
+            Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Newly rescanned mod '%s' failed to initialize",
+                            Item.Id.c_str());
+        }
+    }
+    return AddedCount;
+}
+
+const SplatModHost* HostApi() {
+    return &ModDetail::HostInstance;
+}
+
+} // namespace SplatPortEngine::Runtime::Mods

@@ -2,9 +2,9 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -18,9 +18,6 @@ func TestRunPrepareNeedsAGameFolder(t *testing.T) {
 }
 
 func TestRunPrepareRejectsAnUnsupportedCopy(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 not in PATH")
-	}
 	dump := t.TempDir()
 	for _, folder := range []string{"code", "content", "meta"} {
 		if err := os.MkdirAll(filepath.Join(dump, folder), 0755); err != nil {
@@ -36,6 +33,19 @@ func TestRunPrepareRejectsAnUnsupportedCopy(t *testing.T) {
 	}
 	if got := runPrepare("..", false, dump); got != exitUnsupportedROM {
 		t.Errorf("Expected exit code %d for an unsupported copy, got %d", exitUnsupportedROM, got)
+	}
+}
+
+func TestRunPrepareRejectsAnInvalidOverlay(t *testing.T) {
+	dump := t.TempDir()
+	for _, folder := range []string{"code", "content", "meta"} {
+		if err := os.MkdirAll(filepath.Join(dump, folder), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	missingOverlay := filepath.Join(t.TempDir(), "does-not-exist")
+	if got := runPrepareWithOverlays("..", false, dump, []string{missingOverlay}, false, false); got != exitUnsupportedROM {
+		t.Errorf("Expected exit code %d for an invalid overlay, got %d", exitUnsupportedROM, got)
 	}
 }
 
@@ -59,5 +69,29 @@ func TestRunPlayReturnsTheGameExitCode(t *testing.T) {
 	}
 	if got := runPlay(repoRoot, false); got != 7 {
 		t.Errorf("Expected the game's exit code 7, got %d", got)
+	}
+}
+
+func TestPathTooLongLine(t *testing.T) {
+	short := `C:\Users\sam\Games\RecompLauncher\splatpc\recompdata\b`
+	long := `C:\Users\samantha.longname\Games\RecompLauncher\Library\Nintendo\splatpc\recompdata\b`
+	cases := []struct {
+		dir, output string
+		want        bool
+	}{
+		{short, "Gambit_part0001.cpp: error: expected ';'", false},
+		{long, "Gambit_part0001.cpp: error: expected ';'", true},
+		{short, "ninja: fatal: CreateProcess: The filename or extension is too long.", true},
+		{short, "System.IO.PathTooLongException: The specified path, file name, or both are too long.", true},
+		{short, "error: unable to open output file: File name too long", true},
+	}
+	for _, c := range cases {
+		line := pathTooLongLine(c.dir, c.output)
+		if got := line != ""; got != c.want {
+			t.Errorf("pathTooLongLine(%q, %q) = %q, expected a line: %v", c.dir, c.output, line, c.want)
+		}
+		if line != "" && (!strings.Contains(line, "The filename or extension is too long") || !strings.Contains(line, c.dir)) {
+			t.Errorf("pathTooLongLine line %q must name the error text and %s", line, c.dir)
+		}
 	}
 }

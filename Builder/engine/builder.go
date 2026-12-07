@@ -22,17 +22,22 @@ import (
 // from the Git release/CI tag so CMake embeds the client version without a VERSION file.
 var ReleaseTag string
 
+var firstPartyModTargets = []string{
+	"SplatPortDiscordRpcMod",
+	"SplatPortPlazaSixtyFpsMod",
+}
+
 func versionDefines(releaseTag string) []string {
 	tag := strings.TrimSpace(releaseTag)
 	if tag != "" {
 		return []string{
-			fmt.Sprintf("-DRBREW_APP_VERSION=%s", tag),
-			fmt.Sprintf("-DRBREW_BUILD_VERSION=%s", tag),
+			fmt.Sprintf("-DSPLATPORT_APP_VERSION=%s", tag),
+			fmt.Sprintf("-DSPLATPORT_BUILD_VERSION=%s", tag),
 		}
 	}
 	return []string{
-		"-DRBREW_APP_VERSION=",
-		"-DRBREW_BUILD_VERSION=dev",
+		"-DSPLATPORT_APP_VERSION=",
+		"-DSPLATPORT_BUILD_VERSION=dev",
 	}
 }
 
@@ -61,7 +66,11 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 	downloadsDir := filepath.Join(buildDir, "downloads")
 	depsDir := filepath.Join(buildDir, "deps")
 	manifestDir := filepath.Join(repoRoot, "Manifest")
-	recompilerDir := filepath.Join(repoRoot, "recompiler")
+	engineDir := filepath.Join(repoRoot, "SplatPortEngine")
+	engineBuild := filepath.Join(buildDir, "splatport")
+	genDir := filepath.Join(engineBuild, "generated")
+	genManifestDir := filepath.Join(genDir, "Manifest")
+	genGambitDir := filepath.Join(genDir, "Gambit")
 
 	var cleanErr error
 	if cfg.CleanBuild {
@@ -118,12 +127,6 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 		prefixRoot: depsDir,
 		log:        log,
 	}
-	python, pythonVersion, ok := prereq.FindPython()
-	if !ok {
-		failDone(fmt.Errorf("Python 3 was not found (python3, python and py -3 were tried)"))
-		return
-	}
-	log("Python: %s (%s)", strings.Join(python, " "), pythonVersion)
 
 	// STEP 1: Process and combine ROMs
 	progress(1, "Preparing ROMs", "Validating and merging game dump files", 0.05)
@@ -131,11 +134,22 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 	gameSourceDump := cfg.BaseDumpPath
 	if len(overlays) > 0 {
 		stagingROM := filepath.Join(buildDir, "staging-rom")
-		log("Overlays/mods detected. Merging into %s...", stagingROM)
-		_ = os.RemoveAll(stagingROM)
-		if err := roms.CombineROMsContext(ctx, cfg.BaseDumpPath, overlays, stagingROM, log); err != nil {
-			failDone(fmt.Errorf("merging ROMs: %w", err))
-			return
+		stagingStamp := filepath.Join(stagingROM, stagingStampName)
+		stagingFP, fpErr := stagingROMFingerprint(cfg.BaseDumpPath, overlays)
+		if !cfg.CleanBuild && fpErr == nil && stampMatches(stagingStamp, stagingFP) &&
+			fileExistsRegular(filepath.Join(stagingROM, "code", "Gambit.rpx")) &&
+			fileExistsRegular(filepath.Join(stagingROM, "meta", "meta.xml")) {
+			log("Staging ROM is already up to date; skipping merge.")
+		} else {
+			log("Overlays/mods detected. Merging into %s...", stagingROM)
+			_ = os.RemoveAll(stagingROM)
+			if err := roms.CombineROMsContext(ctx, cfg.BaseDumpPath, overlays, stagingROM, log); err != nil {
+				failDone(fmt.Errorf("merging ROMs: %w", err))
+				return
+			}
+			if fp, postErr := stagingROMFingerprint(cfg.BaseDumpPath, overlays); postErr == nil {
+				_ = writeStamp(stagingStamp, fp)
+			}
 		}
 		gameSourceDump = stagingROM
 	}
@@ -155,36 +169,18 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 		return
 	}
 
-	// Select manifest using plt_resolver.py
 	log("Selecting manifest for Gambit.rpx...")
-	cmdSelect := python.Command(ctx, filepath.Join(recompilerDir, "tools", "plt_resolver.py"),
-		"select", "--rpx", rpxPath, "--manifest-dir", manifestDir)
-	cmdSelect.Env = prereq.ToolEnv(os.Environ())
-	selectOut, err := cmdSelect.Output()
+	manifestInfo, err := roms.SelectManifest(manifestDir, rpxPath)
 	if err != nil {
 		failDone(fmt.Errorf("unsupported game version or manifest selection failed: %w", err))
 		return
 	}
-	selectedManifest := strings.TrimSpace(string(selectOut))
-	log("Selected manifest: %s", filepath.Base(selectedManifest))
-
-	// Read app_version from manifest
-	gameRevision := "16"
-	if data, err := os.ReadFile(selectedManifest); err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "app_version") {
-				parts := strings.Split(line, "=")
-				if len(parts) >= 2 {
-					val := strings.TrimSpace(parts[1])
-					val = strings.Split(val, "#")[0]
-					gameRevision = strings.TrimSpace(val)
-					break
-				}
-			}
-		}
+	selectedManifest := manifestInfo.Path
+	gameRevision := manifestInfo.AppVersion
+	if gameRevision == "" {
+		gameRevision = "16"
 	}
-	log("Detected game version: %s", gameRevision)
+	log("Selected manifest: %s (%s, revision %s)", filepath.Base(selectedManifest), manifestInfo.ID, gameRevision)
 
 	// STEP 2: Wii U Folders & Resources
 	progress(2, "Wii U Resources & Fonts", "Initializing Wii U folders and Cemu replacement fonts", 0.15)
@@ -199,10 +195,10 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 	}
 
 	// STEP 3 & 4: Graphics & native dependencies
-	progress(3, "Graphics Libraries", "Downloading and building SDL2 and glslang", 0.25)
-	log("=== Step 3/8: SDL2 & glslang Dependencies ===")
-	if err := buildVulkanGraphicsDeps(ctx, buildDir, downloadsDir, depsDir, recompilerDir, cmake, python, log); err != nil {
-		failDone(err)
+	progress(3, "Graphics Libraries", "Downloading and building SDL3 and glslang", 0.25)
+	log("=== Step 3/8: SDL3 & glslang Dependencies ===")
+	if err := installGraphicsDependencies(deps); err != nil {
+		failDone(fmt.Errorf("building Vulkan graphics dependencies: %w", err))
 		return
 	}
 	if err := ctx.Err(); err != nil {
@@ -212,7 +208,7 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 
 	progress(4, "Native Libraries", "Setting up volk and the libraries the game links", 0.35)
 	log("=== Step 4/8: Native Libraries ===")
-	libs, volkDir, volkPrefix, err := prepareNativeDependencies(deps, recompilerDir, log)
+	libs, volkDir, volkPrefix, err := prepareNativeDependencies(deps, false, log)
 	if err != nil {
 		failDone(err)
 		return
@@ -222,80 +218,100 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 		return
 	}
 
-	// STEP 5: Build RebrewU recompiler
-	progress(5, "RebrewU Recompiler", "Building the RebrewU recompiler executable", 0.45)
-	log("=== Step 5/8: RebrewU Recompiler ===")
-	rebrewuExe, err := buildRebrewu(ctx, recompilerDir, buildDir, cmake, libs, log)
-	if err != nil {
-		failDone(err)
-		return
-	}
-	if err := ctx.Err(); err != nil {
-		failDone(err)
-		return
-	}
-
-	// STEP 6: Recompile RPX to C++
-	progress(6, "Decompiling Gambit.rpx", "Translating PowerPC code into native C++", 0.55)
-	log("=== Step 6/8: RPX to C++ Decompilation ===")
-	generatedDir := filepath.Join(buildDir, "generated", "Gambit")
-	_ = os.MkdirAll(generatedDir, 0755)
-
-	cmdRecompile := proc.CommandContext(ctx, rebrewuExe, "recompile",
-		"--rpx", rpxPath,
-		"--output", generatedDir,
-		"--manifest", selectedManifest,
+	// STEP 5: Configure SplatPortEngine and build SplatPortRecompiler
+	progress(5, "SplatPortRecompiler", "Building the SplatPortRecompiler executable", 0.45)
+	log("=== Step 5/8: SplatPortRecompiler ===")
+	engineDefines := buildEngineDefines(depsDir, volkDir, volkPrefix, libs, cmake,
+		fmt.Sprintf("-DSPLATPORT_RPX=%s", rpxPath),
+		fmt.Sprintf("-DSPLATPORT_MANIFEST=%s", selectedManifest),
+		fmt.Sprintf("-DSPLATPORT_MANIFEST_DIR=%s", manifestDir),
+		fmt.Sprintf("-DSPLATPORT_GENERATED_DIR=%s", genGambitDir),
+		fmt.Sprintf("-DSPLATPORT_TITLE_METADATA=%s", metaPath),
+		"-DSPLATPORT_BUILD_TESTS=OFF",
 	)
-	if err := runCmdWithLog(cmdRecompile, log); err != nil {
-		failDone(fmt.Errorf("RPX recompilation failed: %w", err))
+	recompilerExe, err := configureAndBuildRecompiler(ctx, engineDir, engineBuild, cmake, engineDefines, log)
+	if err != nil {
+		failDone(err)
 		return
 	}
 	if err := ctx.Err(); err != nil {
 		failDone(err)
 		return
 	}
-	log("C++ code successfully generated in %s", generatedDir)
 
-	// STEP 7: Build the game
+	// STEP 6: Emit Manifest C++ tables and recompile RPX to C++
+	progress(6, "Decompiling Gambit.rpx", "Emitting manifest tables and translating PowerPC code into native C++", 0.55)
+	log("=== Step 6/8: Manifest Emission & RPX to C++ Decompilation ===")
+	if err := os.MkdirAll(genManifestDir, 0755); err != nil {
+		failDone(err)
+		return
+	}
+	if err := os.MkdirAll(genGambitDir, 0755); err != nil {
+		failDone(err)
+		return
+	}
+
+	beforeCpp, _ := listCppFiles(genGambitDir)
+	codegenStamp := filepath.Join(genDir, codegenStampName)
+	codegenFP, codegenFPErr := codegenFingerprint(recompilerExe, manifestDir, selectedManifest, rpxPath)
+	if !cfg.CleanBuild && codegenFPErr == nil && stampMatches(codegenStamp, codegenFP) &&
+		codegenSentinelsExist(genManifestDir, genGambitDir) {
+		log("Recompiler, manifests, and Gambit.rpx unchanged; skipping codegen (reusing existing generated C++).")
+	} else {
+		cmdManifestEmit := proc.CommandContext(ctx, recompilerExe, "manifest", "emit",
+			"--manifest", selectedManifest,
+			"--emit-dir", genManifestDir,
+		)
+		if err := runCmdWithLog(cmdManifestEmit, log); err != nil {
+			failDone(fmt.Errorf("manifest C++ emission failed: %w", err))
+			return
+		}
+		if err := ctx.Err(); err != nil {
+			failDone(err)
+			return
+		}
+
+		cmdRecompile := proc.CommandContext(ctx, recompilerExe, "recompile",
+			"--rpx", rpxPath,
+			"--output", genGambitDir,
+			"--manifest", selectedManifest,
+		)
+		if err := runCmdWithLog(cmdRecompile, log); err != nil {
+			failDone(fmt.Errorf("RPX recompilation failed: %w", err))
+			return
+		}
+		if err := ctx.Err(); err != nil {
+			failDone(err)
+			return
+		}
+		if codegenFPErr == nil {
+			_ = writeStamp(codegenStamp, codegenFP)
+		}
+		log("C++ code successfully generated in %s", genGambitDir)
+	}
+	afterCpp, _ := listCppFiles(genGambitDir)
+
+	// STEP 7: Re-configure CMake only if Splatoon target isn't generated yet or shard files changed,
+	// then build game, AOT tool, and mods
 	progress(7, "Compiling Splatoon", fmt.Sprintf("C++ compilation with %d parallel jobs", cfg.ParallelJobs), 0.70)
-	log("=== Step 7/8: Compiling Native Game (%d jobs) ===", cfg.ParallelJobs)
-	gameBuild := filepath.Join(buildDir, "game")
-	gameDefines := append(portBaseDefines(depsDir, volkDir, volkPrefix, libs),
-		fmt.Sprintf("-DRBREW_GAME_REVISION=%s", gameRevision),
-		fmt.Sprintf("-DRBREW_RPX=%s", rpxPath),
-		fmt.Sprintf("-DGAMBIT_GENERATED_DIR=%s", generatedDir),
-		"-DRBREW_BUILD_GAME=ON",
-		"-DRBREW_ENABLE_COVERAGE=OFF",
-		"-DRBREW_ENABLE_PPC_FALLBACK=OFF",
-		"-DRBREW_DIAGNOSTIC_RUNTIME=OFF",
-		"-DRBREW_TEXTURE_DIAGNOSTICS=OFF",
-	)
-	gameDefines = append(gameDefines, versionDefines(ReleaseTag)...)
-	if cmake.isWindowsMinGW() {
-		gameDefines = append(gameDefines, "-DCMAKE_EXE_LINKER_FLAGS=-static")
-	}
-	cmdGameCfg := proc.CommandContext(ctx, cmake.exe, cmake.configureArgs(filepath.Join(recompilerDir, "port"), gameBuild, gameDefines...)...)
-	if err := runCmdWithLog(cmdGameCfg, log); err != nil {
-		failDone(fmt.Errorf("CMake configuration of the game failed: %w", err))
-		return
+	log("=== Step 7/8: Compiling Native Game & Mods (%d jobs) ===", cfg.ParallelJobs)
+	if !cmake.hasSplatoonTarget(engineBuild) || !slices.Equal(beforeCpp, afterCpp) {
+		if err := ensureCMakeConfigured(ctx, cmake, engineDir, engineBuild, engineDefines, true, log); err != nil {
+			failDone(err)
+			return
+		}
+	} else {
+		log("Splatoon target already configured; skipping redundant CMake reconfigure.")
 	}
 	if err := ctx.Err(); err != nil {
 		failDone(err)
 		return
 	}
 
-	cmdGameBuild := proc.CommandContext(ctx, cmake.exe, cmake.buildArgs(gameBuild, "Gambit")...)
+	buildTargets := append([]string{"Splatoon", "SplatPortCachePrepare"}, firstPartyModTargets...)
+	cmdGameBuild := proc.CommandContext(ctx, cmake.exe, cmake.buildTargetsArgs(engineBuild, buildTargets...)...)
 	if err := runCmdWithLog(cmdGameBuild, log); err != nil {
-		failDone(fmt.Errorf("compiling Splatoon executable: %w", err))
-		return
-	}
-	if err := ctx.Err(); err != nil {
-		failDone(err)
-		return
-	}
-	cmdCacheToolBuild := proc.CommandContext(ctx, cmake.exe, cmake.buildArgs(gameBuild, "cache_prepare")...)
-	if err := runCmdWithLog(cmdCacheToolBuild, log); err != nil {
-		failDone(fmt.Errorf("compiling AOT shader tool (cache_prepare): %w", err))
+		failDone(fmt.Errorf("compiling Splatoon and mods failed: %w", err))
 		return
 	}
 	if err := ctx.Err(); err != nil {
@@ -304,46 +320,66 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 	}
 
 	// STEP 8: Packaging game folder
-	progress(8, "Packaging Game Directory", "Copying executable, assets, and custom settings", 0.90)
+	progress(8, "Packaging Game Directory", "Copying executable, mods, assets, and custom settings", 0.90)
 	log("=== Step 8/8: Game Packaging ===")
 	_ = os.MkdirAll(cfg.OutputDir, 0755)
 
-	exeSource, err := builtExecutable(gameBuild, "Splatoon")
+	binDir := filepath.Join(engineBuild, "bin")
+	exeSource, err := builtExecutable(binDir, "Splatoon")
 	if err != nil {
 		failDone(err)
 		return
 	}
 	exeDest := GameExecutable(cfg.OutputDir)
-	if err := copySingleFile(exeSource, exeDest); err != nil {
+	copiedExe, err := copyFileIfDifferent(exeSource, exeDest)
+	if err != nil {
 		failDone(fmt.Errorf("copying executable: %w", err))
 		return
 	}
-	_ = os.Chmod(exeDest, 0755)
+	if copiedExe {
+		_ = os.Chmod(exeDest, 0755)
+	}
 
-	// Copy content and meta
-	log("Copying game content (content/ and meta/)...")
-	if err := copyDirectoryTreeContext(ctx, filepath.Join(gameSourceDump, "content"), filepath.Join(cfg.OutputDir, "content")); err != nil && ctx.Err() != nil {
+	if err := copyBuiltMods(filepath.Join(binDir, "mods"), filepath.Join(cfg.OutputDir, "mods"), log); err != nil {
+		failDone(fmt.Errorf("copying native mods: %w", err))
+		return
+	}
+
+	// Copy content and meta incrementally (skip files whose size + mtime already match)
+	log("Syncing game content (content/ and meta/)...")
+	contentCopied, contentSkipped, err := copyDirectoryTreeIncrementalContext(ctx, filepath.Join(gameSourceDump, "content"), filepath.Join(cfg.OutputDir, "content"))
+	if err != nil && ctx.Err() != nil {
 		failDone(ctx.Err())
 		return
 	}
-	if err := copyDirectoryTreeContext(ctx, filepath.Join(gameSourceDump, "meta"), filepath.Join(cfg.OutputDir, "meta")); err != nil && ctx.Err() != nil {
+	metaCopied, metaSkipped, err := copyDirectoryTreeIncrementalContext(ctx, filepath.Join(gameSourceDump, "meta"), filepath.Join(cfg.OutputDir, "meta"))
+	if err != nil && ctx.Err() != nil {
 		failDone(ctx.Err())
 		return
 	}
+	log("Game assets synced: %d copied, %d unchanged.", contentCopied+metaCopied, contentSkipped+metaSkipped)
 
 	// Ahead-of-time shader translation & SPIR-V compilation from ROM content.
-	if cacheToolExe, toolErr := builtExecutable(gameBuild, "cache_prepare"); toolErr == nil {
-		progress(8, "Packaging Game Directory", "Compiling game shaders ahead-of-time (this may take a few minutes)", 0.94)
+	if cacheToolExe, toolErr := builtExecutable(binDir, "SplatPortCachePrepare"); toolErr == nil {
 		vulkanCacheDir := filepath.Join(cfg.OutputDir, "vulkan_cache")
-		_ = os.MkdirAll(vulkanCacheDir, 0755)
-		log("Compiling game shaders ahead-of-time from %s into %s...", gameSourceDump, vulkanCacheDir)
-		cmdAot := proc.CommandContext(ctx, cacheToolExe, "--aot", gameSourceDump, vulkanCacheDir)
-		if aotErr := runCmdWithLog(cmdAot, log); aotErr != nil {
-			if ctx.Err() != nil {
-				failDone(ctx.Err())
-				return
+		aotStamp := filepath.Join(vulkanCacheDir, aotStampName)
+		aotFP, aotErr := aotCacheFingerprint(cacheToolExe, gameSourceDump)
+		if !cfg.CleanBuild && aotErr == nil && stampMatches(aotStamp, aotFP) && aotCachePopulated(vulkanCacheDir) {
+			log("AOT shader cache is already up to date; skipping shader compilation.")
+		} else {
+			progress(8, "Packaging Game Directory", "Compiling game shaders ahead-of-time (this may take a few minutes)", 0.94)
+			_ = os.MkdirAll(vulkanCacheDir, 0755)
+			log("Compiling game shaders ahead-of-time from %s into %s...", gameSourceDump, vulkanCacheDir)
+			cmdAot := proc.CommandContext(ctx, cacheToolExe, "--aot", gameSourceDump, vulkanCacheDir)
+			if runErr := runCmdWithLog(cmdAot, log); runErr != nil {
+				if ctx.Err() != nil {
+					failDone(ctx.Err())
+					return
+				}
+				log("Warning: AOT shader preparation finished with errors: %v", runErr)
+			} else if aotErr == nil {
+				_ = writeStamp(aotStamp, aotFP)
 			}
-			log("Warning: AOT shader preparation finished with errors: %v", aotErr)
 		}
 	} else {
 		log("Warning: AOT shader tool unavailable: %v", toolErr)
@@ -355,7 +391,7 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 		_ = os.MkdirAll(filepath.Join(cfg.OutputDir, "texture-dump"), 0755)
 	}
 
-	// Write settings.ini (native binary reads online & gameplay settings directly; no wrapper scripts)
+	// Write settings.ini
 	log("Writing custom settings (player nickname: %s)...", cfg.PlayerName)
 	if cfg.EnableOnline && strings.TrimSpace(cfg.OnlineServer) != "" {
 		log("Online multiplayer configured: server %s (pseudo: '%s')", strings.TrimSpace(cfg.OnlineServer), cfg.PlayerName)
@@ -378,6 +414,8 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 			}
 		}
 	}
+	// Remove the legacy AtmosphereMod.ini left by older builds (mod moved out of tree).
+	_ = os.Remove(filepath.Join(cfg.OutputDir, "mods", "AtmosphereMod.ini"))
 	// Remove legacy launcher scripts if present from earlier builds
 	_ = os.Remove(filepath.Join(cfg.OutputDir, "Splatoon.sh"))
 	_ = os.Remove(filepath.Join(cfg.OutputDir, "Launch_Splatoon.bat"))
@@ -407,14 +445,19 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 	cb.OnDone(true, nil, elapsed, appImagePath)
 }
 
-// RunRuntimeBuild downloads and builds all native dependencies, the RebrewU
-// recompiler, and the port runtime (plus CTest regression tests when
-// buildTests is true) without needing a game dump.
+// RunRuntimeBuild downloads and builds all native dependencies, SplatPortRecompiler,
+// SplatPortRenderer, SplatPortRuntime, first-party mods, and CTest regression tests
+// (when buildTests is true) without needing a game dump.
 func RunRuntimeBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, buildTests bool, sink func(string)) error {
 	buildDir := filepath.Join(repoRoot, "build")
 	downloadsDir := filepath.Join(buildDir, "downloads")
 	depsDir := filepath.Join(buildDir, "deps")
-	recompilerDir := filepath.Join(repoRoot, "recompiler")
+	manifestDir := filepath.Join(repoRoot, "Manifest")
+	engineDir := filepath.Join(repoRoot, "SplatPortEngine")
+	engineBuild := filepath.Join(buildDir, "splatport")
+	genDir := filepath.Join(engineBuild, "generated")
+	genManifestDir := filepath.Join(genDir, "Manifest")
+	genGambitDir := filepath.Join(genDir, "Gambit")
 
 	_ = os.MkdirAll(downloadsDir, 0755)
 	_ = os.MkdirAll(depsDir, 0755)
@@ -422,12 +465,6 @@ func RunRuntimeBuild(ctx context.Context, repoRoot string, cfg settings.Configur
 	buildLog := openBuildLog(filepath.Join(buildDir, "build.log"), sink)
 	defer buildLog.close()
 	log := buildLog.printf
-
-	python, pythonVersion, ok := prereq.FindPython()
-	if !ok {
-		return fmt.Errorf("Python 3 was not found")
-	}
-	log("Python: %s (%s)", strings.Join(python, " "), pythonVersion)
 
 	cmake := newCMakeProject(cfg.ParallelJobs)
 	log("CMake: %s (%s)", cmake.exe, cmake.generator)
@@ -441,91 +478,94 @@ func RunRuntimeBuild(ctx context.Context, repoRoot string, cfg settings.Configur
 		log:        log,
 	}
 
-	if err := buildVulkanGraphicsDeps(ctx, buildDir, downloadsDir, depsDir, recompilerDir, cmake, python, log); err != nil {
-		return err
+	if err := installGraphicsDependencies(deps); err != nil {
+		return fmt.Errorf("building Vulkan dependencies: %w", err)
 	}
-	libs, volkDir, volkPrefix, err := prepareNativeDependencies(deps, recompilerDir, log)
+	libs, volkDir, volkPrefix, err := prepareNativeDependencies(deps, buildTests, log)
 	if err != nil {
 		return err
 	}
-	if _, err := buildRebrewu(ctx, recompilerDir, buildDir, cmake, libs, log); err != nil {
-		return err
-	}
 
-	portBuild := filepath.Join(buildDir, "port")
 	testsFlag := "OFF"
 	if buildTests {
 		testsFlag = "ON"
 	}
-	portDefines := append(portBaseDefines(depsDir, volkDir, volkPrefix, libs),
-		"-DRBREW_BUILD_GAME=OFF",
-		"-DRBREW_BUILD_TESTS="+testsFlag,
+	engineDefines := buildEngineDefines(depsDir, volkDir, volkPrefix, libs, cmake,
+		fmt.Sprintf("-DSPLATPORT_MANIFEST_DIR=%s", manifestDir),
+		fmt.Sprintf("-DSPLATPORT_GENERATED_DIR=%s", genGambitDir),
+		"-DSPLATPORT_BUILD_TESTS="+testsFlag,
 	)
-	portDefines = append(portDefines, versionDefines(ReleaseTag)...)
-	if cmake.isWindowsMinGW() {
-		portDefines = append(portDefines, "-DCMAKE_EXE_LINKER_FLAGS=-static")
+
+	recompilerExe, err := configureAndBuildRecompiler(ctx, engineDir, engineBuild, cmake, engineDefines, log)
+	if err != nil {
+		return err
 	}
-	cmdPortCfg := proc.CommandContext(ctx, cmake.exe, cmake.configureArgs(filepath.Join(recompilerDir, "port"), portBuild, portDefines...)...)
-	if err := runCmdWithLog(cmdPortCfg, log); err != nil {
-		return fmt.Errorf("CMake configuration of port runtime failed: %w", err)
+
+	// Emit Manifest headers & address tables before building SplatPortRuntime/Tests.
+	if err := os.MkdirAll(genManifestDir, 0755); err != nil {
+		return err
 	}
-	cmdPortBuild := proc.CommandContext(ctx, cmake.exe, cmake.buildArgs(portBuild, "")...)
+	defaultManifest := filepath.Join(manifestDir, "Gambit_v16.manifest")
+	manifestStamp := filepath.Join(genDir, manifestEmitStampName)
+	manifestFP, fpErr := codegenFingerprint(recompilerExe, manifestDir, defaultManifest, "")
+	if fpErr == nil && stampMatches(manifestStamp, manifestFP) && manifestSentinelsExist(genManifestDir) {
+		log("Recompiler and manifests unchanged; skipping manifest C++ emission.")
+	} else {
+		cmdManifestEmit := proc.CommandContext(ctx, recompilerExe, "manifest", "emit",
+			"--manifest", defaultManifest,
+			"--emit-dir", genManifestDir,
+		)
+		if err := runCmdWithLog(cmdManifestEmit, log); err != nil {
+			return fmt.Errorf("manifest C++ emission failed: %w", err)
+		}
+		if fpErr == nil {
+			_ = writeStamp(manifestStamp, manifestFP)
+		}
+	}
+
+	cmdPortBuild := proc.CommandContext(ctx, cmake.exe, cmake.buildArgs(engineBuild, "")...)
 	if err := runCmdWithLog(cmdPortBuild, log); err != nil {
-		return fmt.Errorf("compiling port runtime: %w", err)
+		return fmt.Errorf("compiling SplatPortEngine runtime and tests: %w", err)
 	}
 	log("Runtime and dependencies built successfully in %s.", buildDir)
 	return nil
 }
 
-func buildVulkanGraphicsDeps(ctx context.Context, buildDir, downloadsDir, depsDir, recompilerDir string, cmake cmakeProject, python prereq.Python, log logFunc) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	sdlZip := filepath.Join(downloadsDir, "SDL2-2.32.10.zip")
-	glslangTar := filepath.Join(downloadsDir, "glslang-16.4.0.tar.gz")
-
-	if _, err := os.Stat(sdlZip); err != nil {
-		log("Downloading SDL2...")
-		if err := downloadFile(ctx, "https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.zip", sdlZip); err != nil {
-			return err
-		}
-	}
-	if _, err := os.Stat(glslangTar); err != nil {
-		log("Downloading glslang...")
-		if err := downloadFile(ctx, "https://github.com/KhronosGroup/glslang/archive/refs/tags/16.4.0.tar.gz", glslangTar); err != nil {
-			return err
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-
-	sdlSource := filepath.Join(downloadsDir, "SDL2-2.32.10")
-	if _, err := os.Stat(sdlSource); err != nil {
-		log("Extracting SDL2...")
-		cmdExtract := python.Command(ctx, "-c", "import zipfile, sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])", sdlZip, downloadsDir)
-		if err := runCmdWithLog(cmdExtract, log); err != nil {
-			return fmt.Errorf("extracting SDL2: %w", err)
-		}
-	}
-
-	cmdBuildDeps := python.Command(ctx, filepath.Join(recompilerDir, "tools", "build_vulkan_dependencies.py"),
-		"--sdl-source", sdlSource,
-		"--glslang-archive", glslangTar,
-		"--build-root", filepath.Join(buildDir, "deps-build"),
-		"--prefix", depsDir,
-		"--generator", cmake.generator,
-		"--cmake", cmake.exe,
-		"--jobs", fmt.Sprintf("%d", max(1, cmake.jobs)),
-		"--cache-dir", filepath.Join(buildDir, "cache", "deps"),
+func buildEngineDefines(depsDir, volkDir, volkPrefix string, libs bundledLibraries, cmake cmakeProject, extra ...string) []string {
+	defines := append(engineBaseDefines(depsDir, volkDir, volkPrefix, libs),
+		"-DSPLATPORT_BUILD_RECOMPILER=ON",
+		"-DSPLATPORT_BUILD_RENDERER=ON",
+		"-DSPLATPORT_BUILD_RUNTIME=ON",
+		"-DSPLATPORT_BUILD_MODS=ON",
 	)
-	if err := runCmdWithLog(cmdBuildDeps, log); err != nil {
-		return fmt.Errorf("building Vulkan dependencies: %w", err)
+	defines = append(defines, extra...)
+	defines = append(defines, versionDefines(ReleaseTag)...)
+	if strings.HasPrefix(cmake.generator, "Visual Studio") {
+		// Parallelism on Visual Studio is managed globally by MSBuild MultiToolTask
+		// (MultiProcMaxCount), so disable per-CL /MP in generated .vcxproj files.
+		defines = append(defines, "-DSPLATPORT_MSVC_JOBS=0")
 	}
-	return nil
+	if cmake.isWindowsMinGW() {
+		defines = append(defines,
+			"-DCMAKE_EXE_LINKER_FLAGS=-static",
+			"-DCMAKE_MODULE_LINKER_FLAGS=-static-libgcc -static-libstdc++ -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic",
+		)
+	}
+	return defines
 }
 
-func prepareNativeDependencies(deps dependencyBuilder, recompilerDir string, log logFunc) (bundledLibraries, string, string, error) {
+func configureAndBuildRecompiler(ctx context.Context, engineDir, engineBuild string, cmake cmakeProject, engineDefines []string, log logFunc) (string, error) {
+	if err := ensureCMakeConfigured(ctx, cmake, engineDir, engineBuild, engineDefines, false, log); err != nil {
+		return "", err
+	}
+	cmdBuild := proc.CommandContext(ctx, cmake.exe, cmake.buildArgs(engineBuild, "SplatPortRecompiler")...)
+	if err := runCmdWithLog(cmdBuild, log); err != nil {
+		return "", fmt.Errorf("compiling SplatPortRecompiler: %w", err)
+	}
+	return builtExecutable(filepath.Join(engineBuild, "bin"), "SplatPortRecompiler")
+}
+
+func prepareNativeDependencies(deps dependencyBuilder, includeTests bool, log logFunc) (bundledLibraries, string, string, error) {
 	var libs bundledLibraries
 	var err error
 	userspaceCC := prereq.UsingUserspaceCompiler()
@@ -544,51 +584,100 @@ func prepareNativeDependencies(deps dependencyBuilder, recompilerDir string, log
 			return bundledLibraries{}, "", "", err
 		}
 	}
-	if runtime.GOOS == "windows" || userspaceCC || !prereq.HasSystemCurl() {
+	if runtime.GOOS != "windows" && (userspaceCC || !prereq.HasSystemCurl()) {
 		if err := installCurl(deps, &libs); err != nil {
 			return bundledLibraries{}, "", "", err
 		}
 	}
-	if err := prepareHeaderDependencies(deps, recompilerDir, &libs); err != nil {
+	if err := prepareHeaderDependencies(deps, includeTests, &libs); err != nil {
 		return bundledLibraries{}, "", "", err
 	}
 	return libs, volkDir, volkPrefix, nil
 }
 
-func buildRebrewu(ctx context.Context, recompilerDir, buildDir string, cmake cmakeProject, libs bundledLibraries, log logFunc) (string, error) {
-	rebrewuBuild := filepath.Join(buildDir, "rebrewu")
-	rebrewuDefines := append([]string{"-DREBREWU_BUILD_TESTS=OFF"}, libs.zlibDefines...)
-	if cmake.isWindowsMinGW() {
-		rebrewuDefines = append(rebrewuDefines, "-DCMAKE_EXE_LINKER_FLAGS=-static")
-	}
-	cmdRebrewuCfg := proc.CommandContext(ctx, cmake.exe, cmake.configureArgs(recompilerDir, rebrewuBuild, rebrewuDefines...)...)
-	if err := runCmdWithLog(cmdRebrewuCfg, log); err != nil {
-		return "", fmt.Errorf("CMake configuration of RebrewU failed: %w", err)
-	}
-	cmdRebrewuBuild := proc.CommandContext(ctx, cmake.exe, cmake.buildArgs(rebrewuBuild, "rebrewu")...)
-	if err := runCmdWithLog(cmdRebrewuBuild, log); err != nil {
-		return "", fmt.Errorf("compiling RebrewU: %w", err)
-	}
-	return builtExecutable(filepath.Join(rebrewuBuild, "bin"), "rebrewu")
-}
-
-func portBaseDefines(depsDir, volkDir, volkPrefix string, libs bundledLibraries) []string {
-	sdl2Dir, ok := findConfigDir(filepath.Join(depsDir, "sdl2-vulkan"), "SDL2Config.cmake")
+func engineBaseDefines(depsDir, volkDir, volkPrefix string, libs bundledLibraries) []string {
+	sdl3Prefix := filepath.Join(depsDir, "sdl3-vulkan")
+	sdl3Dir, ok := findConfigDir(sdl3Prefix, "SDL3Config.cmake", "sdl3-config.cmake")
 	if !ok {
-		sdl2Dir = filepath.Join(depsDir, "sdl2-vulkan", "lib", "cmake", "SDL2")
+		sdl3Dir = filepath.Join(sdl3Prefix, "lib", "cmake", "SDL3")
 	}
-	glslangDir, ok := findConfigDir(filepath.Join(depsDir, "glslang-vulkan"), "glslang-config.cmake", "glslangConfig.cmake")
+	glslangPrefix := filepath.Join(depsDir, "glslang-vulkan")
+	glslangDir, ok := findConfigDir(glslangPrefix, "glslang-config.cmake", "glslangConfig.cmake")
 	if !ok {
-		glslangDir = filepath.Join(depsDir, "glslang-vulkan", "lib", "cmake", "glslang")
+		glslangDir = filepath.Join(glslangPrefix, "lib", "cmake", "glslang")
 	}
-	prefixPath := strings.Join(append([]string{volkPrefix}, libs.prefixes...), ";")
+	prefixes := append([]string{sdl3Prefix, glslangPrefix, volkPrefix}, libs.prefixes...)
+	prefixPath := strings.Join(prefixes, ";")
 	return append([]string{
-		"-DRBREW_GRAPHICS_BACKEND=Vulkan",
-		fmt.Sprintf("-DSDL2_DIR=%s", sdl2Dir),
+		"-DSPLATPORT_RENDERER_BACKEND=Vulkan",
+		fmt.Sprintf("-DSDL3_DIR=%s", sdl3Dir),
 		fmt.Sprintf("-Dglslang_DIR=%s", glslangDir),
 		fmt.Sprintf("-Dvolk_DIR=%s", volkDir),
 		fmt.Sprintf("-DCMAKE_PREFIX_PATH=%s", prefixPath),
 	}, libs.gameDefines...)
+}
+
+func copyBuiltMods(srcDir, dstDir string, log logFunc) error {
+	modExt := ".so"
+	if runtime.GOOS == "windows" {
+		modExt = ".dll"
+	}
+	searchDir := filepath.Join(srcDir, buildConfig)
+	if info, err := os.Stat(searchDir); err != nil || !info.IsDir() {
+		searchDir = srcDir
+	}
+	entries, err := os.ReadDir(searchDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if err := os.MkdirAll(dstDir, 0755); err != nil {
+		return err
+	}
+	updated := 0
+	unchanged := 0
+	built := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), modExt) {
+			continue
+		}
+		built[entry.Name()] = true
+		src := filepath.Join(searchDir, entry.Name())
+		dst := filepath.Join(dstDir, entry.Name())
+		copied, err := copyFileIfDifferent(src, dst)
+		if err != nil {
+			return err
+		}
+		if copied {
+			_ = os.Chmod(dst, 0755)
+			updated++
+		} else {
+			unchanged++
+		}
+	}
+	// Remove stale mods deleted from the build (e.g. AtmosphereMod,
+	// CinemaCameraMod, IdleLookAroundMod moved out of tree) so old
+	// binaries do not linger in the game folder.
+	removed := 0
+	if dstEntries, err := os.ReadDir(dstDir); err == nil {
+		for _, entry := range dstEntries {
+			if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), modExt) {
+				continue
+			}
+			if !built[entry.Name()] {
+				if err := os.Remove(filepath.Join(dstDir, entry.Name())); err == nil {
+					removed++
+				}
+			}
+		}
+	}
+	_ = os.Remove(filepath.Join(dstDir, "AtmosphereMod.ini"))
+	if log != nil {
+		log("Packaged %d native mod(s) (%d updated, %d unchanged, %d removed) into %s.", updated+unchanged, updated, unchanged, removed, dstDir)
+	}
+	return nil
 }
 
 // findConfigDir returns the directory under root holding one of the CMake

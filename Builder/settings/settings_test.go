@@ -3,6 +3,7 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,13 @@ func TestOutputDirFor(t *testing.T) {
 	t.Setenv("APPIMAGE", "/opt/splatpc/SplatPC-Builder-x86_64.AppImage")
 	if got, want := OutputDirFor("/tmp/splatpc", true), filepath.Join("/opt/splatpc", "Game"); got != want {
 		t.Errorf("Expected standalone AppImage output dir %s, got %s", want, got)
+	}
+
+	t.Setenv("RECOMPLAUNCHER_DATA", filepath.Join("/games/splatpc", "recompdata"))
+	for _, standalone := range []bool{true, false} {
+		if got, want := OutputDirFor("/tmp/splatpc", standalone), filepath.Join("/games/splatpc", "recompdata", "Game"); got != want {
+			t.Errorf("Expected launcher data output dir %s, got %s", want, got)
+		}
 	}
 }
 
@@ -278,5 +286,17 @@ func TestLoadThenWriteKeepsPlayerSettings(t *testing.T) {
 		if !strings.Contains(written, expected) {
 			t.Errorf("Expected settings.ini to keep %q, got:\n%s", expected, written)
 		}
+	}
+}
+
+func TestCalculateDefaultJobsRespectsMemoryAndCPU(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+		if avail := availableMemoryBytes(); avail == 0 {
+			t.Errorf("expected non-zero availableMemoryBytes on %s", runtime.GOOS)
+		}
+	}
+	jobs := CalculateDefaultJobs()
+	if jobs < 1 || jobs > runtime.NumCPU() {
+		t.Errorf("CalculateDefaultJobs() = %d, expected between 1 and %d", jobs, runtime.NumCPU())
 	}
 }
