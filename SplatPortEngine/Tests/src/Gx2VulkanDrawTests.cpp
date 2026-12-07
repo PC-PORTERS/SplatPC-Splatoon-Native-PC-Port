@@ -219,6 +219,18 @@ TEST_CASE("Vulkan GX2 clears and draws real shaders with VBO and UBO readback", 
     DrawArrays(4u, 3u, 0u, Mem.data(), 1u, 0u);
     auto GreenPx = ReadBackPixel(Mem, CbAddr, DstSurfAddr, DstImgAddr);
     REQUIRE(GreenPx == std::array<uint8_t, 4>{0u, 255u, 0u, 255u});
+
+    // ContinuedDraw must still flush dynamic state changes (e.g. SetPolygonControl) between same-pipeline draws.
+    WriteLeF32(Mem, UboAddr + 0u, 0.0f);
+    WriteLeF32(Mem, UboAddr + 4u, 0.0f);
+    WriteLeF32(Mem, UboAddr + 8u, 1.0f);
+    WriteLeF32(Mem, UboAddr + 12u, 1.0f);
+    SetPolygonControl(0u, true, false);
+    DrawArrays(4u, 3u, 0u, Mem.data(), 1u, 0u);
+    SetPolygonControl(0u, false, true);
+    DrawArrays(4u, 3u, 0u, Mem.data(), 1u, 0u);
+    auto BluePx = ReadBackPixel(Mem, CbAddr, DstSurfAddr, DstImgAddr);
+    REQUIRE(BluePx == std::array<uint8_t, 4>{0u, 0u, 255u, 255u});
     REQUIRE(Renderer::Vulkan::GetValidationErrorCount() == 0u);
 }
 

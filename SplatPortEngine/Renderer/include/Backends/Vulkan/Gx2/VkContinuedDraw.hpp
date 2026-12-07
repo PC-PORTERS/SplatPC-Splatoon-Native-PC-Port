@@ -20,6 +20,7 @@ struct ContinuedDrawState {
     uint64_t RegGen{0};
     uint64_t Serial{0};
     uint64_t DynEpoch{0};
+    uint64_t DynRegGen{0};
     uint64_t ImgWriteGen{0};
     uint32_t TargetMasks{0};
     std::array<ColorTarget*, 8> Colors{};
@@ -72,6 +73,7 @@ struct ContinuedDrawState {
         RegGen = S.PipelineRegGen;
         Serial = RecSerial;
         DynEpoch = Epoch;
+        DynRegGen = S.RegGeneration;
         ImgWriteGen = ImgGen;
         TargetMasks = S.TargetMasks;
         Colors = S.Framebuffer.Colors;

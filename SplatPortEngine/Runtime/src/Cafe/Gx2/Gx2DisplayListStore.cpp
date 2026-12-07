@@ -155,6 +155,18 @@ uint32_t PublishRecording(uint8_t* Mem, uint32_t Buffer, bool Tagged, bool Reuse
         }
     }
 
+    bool IsStaging = false;
+    if (Tagged && Buffer) {
+        for (uint32_t Recent : S.RecentTaggedBuffers) {
+            if (Recent == Buffer) {
+                IsStaging = true;
+                break;
+            }
+        }
+        S.RecentTaggedBuffers[S.RecentTaggedCursor & (S.RecentTaggedBuffers.size() - 1u)] = Buffer;
+        ++S.RecentTaggedCursor;
+    }
+
     if (!Reuse) {
         const bool IsEmpty =
             Tagged && (!Commands || Commands->empty()) && Baked && Baked->Ops.empty() && S.EmptyListId == UINT32_MAX;
@@ -162,7 +174,7 @@ uint32_t PublishRecording(uint8_t* Mem, uint32_t Buffer, bool Tagged, bool Reuse
         Entry.Commands = std::move(Commands);
         Entry.Baked = std::move(Baked);
         Entry.Buffer = Buffer;
-        Entry.Flags = Tagged ? RecordingEntry::FlagTagged : 0u;
+        Entry.Flags = (Tagged ? RecordingEntry::FlagTagged : 0u) | (IsStaging ? RecordingEntry::FlagStagingOrigin : 0u);
         Entry.Bytes = EstimateRecordingBytes(Entry);
         S.TotalResidentBytes += Entry.Bytes;
         S.Recordings.Insert(Id, std::move(Entry));

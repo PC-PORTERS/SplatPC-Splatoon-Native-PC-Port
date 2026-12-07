@@ -47,6 +47,8 @@ void ClearAllRecordingsLocked(DisplayListStoreState& S) {
     S.Recordings = {};
     S.ListByBuffer.clear();
     S.ContentSlots.fill({});
+    S.RecentTaggedBuffers.fill(0u);
+    S.RecentTaggedCursor = 0u;
     S.SnapshotsByBuffer.clear();
     S.ResidentLru.clear();
     S.LiveBakedLru.clear();
@@ -62,7 +64,7 @@ void ClearAllRecordingsLocked(DisplayListStoreState& S) {
 void SetDisplayListLimitsForTest(size_t MaxEntries, size_t MaxBytes) {
     auto& S = GetStoreState();
     std::unique_lock Guard(S.Mutex);
-    S.MaxResidentEntries = MaxEntries ? MaxEntries : 4096u;
+    S.MaxResidentEntries = MaxEntries ? MaxEntries : 16384u;
     S.MaxResidentBytes = MaxBytes ? MaxBytes : (128ull << 20);
 }
 

@@ -10,7 +10,7 @@
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail::ArchiveDetail {
 
-enum class ArchiveKind : uint8_t { Static = 0, Dynamic = 1, Transient = 2, PinnedOrigin = 3 };
+enum class ArchiveKind : uint8_t { Static = 0, Dynamic = 1, Transient = 2, PinnedOrigin = 3, Staging = 4 };
 
 struct FileDeleter {
     void operator()(std::FILE* File) const {
@@ -19,25 +19,37 @@ struct FileDeleter {
 };
 
 struct ArchiveSlot {
-    std::unique_ptr<std::FILE, FileDeleter> File;
     std::vector<char> IoBuffer;
+    std::unique_ptr<std::FILE, FileDeleter> File;
     uint64_t Gen{0};
     uint64_t EndOffset{0};
     bool AtEnd{true};
 };
 
 inline constexpr uint64_t OffsetMask = (1ull << 40) - 1ull;
-inline constexpr uint64_t GenMask = 0xFFFFFull;
-inline constexpr uint64_t TierShift = 60u;
-inline constexpr uint64_t TierMask = 3ull;
+inline constexpr uint64_t GenMask = 0x7FFFFull;
+inline constexpr uint64_t TierShift = 59u;
+inline constexpr uint64_t TierMask = 7ull;
 inline constexpr uint64_t BakedBit = 1ull << 62;
 inline constexpr size_t IoBufferBytes = 64u << 10;
 inline constexpr size_t RollingMaxEntryBytes = 64u << 10;
+inline constexpr size_t DedupSetCount = 16384u;
+inline constexpr size_t DedupWays = 8u;
+
+struct DedupSlot {
+    uint64_t Hash{0};
+    uint64_t Token{UINT64_MAX};
+};
+
+struct DedupSet {
+    DedupSlot Ways[DedupWays]{};
+};
 
 struct ArchiveTier {
     std::mutex Mutex;
     ArchiveSlot Current;
     ArchiveSlot Previous;
+    std::vector<DedupSet> Dedup;
     size_t MaxGenBytes{0};
     std::atomic<uint64_t> MinLiveGen{0};
     std::atomic<uint64_t> LatestGen{0};
@@ -51,8 +63,16 @@ bool EnsureOpenLocked(ArchiveSlot& Slot);
 void RotateGenerationLocked(ArchiveTier& T, ArchiveKind Kind);
 ArchiveSlot* FindSlotLocked(ArchiveTier& T, uint64_t Gen);
 uint64_t EstimateCommandBytes(const RecordedCommand& C);
-bool WritePackedCommand(std::FILE* File, const RecordedCommand& C);
-bool ReadPackedCommand(std::FILE* File, RecordedCommand& C);
+void AppendPod(std::vector<uint8_t>& Buf, const void* Data, size_t Bytes);
+template <typename T> void AppendValue(std::vector<uint8_t>& Buf, const T& Value) {
+    AppendPod(Buf, &Value, sizeof(T));
+}
+bool ReadFromBuf(const uint8_t*& Ptr, const uint8_t* End, void* Out, size_t Bytes);
+template <typename T> bool ReadValue(const uint8_t*& Ptr, const uint8_t* End, T& Out) {
+    return ReadFromBuf(Ptr, End, &Out, sizeof(T));
+}
+void AppendPackedCommand(std::vector<uint8_t>& Buf, const RecordedCommand& C);
+bool ReadPackedCommand(const uint8_t*& Ptr, const uint8_t* End, RecordedCommand& C);
 
 template <typename T> bool WritePod(std::FILE* File, const T& Value) {
     return std::fwrite(&Value, sizeof(T), 1u, File) == 1u;
@@ -69,14 +89,37 @@ template <typename T> bool ReadVec(std::FILE* File, uint32_t Count, std::vector<
     return std::fread(Vec.data(), sizeof(T), Count, File) == Count;
 }
 
-template <class WriteBodyFn>
-uint64_t WritePayload(bool IsBaked, ArchiveKind Kind, uint64_t EstBytes, WriteBodyFn&& WriteBody) {
+template <class VerifyMatchFn, class WriteBodyFn>
+uint64_t WritePayloadDedup(bool IsBaked, ArchiveKind Kind, uint64_t EstBytes, bool EnableDedup, uint64_t ContentHash,
+                           VerifyMatchFn&& VerifyMatch, WriteBodyFn&& WriteBody) {
     if ((Kind == ArchiveKind::Dynamic || Kind == ArchiveKind::Transient) && EstBytes > RollingMaxEntryBytes) {
         return NotArchivedOffset();
     }
     auto& T = TierByKind(Kind);
     std::lock_guard Guard(T.Mutex);
     if (EstBytes > T.MaxGenBytes) return NotArchivedOffset();
+
+    const bool UseDedup = EnableDedup && (Kind == ArchiveKind::Static || Kind == ArchiveKind::PinnedOrigin ||
+                                          Kind == ArchiveKind::Staging);
+    if (UseDedup && !T.Dedup.empty() && T.Current.File) {
+        auto& Set = T.Dedup[ContentHash & (T.Dedup.size() - 1u)];
+        for (size_t W = 0u; W < DedupWays; ++W) {
+            const DedupSlot Entry = Set.Ways[W];
+            if (Entry.Token == NotArchivedOffset() || Entry.Hash != ContentHash) continue;
+            if (((Entry.Token & BakedBit) != 0u) != IsBaked || ((Entry.Token >> 40) & GenMask) != T.Current.Gen)
+                continue;
+            if (std::fflush(T.Current.File.get()) == 0 && Seek(T.Current.File.get(), Entry.Token & OffsetMask)) {
+                T.Current.AtEnd = false;
+                if (VerifyMatch(T.Current.File.get())) {
+                    for (size_t K = W; K > 0u; --K) Set.Ways[K] = Set.Ways[K - 1u];
+                    Set.Ways[0] = Entry;
+                    return Entry.Token;
+                }
+                std::clearerr(T.Current.File.get());
+            }
+        }
+    }
+
     if (T.Current.File && T.Current.EndOffset > 0u && T.Current.EndOffset + EstBytes > T.MaxGenBytes) {
         RotateGenerationLocked(T, Kind);
     }
@@ -93,15 +136,35 @@ uint64_t WritePayload(bool IsBaked, ArchiveKind Kind, uint64_t EstBytes, WriteBo
     if (EndPos < 0 || uint64_t(EndPos) < Start) return NotArchivedOffset();
     Slot.EndOffset = static_cast<uint64_t>(EndPos);
     Slot.AtEnd = true;
-    return (uint64_t(Kind) << TierShift) | (IsBaked ? BakedBit : 0ull) | ((Slot.Gen & GenMask) << 40) |
-           (Start & OffsetMask);
+    const uint64_t Token = (uint64_t(Kind) << TierShift) | (IsBaked ? BakedBit : 0ull) | ((Slot.Gen & GenMask) << 40) |
+                           (Start & OffsetMask);
+    if (UseDedup) {
+        if (T.Dedup.empty()) T.Dedup.resize(DedupSetCount);
+        auto& Set = T.Dedup[ContentHash & (T.Dedup.size() - 1u)];
+        size_t Dest = DedupWays - 1u;
+        for (size_t W = 0u; W < DedupWays; ++W) {
+            if (Set.Ways[W].Token == NotArchivedOffset() || ((Set.Ways[W].Token >> 40) & GenMask) != Slot.Gen) {
+                Dest = W;
+                break;
+            }
+        }
+        for (size_t W = Dest; W > 0u; --W) Set.Ways[W] = Set.Ways[W - 1u];
+        Set.Ways[0] = {ContentHash, Token};
+    }
+    return Token;
+}
+
+template <class WriteBodyFn>
+uint64_t WritePayload(bool IsBaked, ArchiveKind Kind, uint64_t EstBytes, WriteBodyFn&& WriteBody) {
+    return WritePayloadDedup(
+        IsBaked, Kind, EstBytes, false, 0ull, [](std::FILE*) { return false; }, std::forward<WriteBodyFn>(WriteBody));
 }
 
 template <class ReadBodyFn>
 auto ReadPayload(uint64_t Token, bool ExpectBaked, ReadBodyFn&& ReadBody) -> decltype(ReadBody(nullptr)) {
     using ResultT = decltype(ReadBody(nullptr));
     const uint64_t TierVal = (Token >> TierShift) & TierMask;
-    if (Token == NotArchivedOffset() || ((Token & BakedBit) != 0u) != ExpectBaked || TierVal > 3u) return ResultT{};
+    if (Token == NotArchivedOffset() || ((Token & BakedBit) != 0u) != ExpectBaked || TierVal > 4u) return ResultT{};
     auto& T = TierByKind(static_cast<ArchiveKind>(TierVal));
     const uint64_t Gen = (Token >> 40) & GenMask;
     const uint64_t Offset = Token & OffsetMask;
@@ -111,7 +174,9 @@ auto ReadPayload(uint64_t Token, bool ExpectBaked, ReadBodyFn&& ReadBody) -> dec
         return ResultT{};
     }
     Slot->AtEnd = false;
-    return ReadBody(Slot->File.get());
+    ResultT Out = ReadBody(Slot->File.get());
+    std::clearerr(Slot->File.get());
+    return Out;
 }
 
 } // namespace SplatPortEngine::Runtime::Cafe::Gx2Detail::ArchiveDetail

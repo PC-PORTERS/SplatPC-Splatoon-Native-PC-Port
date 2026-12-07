@@ -38,6 +38,7 @@ struct RecordingEntry {
     static constexpr uint8_t FlagTagged = 1u;
     static constexpr uint8_t FlagDead = 2u;
     static constexpr uint8_t FlagInBakedLru = 4u;
+    static constexpr uint8_t FlagStagingOrigin = 8u;
 };
 
 struct RecordingChunkTable {
@@ -81,13 +82,15 @@ struct DisplayListStoreState {
     RecordingChunkTable Recordings;
     std::unordered_map<uint32_t, uint32_t> ListByBuffer;
     std::array<ContentSlot, 16384> ContentSlots{};
+    std::array<uint32_t, 16> RecentTaggedBuffers{};
+    size_t RecentTaggedCursor{0};
     std::unordered_map<uint32_t, std::array<SnapshotEntry, 8>> SnapshotsByBuffer;
     std::deque<uint32_t> ResidentLru;
     std::deque<uint32_t> LiveBakedLru;
     uint32_t EmptyListId{UINT32_MAX};
     uint32_t NextRecordingId{0};
     size_t TotalResidentBytes{0};
-    size_t MaxResidentEntries{4096u};
+    size_t MaxResidentEntries{16384u};
     size_t MaxResidentBytes{128ull << 20};
     size_t NextGcChunk{0};
     std::atomic<uint64_t> TaggedPruneEpoch{1};

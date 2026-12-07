@@ -71,8 +71,9 @@ bool IsTagMatchAtOrigin(uint8_t* Mem, uint32_t Buffer, uint32_t Id) {
 static uint64_t ArchiveEntryPayload(const RecordingEntry& R, bool StillAtOrigin) {
     const bool Exec =
         R.ExecutedAtOrigin.Load() || (R.Baked && R.Baked->LastExecAddr.load(std::memory_order_relaxed) != 0u);
-    if (R.Baked) return ArchiveBaked(*R.Baked, Exec, StillAtOrigin);
-    if (R.Commands) return ArchiveCommands(*R.Commands, Exec, StillAtOrigin);
+    const bool Staging = (R.Flags & RecordingEntry::FlagStagingOrigin) != 0u;
+    if (R.Baked) return ArchiveBaked(*R.Baked, Exec, StillAtOrigin, Staging);
+    if (R.Commands) return ArchiveCommands(*R.Commands, Exec, StillAtOrigin, Staging);
     return NotArchivedOffset();
 }
 
@@ -136,7 +137,7 @@ void PruneResidentLocked(DisplayListStoreState& S, uint8_t* Mem, uint32_t Exclud
         }
     }
 
-    const size_t HardLiveEntryCap = S.MaxResidentEntries * 32u;
+    const size_t HardLiveEntryCap = std::min<size_t>(S.MaxResidentEntries * 32u, 131072u);
     const size_t BakedBudget = std::min<size_t>(S.LiveBakedLru.size(), 256u);
     size_t BakedChecked = 0u;
     while ((S.TotalResidentBytes > S.MaxResidentBytes || S.LiveBakedLru.size() > HardLiveEntryCap) &&
