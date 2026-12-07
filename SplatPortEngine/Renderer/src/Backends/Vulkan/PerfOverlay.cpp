@@ -22,6 +22,80 @@ static ImVec4 FpsColor(float Fps) {
     return ImVec4(0.95f, 0.35f, 0.35f, 1.0f);
 }
 
+static void BottleneckAverage(double CpuMs, double GpuMs, bool GpuSupported, double& OutCpu, double& OutGpu) {
+    static double AvgCpu = 0.0;
+    static double AvgGpu = 0.0;
+    static bool Init = false;
+    constexpr double Alpha = 0.08;
+    if (!Init) {
+        AvgCpu = CpuMs;
+        AvgGpu = GpuSupported ? GpuMs : 0.0;
+        Init = true;
+    } else {
+        AvgCpu += (CpuMs - AvgCpu) * Alpha;
+        AvgGpu += ((GpuSupported ? GpuMs : 0.0) - AvgGpu) * Alpha;
+    }
+    OutCpu = AvgCpu;
+    OutGpu = AvgGpu;
+}
+
+static void DrawVsBar(float Width, float Height, double AvgCpu, double AvgGpu, bool GpuSupported) {
+    const double Total = GpuSupported ? (AvgCpu + AvgGpu) : AvgCpu;
+    const float CpuShare = (GpuSupported && Total > 1e-6) ? float(AvgCpu / Total) : 1.0f;
+    const ImVec2 Pos = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(Width, Height));
+    ImDrawList* DL = ImGui::GetWindowDrawList();
+    const ImU32 Bg = IM_COL32(28, 28, 32, 255);
+    const ImU32 CpuCol = IM_COL32(255, 158, 51, 255);
+    const ImU32 GpuCol = IM_COL32(77, 204, 255, 255);
+    DL->AddRectFilled(Pos, ImVec2(Pos.x + Width, Pos.y + Height), Bg, 4.0f);
+    if (Total < 1e-6) return;
+    const float Split = Width * std::clamp(CpuShare, 0.0f, 1.0f);
+    DL->PushClipRect(Pos, ImVec2(Pos.x + Width, Pos.y + Height), true);
+    DL->AddRectFilled(Pos, ImVec2(Pos.x + Split, Pos.y + Height), CpuCol);
+    if (GpuSupported) DL->AddRectFilled(ImVec2(Pos.x + Split, Pos.y), ImVec2(Pos.x + Width, Pos.y + Height), GpuCol);
+    DL->PopClipRect();
+    DL->AddRect(Pos, ImVec2(Pos.x + Width, Pos.y + Height), IM_COL32(0, 0, 0, 120), 4.0f);
+}
+
+static void BuildBottleneckVs(double CpuMs, double GpuMs, bool GpuSupported, float FrameMs) {
+    (void)FrameMs;
+    double AvgCpu = CpuMs;
+    double AvgGpu = GpuMs;
+    BottleneckAverage(CpuMs, GpuMs, GpuSupported, AvgCpu, AvgGpu);
+    const double Ref = GpuSupported ? std::max(AvgCpu, AvgGpu) : AvgCpu;
+    const char* Label = "Idle";
+    ImVec4 Color(0.60f, 0.60f, 0.60f, 1.0f);
+    if (Ref >= 0.50) {
+        const double Gap = GpuSupported ? std::abs(AvgCpu - AvgGpu) : Ref;
+        const double BalancedTol = std::max(1.0, Ref * 0.15);
+        if (GpuSupported && Gap <= BalancedTol) {
+            Label = "Balanced";
+            Color = ImVec4(0.45f, 0.90f, 0.45f, 1.0f);
+        } else if (!GpuSupported || AvgCpu >= AvgGpu) {
+            Label = "CPU";
+            Color = ImVec4(1.00f, 0.62f, 0.20f, 1.0f);
+        } else {
+            Label = "GPU";
+            Color = ImVec4(0.30f, 0.80f, 1.00f, 1.0f);
+        }
+    } else if (!GpuSupported) {
+        Label = "CPU? (GPU n/a)";
+    }
+    ImGui::TextColored(Color, "Bottleneck: %s", Label);
+    ImGui::SameLine();
+    ImGui::TextDisabled("avr. CPU vs GPU");
+    DrawVsBar(280.0f, 16.0f, AvgCpu, AvgGpu, GpuSupported);
+    if (GpuSupported) {
+        const double Total = AvgCpu + AvgGpu;
+        const double CpuPct = Total > 1e-9 ? AvgCpu / Total * 100.0 : 0.0;
+        ImGui::TextDisabled("avg CPU %.1f ms (%3.0f%%) | GPU %.1f ms (%3.0f%%)", AvgCpu, CpuPct, AvgGpu,
+                            100.0 - CpuPct);
+    } else {
+        ImGui::TextDisabled("avg CPU %.1f ms (GPU n/a)", AvgCpu);
+    }
+}
+
 static const char* PresentModeName(VkPresentModeKHR Mode) {
     switch (Mode) {
     case VK_PRESENT_MODE_IMMEDIATE_KHR: return "IMMEDIATE";
@@ -139,6 +213,7 @@ void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t H
             ImGui::Text("GPU   %6.2f ms (%u passes, %6.2f ms)", GpuMs, Gpu.PassCount, double(Gpu.PassGpuNs) / 1e6);
         else
             ImGui::TextDisabled("GPU   timestamps unsupported");
+        BuildBottleneckVs(CpuBusyMs, GpuMs, Gpu.Supported, DisplayFps > 0.0f ? 1000.0f / DisplayFps : 0.0f);
 
         ImGui::Separator();
         ImGui::TextUnformatted("CPU consumers (last frame)");
@@ -237,11 +312,27 @@ void BuildSimpleFpsOverlay(OverlayState& S) {
         ImGui::Text("%.2f ms", LastMs);
         const double CpuMs = SlotLastMs(Gx2::PerfSlot::RenderBusy);
         const auto Gpu = Vulkan::GetLastGpuFrameSnapshot();
+        const double SimpleGpuMs = double(Gpu.TotalGpuNs) / 1e6;
         if (Gpu.Supported)
-            ImGui::Text("CPU %.1f ms (%.0f%%) | GPU %.1f ms", CpuMs, SampleProcessCpuPct(),
-                        double(Gpu.TotalGpuNs) / 1e6);
+            ImGui::Text("CPU %.1f ms (%.0f%%) | GPU %.1f ms", CpuMs, SampleProcessCpuPct(), SimpleGpuMs);
         else
             ImGui::Text("CPU %.1f ms (proc %.0f%%)", CpuMs, SampleProcessCpuPct());
+        double AvgCpu = CpuMs;
+        double AvgGpu = SimpleGpuMs;
+        BottleneckAverage(CpuMs, SimpleGpuMs, Gpu.Supported, AvgCpu, AvgGpu);
+        if (Gpu.Supported && std::max(AvgCpu, AvgGpu) >= 0.50) {
+            const double Gap = std::abs(AvgCpu - AvgGpu);
+            const bool Balanced = Gap <= std::max(1.0, std::max(AvgCpu, AvgGpu) * 0.15);
+            if (Balanced)
+                ImGui::TextColored(ImVec4(0.45f, 0.90f, 0.45f, 1.0f), "Balanced CPU/GPU");
+            else if (AvgCpu >= AvgGpu)
+                ImGui::TextColored(ImVec4(1.00f, 0.62f, 0.20f, 1.0f), "CPU-bound");
+            else
+                ImGui::TextColored(ImVec4(0.30f, 0.80f, 1.00f, 1.0f), "GPU-bound");
+            DrawVsBar(200.0f, 10.0f, AvgCpu, AvgGpu, true);
+        } else if (!Gpu.Supported && AvgCpu >= 0.50) {
+            ImGui::TextColored(ImVec4(1.00f, 0.62f, 0.20f, 1.0f), "CPU-bound (GPU n/a)");
+        }
         if (S.MaxFps > 0.0f) ImGui::Text("max %.0f FPS", S.MaxFps);
     }
     ImGui::End();
