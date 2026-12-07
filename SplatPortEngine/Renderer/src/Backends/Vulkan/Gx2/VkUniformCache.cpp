@@ -2,49 +2,17 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
-#include "Backends/Vulkan/Gx2/GuestCachePrune.hpp"
+#include "Backends/Vulkan/Gx2/FlatUboSpanTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
-#include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkBufferSlab.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstring>
-#include <unordered_map>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
-
-struct UniformSpanKey {
-    const uint8_t* Mem{nullptr};
-    uint32_t Addr{0};
-    uint32_t Size{0};
-    VkDeviceSize Bytes{0};
-    bool operator==(const UniformSpanKey& Other) const = default;
-};
-
-struct UniformSpanKeyHash {
-    size_t operator()(const UniformSpanKey& K) const noexcept {
-        return size_t(
-            Utils::Avalanche64((uint64_t(K.Addr) << 32) ^ K.Size ^ (uint64_t(K.Bytes) << 17) ^ uintptr_t(K.Mem)));
-    }
-};
-
-struct CachedUboSpan {
-    ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span{};
-    ::SplatPortEngine::Renderer::Vulkan::SlabAlloc Slab{};
-    uint64_t Written{0};
-    uint64_t Hash{0};
-    uint64_t ReservedSerial{0};
-    uint64_t VerifiedBatch{0};
-    uint64_t Epoch{0};
-    uint64_t InvalidateStamp{0};
-    uint64_t WriteGen{0};
-    uint16_t StableHits{0};
-    uint8_t Reuploads{0};
-    uint8_t StableEpochs{0};
-    bool Valid{false};
-};
 
 namespace UboCacheDetail {
 struct UboMruSlot {
@@ -52,12 +20,23 @@ struct UboMruSlot {
     CachedUboSpan* Entry{nullptr};
 };
 
-std::unordered_map<UniformSpanKey, CachedUboSpan, UniformSpanKeyHash> Spans;
-std::array<UboMruSlot, 512> Mru{};
+// 2-way set fits cleanly in a single 64-byte cache line (2 * 32 bytes).
+struct alignas(64) UboMruSet {
+    UboMruSlot Ways[2]{};
+};
+
+FlatUboSpanTable Spans;
+std::array<UboMruSet, 256> Mru{};
 UniformSpanKey LastKey{};
 CachedUboSpan* LastEntry{nullptr};
 uint64_t Chunk{0};
 BlockInvalidationTable Invalidations;
+
+inline void ResetLookupCaches() {
+    Mru.fill({});
+    LastKey = {};
+    LastEntry = nullptr;
+}
 } // namespace UboCacheDetail
 
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadGuestUniformBlock(uint8_t* Mem, uint32_t Addr, uint32_t Size,
@@ -76,43 +55,71 @@ BlockInvalidationTable Invalidations;
 
     namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
     const UniformSpanKey Key{Mem, Addr, Size, Bytes};
+    const uint64_t KeyHash = FlatUboSpanTable::HashKey(Key);
     const uint64_t Written = WriteGeneration(Mem, Addr, Size);
     const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
     const bool Untracked = (Written == WriteUntracked);
     const uint64_t Serial = Vk::GetRecordingSerial();
-    const uint64_t BatchId = (Untracked && !HasPendingStreamouts()) ? WriteWatchBatchId() : 0u;
-    const size_t MruIdx =
-        (uint64_t(Addr >> 4) ^ (uint64_t(Size) << 5) ^ (uint64_t(Bytes) << 15) ^ (uintptr_t(Mem) >> 4)) & 511u;
+    auto& Set = UboCacheDetail::Mru[(KeyHash >> 7) & 255u];
 
     CachedUboSpan* Cached = nullptr;
-    if (UboCacheDetail::Mru[MruIdx].Entry && UboCacheDetail::Mru[MruIdx].Key == Key) {
-        Cached = UboCacheDetail::Mru[MruIdx].Entry;
-    } else if (UboCacheDetail::LastEntry && UboCacheDetail::LastKey == Key) {
+    if (UboCacheDetail::LastEntry && UboCacheDetail::LastKey == Key) {
         Cached = UboCacheDetail::LastEntry;
-        UboCacheDetail::Mru[MruIdx] = {Key, Cached};
-    } else if (const auto It = UboCacheDetail::Spans.find(Key); It != UboCacheDetail::Spans.end()) {
-        Cached = &It->second;
+    } else if (Set.Ways[0].Entry && Set.Ways[0].Key == Key) {
+        Cached = Set.Ways[0].Entry;
+    } else if (Set.Ways[1].Entry && Set.Ways[1].Key == Key) {
+        Cached = Set.Ways[1].Entry;
+    } else if (CachedUboSpan* Found = UboCacheDetail::Spans.Find(Key, KeyHash)) {
+        Cached = Found;
         UboCacheDetail::LastKey = Key;
         UboCacheDetail::LastEntry = Cached;
-        UboCacheDetail::Mru[MruIdx] = {Key, Cached};
+        Set.Ways[1] = Set.Ways[0];
+        Set.Ways[0] = {Key, Cached};
     }
 
     bool Unchanged = false;
     bool HasHash = false;
     uint64_t Hash = 0;
-    const uint64_t Stamp = UboCacheDetail::Invalidations.QueryStamp(Addr, Size);
+    uint64_t Stamp = 0;
+    bool HasStamp = false;
+    uint64_t BatchId = 0;
+    bool HasBatchId = false;
+    uint64_t WriteGen = 0;
+    bool HasWriteGen = false;
     const bool TrackWrites = Untracked && ::SplatPortEngine::Renderer::Gx2::GuestWriteTrackingEnabled();
-    const uint64_t WriteGen = TrackWrites ? ::SplatPortEngine::Renderer::Gx2::GuestWriteGeneration(Addr, Size) : 0u;
-    const bool StaticReady =
-        TrackWrites && Cached && Cached->Valid && Cached->Slab && Cached->Reuploads == 0u && Cached->StableEpochs >= 2u;
+
+    auto GetStamp = [&]() -> uint64_t {
+        if (!HasStamp) {
+            Stamp = UboCacheDetail::Invalidations.QueryStamp(Addr, Size);
+            HasStamp = true;
+        }
+        return Stamp;
+    };
+    auto GetBatchId = [&]() -> uint64_t {
+        if (!HasBatchId) {
+            BatchId = (Untracked && !HasPendingStreamouts()) ? WriteWatchBatchId() : 0u;
+            HasBatchId = true;
+        }
+        return BatchId;
+    };
+    auto GetWriteGen = [&]() -> uint64_t {
+        if (!HasWriteGen) {
+            WriteGen = TrackWrites ? ::SplatPortEngine::Renderer::Gx2::GuestWriteGeneration(Addr, Size) : 0u;
+            HasWriteGen = true;
+        }
+        return WriteGen;
+    };
+
     if (Cached && Cached->Valid) {
+        const uint64_t CurStamp = GetStamp();
+        const bool StaticReady = TrackWrites && Cached->Slab && Cached->Reuploads == 0u && Cached->StableEpochs >= 2u;
         if (!Untracked) {
-            Unchanged = (Written <= Cached->Written && Cached->InvalidateStamp == Stamp);
-        } else if (StaticReady && Cached->InvalidateStamp == Stamp && Cached->WriteGen == WriteGen) {
+            Unchanged = (Written <= Cached->Written && Cached->InvalidateStamp == CurStamp);
+        } else if (StaticReady && Cached->InvalidateStamp == CurStamp && Cached->WriteGen == GetWriteGen()) {
             Unchanged = true;
             Cached->Epoch = Epoch;
-        } else if (BatchId != 0u && Cached->VerifiedBatch == BatchId && Cached->InvalidateStamp == Stamp &&
-                   (!StaticReady || Cached->WriteGen == WriteGen)) {
+        } else if (!StaticReady && GetBatchId() != 0u && Cached->VerifiedBatch == BatchId &&
+                   Cached->InvalidateStamp == CurStamp) {
             Unchanged = true;
             HasHash = true;
             Hash = Cached->Hash;
@@ -122,9 +129,9 @@ BlockInvalidationTable Invalidations;
             if (Hash == Cached->Hash) {
                 Unchanged = true;
                 if (Cached->Epoch != Epoch && Cached->StableEpochs < 255u) ++Cached->StableEpochs;
-                Cached->VerifiedBatch = BatchId;
-                Cached->InvalidateStamp = Stamp;
-                Cached->WriteGen = WriteGen;
+                Cached->VerifiedBatch = GetBatchId();
+                Cached->InvalidateStamp = CurStamp;
+                if (TrackWrites && Cached->Reuploads == 0u) Cached->WriteGen = GetWriteGen();
             }
         }
         if (Unchanged) {
@@ -164,30 +171,35 @@ BlockInvalidationTable Invalidations;
     if (Span.ChunkId) {
         if (UboCacheDetail::Chunk != Span.ChunkId) {
             UboCacheDetail::Chunk = Span.ChunkId;
-            if (UboCacheDetail::Spans.size() > 4096u) {
-                PruneStaleGuestBufferCache(UboCacheDetail::Spans, UboCacheDetail::Mru, UboCacheDetail::LastKey,
-                                           UboCacheDetail::LastEntry, Epoch,
-                                           [](const CachedUboSpan& Entry) { return Entry.ReservedSerial; });
+            if (UboCacheDetail::Spans.Size() > 4096u) {
+                UboCacheDetail::Spans.Prune(Epoch);
+                UboCacheDetail::ResetLookupCaches();
                 Cached = nullptr;
             }
         }
-        if (!Cached) Cached = &UboCacheDetail::Spans[Key];
+        if (!Cached) {
+            bool Rehashed = false;
+            Cached = UboCacheDetail::Spans.FindOrInsert(Key, KeyHash, Rehashed);
+            if (Rehashed) UboCacheDetail::ResetLookupCaches();
+        }
         if (Untracked && !HasHash) Hash = Utils::HashBytes(Mem + Addr, Size);
         Cached->Span = Span;
-        if (Cached->Valid && Cached->Reuploads < 255u) ++Cached->Reuploads;
+        const bool WasValid = Cached->Valid;
+        if (WasValid && Cached->Reuploads < 255u) ++Cached->Reuploads;
         Cached->StableHits = 0u;
         Cached->StableEpochs = 0u;
         Cached->Written = Written;
         Cached->Hash = Hash;
         Cached->ReservedSerial = Serial;
-        Cached->VerifiedBatch = BatchId;
+        Cached->VerifiedBatch = GetBatchId();
+        Cached->InvalidateStamp = GetStamp();
+        Cached->WriteGen = (TrackWrites && (!WasValid || Cached->Reuploads == 0u)) ? GetWriteGen() : 0u;
         Cached->Epoch = Epoch;
-        Cached->InvalidateStamp = Stamp;
-        Cached->WriteGen = WriteGen;
         Cached->Valid = true;
         UboCacheDetail::LastKey = Key;
         UboCacheDetail::LastEntry = Cached;
-        UboCacheDetail::Mru[MruIdx] = {Key, Cached};
+        Set.Ways[1] = Set.Ways[0];
+        Set.Ways[0] = {Key, Cached};
     }
     return Span;
 }
@@ -198,13 +210,8 @@ void InvalidateUniformCache(uint32_t Addr, uint32_t Size) {
 }
 
 void ResetUniformSpanCache() {
-    for (auto& [Key, Entry] : UboCacheDetail::Spans) {
-        ::SplatPortEngine::Renderer::Vulkan::FreeBufferSlab(Entry.Slab, Entry.ReservedSerial);
-    }
-    UboCacheDetail::Spans.clear();
-    UboCacheDetail::Mru.fill({});
-    UboCacheDetail::LastKey = {};
-    UboCacheDetail::LastEntry = nullptr;
+    UboCacheDetail::Spans.Clear();
+    UboCacheDetail::ResetLookupCaches();
     UboCacheDetail::Chunk = 0;
     UboCacheDetail::Invalidations.Reset();
 }

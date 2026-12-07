@@ -15,6 +15,7 @@ WriteObserverInstallerFn ObserverInstallerHook{nullptr};
 
 std::atomic<bool> GuestWriteActive{false};
 std::atomic<uint64_t> GlobalGuestWriteEpoch{0};
+std::atomic<uint64_t> GlobalGuestWriteSeq{0};
 std::atomic<uint32_t> NextGuestWriterTag{1};
 std::array<std::atomic<uint64_t>, 65536> PageGuestWriteSeq{};
 
@@ -35,6 +36,7 @@ bool WriteWatchReuseEnabled() {
 
 void RecordGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept {
     if (!Size) return;
+    GlobalGuestWriteSeq.fetch_add(1u, std::memory_order_release);
     if (Size >= 0x40000000u) {
         GlobalGuestWriteEpoch.fetch_add(1u, std::memory_order_release);
         return;
@@ -53,10 +55,6 @@ void RecordGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept {
 
 void EnableGuestWriteTracking(bool Enabled) noexcept {
     Detail::GuestWriteActive.store(Enabled, std::memory_order_release);
-}
-
-bool GuestWriteTrackingEnabled() noexcept {
-    return Detail::GuestWriteActive.load(std::memory_order_relaxed);
 }
 
 uint64_t GuestWriteGeneration(uint32_t Addr, uint32_t Size) noexcept {
@@ -92,10 +90,6 @@ void NotifyGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept {
 void WriteWatchBeginBatch() {
     if (!Detail::WriteWatchReuseEnabled()) return;
     Detail::ThreadWatchBatchId = Detail::GlobalWatchBatchId.fetch_add(1u, std::memory_order_relaxed) + 1u;
-}
-
-uint64_t WriteGeneration(const uint8_t*, uint32_t, uint32_t) {
-    return WriteUntracked;
 }
 
 void WriteGenerations(const uint8_t* Mem, WriteRange* Ranges, uint32_t Count) {

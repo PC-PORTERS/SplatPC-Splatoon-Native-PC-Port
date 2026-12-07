@@ -11,6 +11,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 void BindTargetFramebuffer() {
     auto& S = State();
+    ++S.FramebufferGen;
     ++Counters().FramebufferBinds;
     if (!S.TargetMasks && S.DepthTargetPtr) {
         FramebufferState Fb{};
@@ -73,6 +74,7 @@ void SetTargetChannelMasks(uint32_t Masks) {
     S.TargetMasks = Masks;
     Internal::ApplyChannelMasks();
     Internal::BindTargetFramebuffer();
+    ++S.PipelineRegGen;
     ++S.UniformGeneration[0];
     ++S.UniformGeneration[1];
 }
@@ -141,9 +143,11 @@ void SetColorBuffer(uint32_t CbAddr, uint8_t* Mem, const uint8_t* Descriptor, ui
         Entry.Tex.Params.MaxLevel = 0;
         Entry.Tex.CoordinateScale = ImageCoordinateScale(Entry.Img, W, H);
         It = S.CbMap.emplace(Key, std::move(Entry)).first;
+        auto& Bucket = S.ColorByImage[Key[0]];
+        Bucket.Entries.push_back(&*It);
+        Bucket.Revision = ++S.ColorViewRevision;
         ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteTargetCreate("CB", Key[0], Fmt, uint32_t(Desc.Format), W, H,
                                                                          Desc.Width, Desc.Height);
-        ++S.ColorViewRevision;
         It->second.Tex.ImagePtr = &It->second.Img;
     }
 
@@ -199,6 +203,9 @@ void SetDepthBuffer(uint32_t DbAddr, uint8_t* Mem, const uint8_t* Descriptor) {
             ++S.DepthViewRevision;
             return;
         }
+        auto& Bucket = S.DepthByImage[Key[0]];
+        Bucket.Entries.push_back(&*It);
+        Bucket.Revision = ++S.DepthViewRevision;
         Entry.PendingDepthClear = true;
         Entry.PendingStencilClear = Entry.Stencil;
         Entry.PendingClearDepth = 0.0f;

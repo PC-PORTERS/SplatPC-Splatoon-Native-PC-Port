@@ -60,12 +60,15 @@ extern std::atomic<uint64_t> FrameEpoch;
 extern std::atomic<uint64_t> GpuDrawCount;
 extern std::atomic<uint64_t> PerfLastGpuDraws;
 extern std::atomic<bool> PerfLiveEnabled;
+extern std::atomic<bool> PerfAnyEnabled;
 extern thread_local uint64_t ThreadPerfWaitNs;
 
 const char* PerfSlotName(PerfSlot Slot);
 void SetPerfLive(bool On);
 void SetSimplePerfLive(bool On);
-bool IsPerfEnabled();
+inline bool IsPerfEnabled() {
+    return PerfAnyEnabled.load(std::memory_order_relaxed);
+}
 bool IsRenderBusyEnabled();
 void CountGpuDraw();
 void RecordPerfBytes(PerfBytes Slot, uint64_t Bytes);
@@ -80,9 +83,13 @@ void FlushPerfFrame();
 class PerfScope {
 public:
     explicit PerfScope(PerfSlot SlotValue) : Slot(SlotValue), Active(IsPerfEnabled()) {
-        if (Active) Start = std::chrono::steady_clock::now();
+        if (Active) [[unlikely]]
+            Start = std::chrono::steady_clock::now();
     }
-    ~PerfScope() { Stop(); }
+    ~PerfScope() {
+        if (Active) [[unlikely]]
+            Stop();
+    }
 
     PerfScope(const PerfScope&) = delete;
     PerfScope& operator=(const PerfScope&) = delete;

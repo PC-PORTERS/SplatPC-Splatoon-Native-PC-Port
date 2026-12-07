@@ -65,21 +65,21 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
     const VkPrimitiveTopology Topology = Internal::PrimitiveToVk(Prim);
     auto& Prev = DrawDetail::LastDraw;
     const bool SameAttachmentMeta = Prev.MatchesAttachmentMeta(S, Prog, Topology, StreamoutOnly);
-    std::array<VkFormat, 8> Colors;
-    std::array<VkPipelineColorBlendAttachmentState, 8> Blend;
+    std::array<VkFormat, 8> LocalColors;
+    std::array<VkPipelineColorBlendAttachmentState, 8> LocalBlend;
     uint32_t UintMask = 0, SintMask = 0;
     VkFormat DepthFmt = VK_FORMAT_UNDEFINED;
     bool Stencil = false;
     if (SameAttachmentMeta) {
-        Colors = Prev.PipeColors;
-        Blend = Prev.PipeBlend;
         DepthFmt = Prev.DepthFmt;
         Stencil = Prev.Stencil;
         UintMask = Prev.UintMask;
         SintMask = Prev.SintMask;
     } else {
-        Internal::ResolveDrawAttachments(*Prog, Colors, Blend, DepthFmt, Stencil, UintMask, SintMask);
+        Internal::ResolveDrawAttachments(*Prog, LocalColors, LocalBlend, DepthFmt, Stencil, UintMask, SintMask);
     }
+    const auto& Colors = SameAttachmentMeta ? Prev.PipeColors : LocalColors;
+    const auto& Blend = SameAttachmentMeta ? Prev.PipeBlend : LocalBlend;
 
     VkCommandBuffer Cb = VK_NULL_HANDLE;
     uint64_t Epoch = UINT64_MAX;
@@ -174,8 +174,8 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         }
         if (!(ContinuedDraw && Prev.InstUniform == int32_t(S.InstanceUniform)))
             Internal::BindPushInstance(Cb, Prog->Layout, int32_t(S.InstanceUniform));
-        if (!(ContinuedDraw && Prev.MatchesVertexBuffers(InputCount, VbBuffers.data(), VbOffsets.data())))
-            Internal::BindVertexStream(Cb, InputCount, VbBuffers.data(), VbOffsets.data());
+        const bool SameVb = ContinuedDraw && Prev.MatchesVertexBuffers(InputCount, VbBuffers.data(), VbOffsets.data());
+        if (!SameVb) Internal::BindVertexStream(Cb, InputCount, VbBuffers.data(), VbOffsets.data());
         const uint32_t Instances = S.DrawFirstInstance ? 1u : S.DrawInstances;
         if (HasStreamout) {
             if (!Internal::DrawWithStreamout(Cb, Mem, *Prog, Topology, Indices.Indexed ? Indices.Count : Count,
@@ -225,7 +225,7 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         } else {
             Prev.Record(S, Prog, Mem, Topology, IndexedRestart, Stencil, RecSerial, Epoch, ImgWriteGen, Colors, Blend,
                         DepthFmt, UintMask, SintMask, Pipe, InputCount, InputAttrs.data(), VbBuffers.data(),
-                        VbOffsets.data(), Sd, FeedbackAspects, SameAttachmentMeta, SamePipe, ContinuedDraw);
+                        VbOffsets.data(), Sd, FeedbackAspects, SameAttachmentMeta, SamePipe, SameVb);
         }
         Any = true;
     }

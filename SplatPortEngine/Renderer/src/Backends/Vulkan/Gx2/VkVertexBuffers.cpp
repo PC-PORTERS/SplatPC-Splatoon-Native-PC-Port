@@ -19,6 +19,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 namespace VertexDetail {
 ::SplatPortEngine::Renderer::Vulkan::Buffer NullVertex{};
 std::array<std::array<FastInputMemo, 2>, 1024> FastInputs{};
+std::array<uint8_t, 1024> FastInputVictim{};
 } // namespace VertexDetail
 
 bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* OutAttrsBytes,
@@ -35,13 +36,13 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
     const std::span<const R700FetchAttribute> Attributes =
         Fs ? std::span<const R700FetchAttribute>(Fs->Attributes) : std::span<const R700FetchAttribute>{};
     const auto& Mapping = Prog.Info[0].AttributeLocations;
-    const auto& DevLimits = ::SplatPortEngine::Renderer::Vulkan::GetCaps().Limits;
-    const uint32_t Limit = std::min({32u, DevLimits.maxVertexInputAttributes, DevLimits.maxVertexInputBindings});
 
     auto& Plan = Prog.VertexFetch;
-    if (!Plan.Valid || Plan.Revision != Rev || Plan.InputLimit != Limit ||
+    if (!Plan.Valid || Plan.Revision != Rev ||
         (Plan.RegGen != S.VsImportRegGen &&
          !std::equal(Plan.Imports.begin(), Plan.Imports.end(), S.Regs.begin() + 0xA0E0u))) {
+        const auto& DevLimits = ::SplatPortEngine::Renderer::Vulkan::GetCaps().Limits;
+        const uint32_t Limit = std::min({32u, DevLimits.maxVertexInputAttributes, DevLimits.maxVertexInputBindings});
         Plan.Valid = true;
         Plan.Revision = Rev;
         Plan.RegGen = S.VsImportRegGen;
@@ -69,22 +70,24 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
     } else {
         Plan.RegGen = S.VsImportRegGen;
     }
+    const uint32_t Limit = Plan.InputLimit;
 
     uint32_t SlotHash = Prog.Id * 2654435761u ^ uint32_t(Rev);
     for (uint32_t M = Plan.UsedSlots; M != 0u; M &= M - 1u) {
         const unsigned Slot = static_cast<unsigned>(std::countr_zero(M));
         SlotHash = (SlotHash * 16777619u) ^ S.Attrib[Slot].GuestAddr ^ (S.Attrib[Slot].Size << 7);
     }
-    auto& Set = VertexDetail::FastInputs[(SlotHash ^ (SlotHash >> 10)) & (VertexDetail::FastInputs.size() - 1u)];
+    const size_t Bucket = (SlotHash ^ (SlotHash >> 10)) & (VertexDetail::FastInputs.size() - 1u);
+    auto& Set = VertexDetail::FastInputs[Bucket];
     for (size_t I = 0u; I < Set.size(); ++I) {
         if (TryReplayFastInputs(Set[I], Mem, Prog, Rev, Epoch, Serial, Plan.UsedSlots, S, OutCount, OutAttrsBytes,
                                 OutBuffers, OutOffsets)) {
-            if (I > 0u) std::swap(Set[0], Set[I]);
             return true;
         }
     }
-    std::swap(Set[0], Set[1]);
-    auto& Fast = Set[0];
+    const uint8_t Victim = VertexDetail::FastInputVictim[Bucket];
+    VertexDetail::FastInputVictim[Bucket] = Victim ^ 1u;
+    auto& Fast = Set[Victim];
 
     std::array<WriteRange, 32> Checks{};
     std::array<unsigned, 32> CheckedSlots{};

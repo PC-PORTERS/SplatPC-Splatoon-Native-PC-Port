@@ -99,7 +99,8 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
         Fast.MemRemap = MemRead ? 1 : 0;
     }
 
-    const auto FbScale = FramebufferCoordinateScale();
+    const std::array<float, 2> FbScale =
+        (Vk.OffsetFragCoordScale >= 0) ? FramebufferCoordinateScale() : std::array<float, 2>{1.0f, 1.0f};
     const uint64_t GenWant = (Fast.MemRemap == 0) ? S.UniformRegGen[Stage] : S.UniformGeneration[Stage];
     const bool CanFast = Prog.TexScaleMask[Stage] == 0u && Fast.MemRemap == 0 && !FrameInterp::IsReplaying() &&
                          !FrameInterp::IsCapturing();

@@ -41,7 +41,7 @@ struct ContinuedDrawState {
 
     [[nodiscard]] bool MatchesAttachmentMeta(const RenderState& S, const Program* P, VkPrimitiveTopology Top,
                                              bool SoOnly) const {
-        return Valid && Prog == P && Topology == Top && RegGen == S.RegGeneration && TargetMasks == S.TargetMasks &&
+        return Valid && Prog == P && Topology == Top && RegGen == S.PipelineRegGen && TargetMasks == S.TargetMasks &&
                Colors == S.Framebuffer.Colors && Depth == S.Framebuffer.Depth && !StreamoutOnly && !SoOnly;
     }
 
@@ -61,7 +61,7 @@ struct ContinuedDrawState {
                 const std::array<VkFormat, 8>& Cfmts, const std::array<VkPipelineColorBlendAttachmentState, 8>& Cblend,
                 VkFormat Dfmt, uint32_t Umask, uint32_t Smask, VkPipeline Pipeline, uint32_t InCount,
                 const VertexAttrInput* InAttrs, const VkBuffer* VbBufs, const VkDeviceSize* VbOffs,
-                const StageDescriptors& Sd, VkImageAspectFlags FbAspects, bool SameMeta, bool SamePipe, bool Cont) {
+                const StageDescriptors& Sd, VkImageAspectFlags FbAspects, bool SameMeta, bool SamePipe, bool SameVb) {
         Valid = true;
         StreamoutOnly = false;
         Restart = RestartFlag;
@@ -69,7 +69,7 @@ struct ContinuedDrawState {
         Prog = P;
         Mem = MemPtr;
         Topology = Top;
-        RegGen = S.RegGeneration;
+        RegGen = S.PipelineRegGen;
         Serial = RecSerial;
         DynEpoch = Epoch;
         ImgWriteGen = ImgGen;
@@ -88,7 +88,7 @@ struct ContinuedDrawState {
             InputCount = InCount;
             if (InCount) std::memcpy(InputAttrs.data(), InAttrs, InCount * sizeof(VertexAttrInput));
         }
-        if (InCount && (!Cont || !MatchesVertexBuffers(InCount, VbBufs, VbOffs))) {
+        if (InCount && !SameVb) {
             std::memcpy(VbBuffers.data(), VbBufs, InCount * sizeof(VkBuffer));
             std::memcpy(VbOffsets.data(), VbOffs, InCount * sizeof(VkDeviceSize));
         }

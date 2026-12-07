@@ -55,6 +55,8 @@ void RestoreContextState(uint32_t ContextState, uint8_t* Mem) {
     S.VsFromRegs = Snap.VertexFromRegs;
     S.PsFromRegs = Snap.PixelFromRegs;
     ++S.RegGeneration;
+    ++S.PipelineRegGen;
+    ++S.FramebufferGen;
     ++S.UfRegGeneration;
     ++S.VsImportRegGen;
     ++S.TranslatorRegGen;

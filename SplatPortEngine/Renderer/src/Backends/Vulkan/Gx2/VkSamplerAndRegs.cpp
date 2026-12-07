@@ -83,6 +83,7 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
     auto& S = Internal::State();
     uint64_t SamplerMask = 0;
     bool AnyChanged = false;
+    bool AnyPipelineChanged = false;
     bool AnyUfChanged = false;
     bool AnyTranslatorChanged = false;
     bool AnyRaster = false;
@@ -93,6 +94,9 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
         const bool Changed = S.Regs[Idx] != Val;
         S.Regs[Idx] = Val;
         AnyChanged |= Changed;
+        if (Changed && (Idx == 0xA08Eu || (Idx >= 0xA1E0u && Idx <= 0xA1E7u) || Idx == 0xA202u || Idx == 0xA204u ||
+                        Idx == 0xA2ACu))
+            AnyPipelineChanged = true;
         if (Changed && (Idx == 0xA10Eu || Idx == 0xA10Fu || Idx == 0xA111u || Idx == 0xA280u)) AnyUfChanged = true;
         if (Changed && Idx >= 0xA0E0u && Idx < 0xA100u) ++S.VsImportRegGen;
         if (Changed && ::SplatPortEngine::Renderer::Gx2::TranslatorReadsRegister(Idx)) AnyTranslatorChanged = true;
@@ -115,6 +119,7 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
         }
     }
     if (AnyChanged) ++S.RegGeneration;
+    if (AnyPipelineChanged) ++S.PipelineRegGen;
     if (AnyUfChanged) ++S.UfRegGeneration;
     if (AnyTranslatorChanged) ++S.TranslatorRegGen;
     while (SamplerMask != 0u) {

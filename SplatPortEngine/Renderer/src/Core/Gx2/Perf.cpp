@@ -53,6 +53,7 @@ std::atomic<uint64_t> FrameEpoch{1};
 std::atomic<uint64_t> GpuDrawCount{0};
 std::atomic<uint64_t> PerfLastGpuDraws{0};
 std::atomic<bool> PerfLiveEnabled{false};
+std::atomic<bool> PerfAnyEnabled{Detail::PerfOutputFile() != nullptr};
 std::atomic<bool> SimplePerfLiveEnabled{false};
 thread_local uint64_t ThreadPerfWaitNs{0};
 
@@ -69,17 +70,14 @@ const char* PerfSlotName(PerfSlot Slot) {
 }
 
 void SetPerfLive(bool On) {
-    if (On && Detail::PerfOutputFile() != nullptr) On = false;
+    const bool HasFile = Detail::PerfOutputFile() != nullptr;
+    if (On && HasFile) On = false;
     PerfLiveEnabled.store(On, std::memory_order_relaxed);
+    PerfAnyEnabled.store(HasFile || On, std::memory_order_relaxed);
 }
 
 void SetSimplePerfLive(bool On) {
     SimplePerfLiveEnabled.store(On, std::memory_order_relaxed);
-}
-
-bool IsPerfEnabled() {
-    static const bool HasFile = Detail::PerfOutputFile() != nullptr;
-    return HasFile || PerfLiveEnabled.load(std::memory_order_relaxed);
 }
 
 bool IsRenderBusyEnabled() {

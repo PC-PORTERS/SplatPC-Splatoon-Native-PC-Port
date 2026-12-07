@@ -3,7 +3,7 @@
 #include "Gx2/Perf.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
-#include "Backends/Vulkan/Gx2/GuestCachePrune.hpp"
+#include "Backends/Vulkan/Gx2/FlatIndexSpanTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkBufferSlab.hpp"
@@ -14,7 +14,6 @@
 
 #include <array>
 #include <cstring>
-#include <unordered_map>
 #include <vector>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
@@ -22,44 +21,31 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count, uint32_t FirstVertex,
                       const Internal::IndexStream& Indices);
 
-struct IndexSpanKey {
-    const uint8_t* Mem{nullptr};
-    uint64_t Range{0};
-    uint32_t Type{0};
-    bool operator==(const IndexSpanKey& Other) const = default;
-};
-
-struct IndexSpanKeyHash {
-    size_t operator()(const IndexSpanKey& K) const noexcept {
-        return size_t(Utils::Avalanche64(K.Range ^ uintptr_t(K.Mem) ^ (uint64_t(K.Type) << 56)));
-    }
-};
-
-struct CachedIndices {
-    ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span{};
-    ::SplatPortEngine::Renderer::Vulkan::SlabAlloc Slab{};
-    uint64_t Written{0};
-    uint64_t Hash{0};
-    uint64_t Epoch{0};
-    uint64_t InvalidateStamp{0};
-    uint64_t WriteGen{0};
-    uint64_t ReservedSerial{0};
-    uint16_t StableHits{0};
-    uint8_t StableEpochs{0};
-};
-
 namespace IndexDetail {
+using IndexSpanKey = Internal::IndexSpanKey;
+using CachedIndices = Internal::CachedIndices;
+
 struct IdxMruSlot {
     IndexSpanKey Key{};
     CachedIndices* Entry{nullptr};
 };
 
-std::unordered_map<IndexSpanKey, CachedIndices, IndexSpanKeyHash> Spans;
-std::array<IdxMruSlot, 512> Mru{};
+struct alignas(64) IdxMruSet {
+    IdxMruSlot Ways[2]{};
+};
+
+Internal::FlatIndexSpanTable Spans;
+std::array<IdxMruSet, 256> Mru{};
 IndexSpanKey LastKey{};
 CachedIndices* LastEntry{nullptr};
 uint64_t Chunk{0};
 Internal::BlockInvalidationTable Invalidations;
+
+inline void ResetLookupCaches() {
+    Mru.fill({});
+    LastKey = {};
+    LastEntry = nullptr;
+}
 } // namespace IndexDetail
 
 void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t IdxGuestAddr, uint32_t FirstVertex,
@@ -109,45 +95,55 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
             IssueDrawProgram(Internal::ResolveActiveProgram(Mem), Mem, PrimType, Count, FirstVertex, Stream);
             return;
         }
-        Internal::FlushStreamoutsIfOverlaps(Mem, IdxGuestAddr, IdxBytes);
-        const IndexSpanKey Key{Mem, (uint64_t(IdxGuestAddr) << 32) | IdxBytes, IndexType};
+        if (Internal::HasPendingStreamouts()) Internal::FlushStreamoutsIfOverlaps(Mem, IdxGuestAddr, IdxBytes);
+        const IndexDetail::IndexSpanKey Key{Mem, (uint64_t(IdxGuestAddr) << 32) | IdxBytes, IndexType};
+        const uint64_t KeyHash = Internal::FlatIndexSpanTable::HashKey(Key);
         const uint64_t Written = WriteGeneration(Mem, IdxGuestAddr, IdxBytes);
         const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
         const uint64_t Serial = Vk::GetRecordingSerial();
-        const size_t MruIdx = ((Key.Range >> 4) ^ (Key.Range >> 20) ^ (Key.Range >> 36) ^ (uintptr_t(Mem) >> 4)) & 511u;
-        CachedIndices* Cached = nullptr;
-        if (IndexDetail::Mru[MruIdx].Entry && IndexDetail::Mru[MruIdx].Key == Key) {
-            Cached = IndexDetail::Mru[MruIdx].Entry;
-        } else if (IndexDetail::LastEntry && IndexDetail::LastKey == Key) {
+        auto& Set = IndexDetail::Mru[(KeyHash >> 7) & 255u];
+        IndexDetail::CachedIndices* Cached = nullptr;
+        if (IndexDetail::LastEntry && IndexDetail::LastKey == Key) {
             Cached = IndexDetail::LastEntry;
-            IndexDetail::Mru[MruIdx] = {Key, Cached};
-        } else if (const auto It = IndexDetail::Spans.find(Key); It != IndexDetail::Spans.end()) {
-            Cached = &It->second;
+        } else if (Set.Ways[0].Entry && Set.Ways[0].Key == Key) {
+            Cached = Set.Ways[0].Entry;
+        } else if (Set.Ways[1].Entry && Set.Ways[1].Key == Key) {
+            Cached = Set.Ways[1].Entry;
+        } else if (auto* Found = IndexDetail::Spans.Find(Key, KeyHash)) {
+            Cached = Found;
             IndexDetail::LastKey = Key;
             IndexDetail::LastEntry = Cached;
-            IndexDetail::Mru[MruIdx] = {Key, Cached};
+            Set.Ways[1] = Set.Ways[0];
+            Set.Ways[0] = {Key, Cached};
         }
         const bool Untracked = (Written == WriteUntracked);
-        const uint64_t Stamp = IndexDetail::Invalidations.QueryStamp(IdxGuestAddr, IdxBytes);
         const bool TrackWrites = Untracked && Renderer::Gx2::GuestWriteTrackingEnabled();
-        const uint64_t WriteGen = TrackWrites ? Renderer::Gx2::GuestWriteGeneration(IdxGuestAddr, IdxBytes) : 0u;
+        uint64_t Stamp = 0u, WriteGen = 0u;
+        bool HasStamp = false, HasWriteGen = false;
+        auto GetWriteGen = [&]() -> uint64_t {
+            if (!HasWriteGen && (HasWriteGen = true))
+                WriteGen = TrackWrites ? Renderer::Gx2::GuestWriteGeneration(IdxGuestAddr, IdxBytes) : 0u;
+            return WriteGen;
+        };
         const bool StaticReady = TrackWrites && Cached && Cached->Slab && Cached->StableEpochs >= 2u;
         bool HasHash = false, Hit = false;
         uint64_t Hash = 0;
         if (Cached && (Cached->Slab || Cached->ReservedSerial == Serial || Vk::IsUploadSpanResident(Cached->Span))) {
+            Stamp = IndexDetail::Invalidations.QueryStamp(IdxGuestAddr, IdxBytes);
+            HasStamp = true;
             if (!Untracked) {
                 Hit = (Written <= Cached->Written && Cached->InvalidateStamp == Stamp);
             } else if (Cached->Epoch == Epoch && Cached->InvalidateStamp == Stamp &&
-                       (!StaticReady || Cached->WriteGen == WriteGen)) {
+                       (!StaticReady || Cached->WriteGen == GetWriteGen())) {
                 Hit = true;
-            } else if (StaticReady && Cached->InvalidateStamp == Stamp && Cached->WriteGen == WriteGen) {
+            } else if (StaticReady && Cached->InvalidateStamp == Stamp && Cached->WriteGen == GetWriteGen()) {
                 Cached->Epoch = Epoch;
                 Hit = true;
             } else if ((Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes), HasHash = true, Hash == Cached->Hash)) {
                 if (Cached->Epoch != Epoch && Cached->StableEpochs < 255u) ++Cached->StableEpochs;
                 Cached->Epoch = Epoch;
                 Cached->InvalidateStamp = Stamp;
-                Cached->WriteGen = WriteGen;
+                if (TrackWrites) Cached->WriteGen = GetWriteGen();
                 Hit = true;
             }
         }
@@ -192,18 +188,23 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
                 std::memcpy(Stream.Span.Data, Mem + IdxGuestAddr, IdxBytes);
             if (Stream.Span.ChunkId) {
                 if (IndexDetail::Chunk != Stream.Span.ChunkId) {
-                    Internal::PruneStaleGuestBufferCache(
-                        IndexDetail::Spans, IndexDetail::Mru, IndexDetail::LastKey, IndexDetail::LastEntry, Epoch,
-                        [](const CachedIndices& Entry) { return Entry.ReservedSerial; });
+                    IndexDetail::Spans.Prune(Epoch);
+                    IndexDetail::ResetLookupCaches();
                     IndexDetail::Chunk = Stream.Span.ChunkId;
                     Cached = nullptr;
                 }
-                if (!Cached) Cached = &IndexDetail::Spans[Key];
+                if (!Cached) {
+                    bool Rehashed = false;
+                    Cached = IndexDetail::Spans.FindOrInsert(Key, KeyHash, Rehashed);
+                    if (Rehashed) IndexDetail::ResetLookupCaches();
+                }
                 if (Untracked && !HasHash) Hash = Utils::HashBytes(Mem + IdxGuestAddr, IdxBytes);
-                *Cached = {Stream.Span, {}, Written, Hash, Epoch, Stamp, WriteGen, Serial, 0u, 0u};
+                if (!HasStamp) Stamp = IndexDetail::Invalidations.QueryStamp(IdxGuestAddr, IdxBytes);
+                *Cached = {Stream.Span, {}, Written, Hash, Epoch, Stamp, 0u, Serial, 0u, 0u};
                 IndexDetail::LastKey = Key;
                 IndexDetail::LastEntry = Cached;
-                IndexDetail::Mru[MruIdx] = {Key, Cached};
+                Set.Ways[1] = Set.Ways[0];
+                Set.Ways[0] = {Key, Cached};
             }
         }
         IndexScope.Stop();
@@ -211,7 +212,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
         return;
     }
 
-    Internal::FlushStreamoutsIfOverlaps(Mem, IdxGuestAddr, IdxBytes);
+    if (Internal::HasPendingStreamouts()) Internal::FlushStreamoutsIfOverlaps(Mem, IdxGuestAddr, IdxBytes);
     std::vector<uint32_t> Expanded;
     if (!Internal::ExpandPrimitiveIndices(Mem + IdxGuestAddr, Count, IsU32, NeedSwap, Mode, Topology, RestartOn,
                                           Restart, Expanded, Stream.Restart)) {
@@ -228,12 +229,8 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
 }
 
 void ResetIndexedCache() {
-    for (auto& [Key, Entry] : IndexDetail::Spans)
-        ::SplatPortEngine::Renderer::Vulkan::FreeBufferSlab(Entry.Slab, Entry.ReservedSerial);
-    IndexDetail::Spans.clear();
-    IndexDetail::Mru.fill({});
-    IndexDetail::LastKey = {};
-    IndexDetail::LastEntry = nullptr;
+    IndexDetail::Spans.Clear();
+    IndexDetail::ResetLookupCaches();
     IndexDetail::Chunk = 0;
     IndexDetail::Invalidations.Reset();
 }
