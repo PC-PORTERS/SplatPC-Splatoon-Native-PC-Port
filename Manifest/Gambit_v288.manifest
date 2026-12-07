@@ -686,7 +686,7 @@ zlib125!inflateInit_                                         = 0x02DD72F8
 # function-pointer tables): the static scanners cannot prove them.
 # normal = validated by the usual code-address checks
 # force  = bypass that check when the target sits in a coverage gap
-hash = 0x4768B9B6CF56A859
+hash = 0x2B9522A69C270D46
 # Branch-table case blocks of 022302D8, 02B32454 and 0228BD98 (see hooks/branch_tables.cpp).
 0x022305A0 = force
 0x02230600 = force
@@ -721,7 +721,12 @@ hash = 0x4768B9B6CF56A859
 0x02B32628 = force
 0x02B32658 = force
 0x02B32688 = force
+0x02486CD0 = force
+0x02486CD4 = force
+0x02486CD8 = force
+0x02486CDC = force
 0x02486CE0 = force
+0x02486CE4 = force
 0x02486CE8 = force
 # Candidate boundaries mapped by unique normalized signatures; the recompiler validates
 # references and non-fallthrough separators before using them.
