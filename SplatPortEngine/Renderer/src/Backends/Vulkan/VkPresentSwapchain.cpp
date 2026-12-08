@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/VkInternal.hpp"
+#include "Backends/Vulkan/PresentFx.hpp"
 #include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkSwapchain.hpp"
 #include "Backends/Vulkan/Overlay.hpp"
@@ -71,7 +72,13 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     if (Res != VK_SUCCESS && Res != VK_SUBOPTIMAL_KHR) return false;
 
     VkCommandBuffer Cb = GetCommandBuffer();
-    const bool DrawPresent = (Width > 0u && Height > 0u) && Detail::CanPresentDraw(Source);
+    const PresentFx::Output Fx = (Source.Handle != VK_NULL_HANDLE && Width > 0u && Height > 0u)
+                                     ? PresentFx::Apply(Source, Width, Height, S.Extent.width, S.Extent.height)
+                                     : PresentFx::Output{};
+    Image& BlitSource = Fx.Img ? *const_cast<Image*>(Fx.Img) : Source;
+    const uint32_t BlitW = Fx.Img ? Fx.Width : Width;
+    const uint32_t BlitH = Fx.Img ? Fx.Height : Height;
+    const bool DrawPresent = (BlitW > 0u && BlitH > 0u) && Detail::CanPresentDraw(BlitSource);
     if (IsGpuDirty()) {
         if (DrawPresent) {
             BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -79,8 +86,8 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
             BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
                               VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
         }
-    } else if (Source.Handle != VK_NULL_HANDLE) {
-        SyncImageForRead(Source,
+    } else if (BlitSource.Handle != VK_NULL_HANDLE) {
+        SyncImageForRead(BlitSource,
                          DrawPresent ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
                          DrawPresent ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : VK_ACCESS_2_TRANSFER_READ_BIT);
     }
@@ -117,14 +124,14 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     VkClearColorValue Black{};
     VkImageSubresourceRange Range{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
     bool MergedOverlayDrawn = false;
-    if (DrawPresent && Detail::TryPresentDraw(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent, Source, Width,
-                                              Height, OverlayHasDraws)) {
+    if (DrawPresent && Detail::TryPresentDraw(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent, BlitSource,
+                                              BlitW, BlitH, OverlayHasDraws)) {
         LastLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         if (OverlayHasDraws) {
             MergedOverlayDrawn = Ui::RenderOverlayDrawDataInActivePass(Overlay, Cb);
             vkCmdEndRendering(Cb);
         }
-    } else if (Source.Handle != VK_NULL_HANDLE && Width > 0u && Height > 0u) {
+    } else if (BlitSource.Handle != VK_NULL_HANDLE && BlitW > 0u && BlitH > 0u) {
         if (DrawPresent) {
             VkImageMemoryBarrier2 ToDst = ToTarget;
             ToDst.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -135,13 +142,15 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
             Dep.pImageMemoryBarriers = &ToDst;
             vkCmdPipelineBarrier2(Cb, &Dep);
         }
+        const VkFilter BlitFilter =
+            (BlitW == S.Extent.width && BlitH == S.Extent.height) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         VkImageBlit Blit{};
         Blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
-        Blit.srcOffsets[1] = {int32_t(Width), int32_t(Height), 1};
+        Blit.srcOffsets[1] = {int32_t(BlitW), int32_t(BlitH), 1};
         Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
         Blit.dstOffsets[1] = {int32_t(S.Extent.width), int32_t(S.Extent.height), 1};
-        vkCmdBlitImage(Cb, Source.Handle, VK_IMAGE_LAYOUT_GENERAL, Target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u,
-                       &Blit, VK_FILTER_LINEAR);
+        vkCmdBlitImage(Cb, BlitSource.Handle, VK_IMAGE_LAYOUT_GENERAL, Target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u,
+                       &Blit, BlitFilter);
     } else {
         vkCmdClearColorImage(Cb, Target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &Black, 1u, &Range);
     }

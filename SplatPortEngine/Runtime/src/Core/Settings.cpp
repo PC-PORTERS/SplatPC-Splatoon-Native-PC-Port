@@ -74,6 +74,11 @@ void DefaultBindings(std::array<int, ActionCount>& Keys, std::array<int, ActionC
 
 void Normalize(Values& V) {
     V.ResolutionIndex = std::clamp(V.ResolutionIndex, 0, static_cast<int>(Resolution::Count) - 1);
+    V.AnisotropicFiltering = Renderer::Ui::SanitizeAnisotropy(V.AnisotropicFiltering);
+    V.AaMode = std::clamp(V.AaMode, 0, static_cast<int>(Renderer::Ui::AntiAliasingMode::Count) - 1);
+    V.AntiAliasing = (V.AaMode != static_cast<int>(Renderer::Ui::AntiAliasingMode::Off));
+    V.Upscaler = std::clamp(V.Upscaler, 0, static_cast<int>(Renderer::Ui::UpscalerMode::Count) - 1);
+    V.UpscalerSharpness = std::clamp(V.UpscalerSharpness, 0, 100);
     V.GyroSensitivity = std::clamp(V.GyroSensitivity, 25, 300);
     V.MouseSensitivity = std::clamp(V.MouseSensitivity, 25, 400);
     V.Volume = std::clamp(V.Volume, 0, 100);
@@ -118,8 +123,44 @@ static void PublishValues(const Values& V) {
     Disp.Gsync.store(V.Gsync, std::memory_order_relaxed);
     Disp.Fps120.store(V.FrameRate >= 120, std::memory_order_relaxed);
     Disp.Fps180.store(V.FrameRate == 180, std::memory_order_relaxed);
+    Disp.AnisotropicFiltering.store(V.AnisotropicFiltering, std::memory_order_relaxed);
+    Disp.AaMode.store(V.AaMode, std::memory_order_relaxed);
+    Disp.Upscaler.store(V.Upscaler, std::memory_order_relaxed);
+    Disp.UpscalerSharpness.store(V.UpscalerSharpness, std::memory_order_relaxed);
     Disp.ShowPerfOverlay.store(V.FpsOverlay, std::memory_order_relaxed);
     Disp.ShowSimpleOverlay.store(V.SimpleOverlay, std::memory_order_relaxed);
+    if (!Disp.HasExplicitTargetSize.load(std::memory_order_relaxed)) {
+        uint32_t W = 1280u, H = 720u;
+        switch (static_cast<Resolution>(V.ResolutionIndex)) {
+        case Resolution::P1080:
+            W = 1920u;
+            H = 1080u;
+            break;
+        case Resolution::P1440:
+            W = 2560u;
+            H = 1440u;
+            break;
+        case Resolution::P4K:
+            W = 3840u;
+            H = 2160u;
+            break;
+        case Resolution::P8K:
+            W = 7680u;
+            H = 4320u;
+            break;
+        case Resolution::Native:
+            W = 0u;
+            H = 0u;
+            break;
+        case Resolution::P720:
+        default:
+            W = 1280u;
+            H = 720u;
+            break;
+        }
+        Disp.TargetWidth.store(W, std::memory_order_relaxed);
+        Disp.TargetHeight.store(H, std::memory_order_relaxed);
+    }
 }
 
 void Load() {
@@ -143,8 +184,8 @@ void Load() {
     Normalize(V);
     Detail::StoredActiveResolution() = V.ResolutionIndex;
     Detail::StoredValues() = V;
-    PublishValues(V);
     Renderer::Ui::LoadDisplayConfig(ResolveSettingsPath().string());
+    PublishValues(V);
 }
 
 Values Get() {

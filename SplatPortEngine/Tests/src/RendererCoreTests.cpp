@@ -3,6 +3,7 @@
 #include "Gx2/Perf.hpp"
 #include "Gx2/ShaderTranslator.hpp"
 #include "Backends/Vulkan/CompileQueue.hpp"
+#include "Backends/Vulkan/Gx2/SamplerAnisotropy.hpp"
 #include "Backends/Vulkan/Gx2/VkTextureViewFormat.hpp"
 #include "Backends/Vulkan/Resolution.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
@@ -229,6 +230,30 @@ TEST_CASE("GX2 Perf snapshots and resets GPU draw count per frame", "[renderer][
     FlushPerfFrame();
     REQUIRE(PerfLastGpuDraws.load(std::memory_order_relaxed) == 1u);
     REQUIRE(GpuDrawCount.load(std::memory_order_relaxed) == 0u);
+}
+
+TEST_CASE("GX2 8K target scaling and anisotropic filtering eligibility", "[renderer][resolution][anisotropy]") {
+    using namespace Renderer::Gx2;
+    using Renderer::Backends::Gx2::Anisotropy::EffectiveAnisotropy;
+
+    const VkExtent2D Ext8k{7680u, 4320u};
+    REQUIRE(ScreenTargetExtent(1280u, 720u, Ext8k).width == 7680u);
+    REQUIRE(ScreenTargetExtent(1280u, 720u, Ext8k).height == 4320u);
+    REQUIRE(ScreenTargetExtent(640u, 360u, Ext8k).width == 3840u);
+    REQUIRE(ScreenTargetExtent(640u, 360u, Ext8k).height == 2160u);
+    REQUIRE(ScreenTargetExtent(320u, 180u, Ext8k).width == 1920u);
+    REQUIRE(ScreenTargetExtent(320u, 180u, Ext8k).height == 1080u);
+    REQUIRE(ScreenTargetExtent(854u, 480u, Ext8k).width == 7680u);
+    REQUIRE(ScreenTargetExtent(854u, 480u, Ext8k).height == 4320u);
+
+    REQUIRE(EffectiveAnisotropy(4.0f, true, true, false, false, 0, true, 16.0f) == 4.0f);
+    REQUIRE(EffectiveAnisotropy(1.0f, true, true, false, false, 16, true, 16.0f) == 16.0f);
+    REQUIRE(EffectiveAnisotropy(1.0f, true, true, false, false, 16, true, 8.0f) == 8.0f);
+    REQUIRE(EffectiveAnisotropy(1.0f, true, true, true, false, 16, true, 16.0f) == 1.0f);
+    REQUIRE(EffectiveAnisotropy(1.0f, true, true, false, true, 16, true, 16.0f) == 1.0f);
+    REQUIRE(EffectiveAnisotropy(1.0f, false, true, false, false, 16, true, 16.0f) == 1.0f);
+    REQUIRE(EffectiveAnisotropy(1.0f, true, false, false, false, 16, true, 16.0f) == 1.0f);
+    REQUIRE(EffectiveAnisotropy(16.0f, true, true, false, false, 16, false, 16.0f) == 1.0f);
 }
 
 } // namespace SplatPortEngine::Tests

@@ -4,10 +4,12 @@
 #include "Core/Dispatch.hpp"
 #include "Core/KeybindMenu.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Core/Paths.hpp"
 #include "Core/PpcMath.hpp"
 #include "Core/Reservations.hpp"
 #include "Core/Settings.hpp"
 #include "Mods/ModLoader.hpp"
+#include "Ui/DisplaySettings.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 
 #include <SDL3/SDL.h>
@@ -15,6 +17,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace SplatPortEngine::Tests {
@@ -201,6 +206,58 @@ TEST_CASE("Overlay input capture intercepts Escape and trigger edges without clo
     HandleMenuSdlEvent(Trig);
     SetMenuOpen(false);
     REQUIRE_FALSE(IsInputCaptureActive());
+}
+
+TEST_CASE("Graphics QoL settings normalize and round-trip through settings.ini", "[runtime][settings]") {
+    using namespace Runtime;
+
+    const std::filesystem::path SettingsFile = ResolveSettingsPath();
+    const std::optional<std::string> OriginalContents = [&]() -> std::optional<std::string> {
+        std::ifstream In(SettingsFile, std::ios::binary);
+        if (!In) return std::nullopt;
+        return std::string(std::istreambuf_iterator<char>(In), std::istreambuf_iterator<char>());
+    }();
+    struct FileRestore {
+        std::filesystem::path Path;
+        std::optional<std::string> Contents;
+        ~FileRestore() {
+            std::error_code Ec;
+            if (Contents) {
+                std::ofstream Out(Path, std::ios::binary | std::ios::trunc);
+                Out.write(Contents->data(), static_cast<std::streamsize>(Contents->size()));
+            } else {
+                std::filesystem::remove(Path, Ec);
+            }
+        }
+    } Guard{SettingsFile, OriginalContents};
+
+    Settings::Values V;
+    V.ResolutionIndex = static_cast<int>(Settings::Resolution::P8K);
+    V.AnisotropicFiltering = 12;
+    Settings::Normalize(V);
+    REQUIRE(V.ResolutionIndex == static_cast<int>(Settings::Resolution::P8K));
+    REQUIRE(V.AnisotropicFiltering == 16);
+
+    V.AnisotropicFiltering = 1;
+    Settings::Normalize(V);
+    REQUIRE(V.AnisotropicFiltering == 0);
+
+    V.AaMode = static_cast<int>(Renderer::Ui::AntiAliasingMode::Smaa);
+    V.Upscaler = static_cast<int>(Renderer::Ui::UpscalerMode::Fsr);
+    V.UpscalerSharpness = 150;
+    Settings::Normalize(V);
+    REQUIRE(V.UpscalerSharpness == 100);
+    REQUIRE(V.AntiAliasing);
+
+    Settings::Set(V);
+    Settings::Load();
+    const Settings::Values Reloaded = Settings::Get();
+    REQUIRE(Reloaded.ResolutionIndex == static_cast<int>(Settings::Resolution::P8K));
+    REQUIRE(Reloaded.AnisotropicFiltering == 0);
+    REQUIRE(Reloaded.AntiAliasing);
+    REQUIRE(Reloaded.AaMode == static_cast<int>(Renderer::Ui::AntiAliasingMode::Smaa));
+    REQUIRE(Reloaded.Upscaler == static_cast<int>(Renderer::Ui::UpscalerMode::Fsr));
+    REQUIRE(Reloaded.UpscalerSharpness == 100);
 }
 
 TEST_CASE("Mod live enable/disable, persistence, delete, rescan, and menu requests", "[runtime][mods][lifecycle]") {
