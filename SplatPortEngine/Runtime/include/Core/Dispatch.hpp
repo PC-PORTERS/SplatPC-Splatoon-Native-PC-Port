@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/RuntimeC.h"
 #include "CpuState.hpp"
 
 #include <cstdint>
@@ -9,7 +10,7 @@ namespace SplatPortEngine::Runtime {
 inline constexpr uint32_t DispatchMaxAddr = 0x0D000000u;
 inline constexpr uint32_t DispatchEntries = DispatchMaxAddr >> 2;
 
-using GuestHookFn = void (*)(CPUState* Cpu, uint32_t GuestAddr, HostFunc Original);
+using GuestHookFn = SplatGuestHookFn;
 
 void DispatchMem(CPUState* Cpu, uint8_t* Mem, uint32_t GuestAddr) noexcept(false);
 void Dispatch(CPUState* Cpu, uint32_t GuestAddr) noexcept(false);

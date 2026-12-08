@@ -52,18 +52,63 @@ set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Online/OnlineBoot.cpp"
 )
 
 if(EXISTS "${CMAKE_BINARY_DIR}/generated/Manifest/PltAutoRegister.cpp" AND
-   EXISTS "${SPLATPORT_GENERATED_DIR}/Gambit_data.cpp")
-    file(GLOB GambitGeneratedSources CONFIGURE_DEPENDS "${SPLATPORT_GENERATED_DIR}/*.cpp")
+   (EXISTS "${SPLATPORT_GENERATED_DIR}/Gambit_data.c" OR EXISTS "${SPLATPORT_GENERATED_DIR}/Gambit_data.cpp"))
+    if(EXISTS "${SPLATPORT_GENERATED_DIR}/Gambit_data.c")
+        file(GLOB GambitGeneratedParts CONFIGURE_DEPENDS "${SPLATPORT_GENERATED_DIR}/Gambit_part*.c")
+        set(GambitDataSource "${SPLATPORT_GENERATED_DIR}/Gambit_data.c")
+        set(GambitRegisterSource "${SPLATPORT_GENERATED_DIR}/Gambit_register.c")
+    else()
+        file(GLOB GambitGeneratedParts CONFIGURE_DEPENDS "${SPLATPORT_GENERATED_DIR}/Gambit_part*.cpp")
+        set(GambitDataSource "${SPLATPORT_GENERATED_DIR}/Gambit_data.cpp")
+        set(GambitRegisterSource "${SPLATPORT_GENERATED_DIR}/Gambit_register.cpp")
+    endif()
     add_library(SplatPortGambit STATIC
-        ${GambitGeneratedSources}
+        ${GambitGeneratedParts}
+        "${GambitDataSource}"
+        "${GambitRegisterSource}"
         "${CMAKE_BINARY_DIR}/generated/Manifest/PltAutoRegister.cpp"
         "${CMAKE_BINARY_DIR}/generated/Manifest/PltStubs.cpp"
     )
     SplatPortSetCompilerOptions(SplatPortGambit)
     if(MSVC)
-        target_compile_options(SplatPortGambit PRIVATE /bigobj)
+        target_compile_options(SplatPortGambit PRIVATE
+            /bigobj
+            /GS-
+            /Gy-
+            $<$<COMPILE_LANGUAGE:CXX>:/EHs-c->
+            $<$<COMPILE_LANGUAGE:CXX>:/GR->
+        )
+        if(SPLATPORT_HYPER_OPTIMIZE)
+            target_compile_definitions(SplatPortGambit PRIVATE SPLATPORT_HYPER_OPTIMIZE=1)
+            target_compile_options(SplatPortGambit PRIVATE
+                $<$<CONFIG:Release>:/Ob2>
+                $<$<CONFIG:Release>:/Oi>
+                $<$<CONFIG:Release>:/GT>
+                $<$<NOT:$<CONFIG:Debug>>:/arch:AVX2>
+            )
+            if(SPLATPORT_GAME_LTO)
+                target_compile_options(SplatPortGambit PRIVATE $<$<CONFIG:Release>:/GL>)
+            endif()
+        else()
+            target_compile_options(SplatPortGambit PRIVATE $<$<CONFIG:Release>:/Ob1>)
+        endif()
     else()
-        target_compile_options(SplatPortGambit PRIVATE -Wno-unused-label)
+        target_compile_options(SplatPortGambit PRIVATE -fno-strict-aliasing -Wno-unused-label)
+        if(SPLATPORT_HYPER_OPTIMIZE)
+            target_compile_definitions(SplatPortGambit PRIVATE SPLATPORT_HYPER_OPTIMIZE=1)
+        endif()
+    endif()
+    if(EXISTS "${SPLATPORT_GENERATED_DIR}/Gambit.h")
+        set(_splatport_gambit_pch "${SPLATPORT_GENERATED_DIR}/Gambit.h")
+        if(EXISTS "${SPLATPORT_GENERATED_DIR}/Gambit_inline.h")
+            list(APPEND _splatport_gambit_pch "${SPLATPORT_GENERATED_DIR}/Gambit_inline.h")
+        endif()
+        set_source_files_properties(
+            "${CMAKE_BINARY_DIR}/generated/Manifest/PltAutoRegister.cpp"
+            "${CMAKE_BINARY_DIR}/generated/Manifest/PltStubs.cpp"
+            PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+        )
+        target_precompile_headers(SplatPortGambit PRIVATE ${_splatport_gambit_pch})
     endif()
     target_link_libraries(SplatPortGambit PUBLIC SplatPortRuntime)
     target_include_directories(SplatPortGambit PRIVATE "${SPLATPORT_GENERATED_DIR}")
@@ -73,6 +118,10 @@ if(EXISTS "${CMAKE_BINARY_DIR}/generated/Manifest/PltAutoRegister.cpp" AND
     target_link_libraries(Splatoon PRIVATE SplatPortGambit SplatPortRuntime)
     target_include_directories(Splatoon PRIVATE "${SPLATPORT_GENERATED_DIR}")
     if(MSVC)
+        target_compile_options(Splatoon PRIVATE /Zc:tlsGuards-)
         target_link_options(Splatoon PRIVATE /STACK:8388608)
+        if(SPLATPORT_HYPER_OPTIMIZE AND SPLATPORT_GAME_LTO)
+            target_link_options(Splatoon PRIVATE $<$<CONFIG:Release>:/LTCG>)
+        endif()
     endif()
 endif()

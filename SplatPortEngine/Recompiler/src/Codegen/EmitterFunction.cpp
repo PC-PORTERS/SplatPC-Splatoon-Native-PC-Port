@@ -140,8 +140,8 @@ void CppEmitter::EmitInlineHeader(std::ostream& Out) {
     for (const auto& Func : Ir.Functions) {
         if (!InlineCandidates.contains(Func.EntryAddr)) continue;
         Out << "static inline void " << InlineName(Func.EntryAddr)
-            << "(CPUState* __restrict Cpu, uint8_t* __restrict Mem) {\n"
-            << "    using namespace SplatPortEngine::Runtime;\n";
+            << "(CPUState* SPLAT_RESTRICT Cpu, uint8_t* SPLAT_RESTRICT Mem) {\n";
+        if (!Config.EmitC) Out << "    using namespace SplatPortEngine::Runtime;\n";
         DeclareTemps(Func, Out, 1);
         CurrentFunc = &Func;
         EmitBlock(Func.Blocks.front(), Func, Out, 1);
@@ -157,8 +157,13 @@ void CppEmitter::EmitFunction(const IrFunction& Func, std::ostream& Out) {
     const std::string FName = Names.FunctionName(Func.EntryAddr, Func.Name);
     if (Config.Hooked.contains(Func.EntryAddr)) {
         Out << "void " << FName << "_unhooked(CPUState* Cpu) { " << FName << "(Cpu, Cpu->mem); }\n"
-            << "void " << FName << "_entry(CPUState* Cpu) {\n"
-            << "    if (const GuestHookFn Hook = GetGuestHook(0x" << std::hex << Func.EntryAddr << "u)) {\n"
+            << "void " << FName << "_entry(CPUState* Cpu) {\n";
+        if (Config.EmitC) {
+            Out << "    const SplatGuestHookFn Hook = SplatGetGuestHook(0x" << std::hex << Func.EntryAddr << "u);\n";
+        } else {
+            Out << "    const GuestHookFn Hook = GetGuestHook(0x" << std::hex << Func.EntryAddr << "u);\n";
+        }
+        Out << "    if (Hook) {\n"
             << "        Hook(Cpu, 0x" << Func.EntryAddr << "u, " << FName << "_unhooked);\n"
             << "        return;\n"
             << "    }\n"
@@ -167,7 +172,7 @@ void CppEmitter::EmitFunction(const IrFunction& Func, std::ostream& Out) {
         Out << "void " << FName << "_entry(CPUState* Cpu) { " << FName << "(Cpu, Cpu->mem); }\n";
     }
 
-    Out << "SPLAT_GUEST_BODY void " << FName << "(CPUState* __restrict Cpu, uint8_t* __restrict Mem) {\n";
+    Out << "SPLAT_GUEST_BODY void " << FName << "(CPUState* SPLAT_RESTRICT Cpu, uint8_t* SPLAT_RESTRICT Mem) {\n";
     DeclareTemps(Func, Out, 1);
 
     if (!Func.Blocks.empty() && Func.Blocks.front().GuestStart != Func.EntryAddr)

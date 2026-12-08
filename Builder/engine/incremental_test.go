@@ -135,6 +135,14 @@ func TestCodegenFingerprintAndSentinels(t *testing.T) {
 	if !codegenSentinelsExist(genManifestDir, genGambitDir) {
 		t.Fatalf("expected all sentinels to be reported present")
 	}
+
+	genGambitC := filepath.Join(root, "generated", "GambitC")
+	for _, f := range []string{"Gambit_data.c", "Gambit_register.c", "Gambit.h"} {
+		writeDummy(t, filepath.Join(genGambitC, f))
+	}
+	if !codegenSentinelsExist(genManifestDir, genGambitC) {
+		t.Fatalf("expected all C11 sentinels to be reported present")
+	}
 }
 
 func TestStagingROMFingerprint(t *testing.T) {

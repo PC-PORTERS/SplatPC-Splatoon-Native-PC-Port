@@ -76,6 +76,8 @@ bool CppEmitter::EmitControlFlowInstr(const IrInstr& Instr, std::ostream& Out, c
     };
 
 #define EMIT(...) Out << Pad << Apc << __VA_ARGS__ << "\n"
+    const std::string DispatchFn = Config.EmitC ? "SplatDispatchMem" : "DispatchMem";
+    const std::string CallIndirectFn = Config.EmitC ? "SplatCallIndirectMem" : "CallIndirectMem";
 
     auto EmitCondBranchTargets = [&](const std::string& Cond, const std::string& TTgt, const std::string& FTgt,
                                      bool AllowDirectTail) {
@@ -91,8 +93,8 @@ bool CppEmitter::EmitControlFlowInstr(const IrInstr& Instr, std::ostream& Out, c
                 EMIT("if (" << Cond << ") { " << DirectCall(Addr) << "; return; }");
                 EMIT("goto " << FTgt << ";");
             } else {
-                EMIT("if (" << Cond << ") { DispatchMem(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0')
-                            << Addr << "u); return; }");
+                EMIT("if (" << Cond << ") { " << DispatchFn << "(Cpu, Mem, 0x" << std::hex << std::setw(8)
+                            << std::setfill('0') << Addr << "u); return; }");
                 EMIT("goto " << FTgt << ";");
             }
         } else if (!TUnres && FUnres) {
@@ -104,8 +106,8 @@ bool CppEmitter::EmitControlFlowInstr(const IrInstr& Instr, std::ostream& Out, c
                 EMIT(DirectCall(Addr) << "; return;");
             } else {
                 EMIT("if (" << Cond << ") goto " << TTgt << ";");
-                EMIT("DispatchMem(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0') << Addr
-                                                << "u); return;");
+                EMIT(DispatchFn << "(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0') << Addr
+                                << "u); return;");
             }
         } else {
             const uint32_t TAddr = Detail::UnresolvedAddr(TTgt);
@@ -113,15 +115,14 @@ bool CppEmitter::EmitControlFlowInstr(const IrInstr& Instr, std::ostream& Out, c
             if (TAddr == 0 && FAddr == 0) {
                 Out << Pad << "// both-trap branch at " << Apc << " skipped\n";
             } else if (TAddr == 0) {
-                EMIT("if (!(" << Cond << ")) { DispatchMem(Cpu, Mem, 0x" << std::hex << std::setw(8)
+                EMIT("if (!(" << Cond << ")) { " << DispatchFn << "(Cpu, Mem, 0x" << std::hex << std::setw(8)
                               << std::setfill('0') << FAddr << "u); return; }");
             } else if (FAddr == 0) {
-                EMIT("if (" << Cond << ") { DispatchMem(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0')
-                            << TAddr << "u); return; }");
+                EMIT("if (" << Cond << ") { " << DispatchFn << "(Cpu, Mem, 0x" << std::hex << std::setw(8)
+                            << std::setfill('0') << TAddr << "u); return; }");
             } else {
-                EMIT("DispatchMem(Cpu, Mem, (" << Cond << ") ? 0x" << std::hex << std::setw(8) << std::setfill('0')
-                                               << TAddr << "u : 0x" << std::setw(8) << std::setfill('0') << FAddr
-                                               << "u); return;");
+                EMIT(DispatchFn << "(Cpu, Mem, (" << Cond << ") ? 0x" << std::hex << std::setw(8) << std::setfill('0')
+                                << TAddr << "u : 0x" << std::setw(8) << std::setfill('0') << FAddr << "u); return;");
             }
         }
     };
@@ -138,8 +139,8 @@ bool CppEmitter::EmitControlFlowInstr(const IrInstr& Instr, std::ostream& Out, c
             else if (Ir.FunctionAt(Addr))
                 EMIT(DirectCall(Addr) << "; return;");
             else
-                EMIT("DispatchMem(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0') << Addr
-                                                << "u); return;");
+                EMIT(DispatchFn << "(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0') << Addr
+                                << "u); return;");
         }
         return true;
     }
@@ -159,12 +160,12 @@ bool CppEmitter::EmitControlFlowInstr(const IrInstr& Instr, std::ostream& Out, c
                     EMIT("case 0x" << std::hex << T << "u: goto " << Names.BlockLabel(CurrentFunc->EntryAddr, T)
                                    << ";");
                 }
-                EMIT("default: DispatchMem(Cpu, Mem, Cpu->ctr & ~3u); return;");
+                EMIT("default: " << DispatchFn << "(Cpu, Mem, Cpu->ctr & ~3u); return;");
                 EMIT("}");
                 return true;
             }
         }
-        EMIT("DispatchMem(Cpu, Mem, Cpu->ctr); return;");
+        EMIT(DispatchFn << "(Cpu, Mem, Cpu->ctr); return;");
         return true;
     }
     case Opcode::Return: EMIT("return;"); return true;
@@ -178,8 +179,8 @@ bool CppEmitter::EmitControlFlowInstr(const IrInstr& Instr, std::ostream& Out, c
         if (!Detail::IsUnresolved(FTgt))
             EMIT("goto " << FTgt << ";");
         else
-            EMIT("DispatchMem(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0')
-                                            << Detail::UnresolvedAddr(FTgt) << "u); return;");
+            EMIT(DispatchFn << "(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0')
+                            << Detail::UnresolvedAddr(FTgt) << "u); return;");
         return true;
     }
     case Opcode::ConditionalCall:
@@ -191,8 +192,8 @@ bool CppEmitter::EmitControlFlowInstr(const IrInstr& Instr, std::ostream& Out, c
         EMIT("Cpu->lr = 0x" << std::hex << (Instr.GuestAddr + 4u) << "u;");
         if (Target == Instr.GuestAddr + 4u) return true;
         if (!Ir.FunctionAt(Target)) {
-            EMIT("if (" << Cond << ") DispatchMem(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0')
-                        << Target << "u);");
+            EMIT("if (" << Cond << ") " << DispatchFn << "(Cpu, Mem, 0x" << std::hex << std::setw(8)
+                        << std::setfill('0') << Target << "u);");
         } else {
             EMIT("if (" << Cond << ") " << DirectCall(Target) << ";");
         }
@@ -202,7 +203,7 @@ bool CppEmitter::EmitControlFlowInstr(const IrInstr& Instr, std::ostream& Out, c
         const uint32_t Target = static_cast<uint32_t>(ImmVal(0));
         EMIT("Cpu->lr = 0x" << std::hex << (Instr.GuestAddr + 4u) << "u;");
         if (!Ir.FunctionAt(Target)) {
-            EMIT("DispatchMem(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0') << Target << "u);");
+            EMIT(DispatchFn << "(Cpu, Mem, 0x" << std::hex << std::setw(8) << std::setfill('0') << Target << "u);");
             return true;
         }
         EMIT(DirectCall(Target) << ";");
@@ -210,7 +211,7 @@ bool CppEmitter::EmitControlFlowInstr(const IrInstr& Instr, std::ostream& Out, c
     }
     case Opcode::IndirectCall:
         EMIT("Cpu->lr = 0x" << std::hex << (Instr.GuestAddr + 4u) << "u;");
-        EMIT("CallIndirectMem(Cpu, Mem, Cpu->ctr);");
+        EMIT(CallIndirectFn << "(Cpu, Mem, Cpu->ctr);");
         return true;
     default: return false;
     }

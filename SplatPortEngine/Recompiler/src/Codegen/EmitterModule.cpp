@@ -64,16 +64,33 @@ static std::vector<std::vector<size_t>> BuildBalancedShards(const Ir::IrModule& 
 }
 
 static bool ArchiveObsoleteParts(const std::filesystem::path& OutDir, const std::string& ModName,
-                                 const std::set<std::string>& LiveParts, std::string& OutError) {
+                                 const std::string& ActiveExt, const std::set<std::string>& LiveParts,
+                                 std::string& OutError) {
     try {
         std::vector<std::filesystem::path> Obsolete;
         const std::string Prefix = ModName + "_part";
+        const std::string OtherExt = (ActiveExt == ".c") ? ".cpp" : ".c";
+        const std::string StaleData = ModName + "_data" + OtherExt;
+        const std::string StaleRegister = ModName + "_register" + OtherExt;
         for (const auto& Entry : std::filesystem::directory_iterator(OutDir)) {
             if (Entry.is_symlink() || !Entry.is_regular_file()) continue;
             const std::string Name = Entry.path().filename().string();
-            if (!Name.starts_with(Prefix) || !Name.ends_with(".cpp") || LiveParts.contains(Name)) continue;
-            const std::string Digits = Name.substr(Prefix.size(), Name.size() - Prefix.size() - 4);
-            if (Digits.size() < 4 || Digits.find_first_not_of("0123456789") != std::string::npos) continue;
+            bool Candidate = false;
+            if (Name == StaleData || Name == StaleRegister) {
+                Candidate = true;
+            } else if (Name.starts_with(Prefix) && !LiveParts.contains(Name)) {
+                size_t ExtLen = 0;
+                if (Name.ends_with(".cpp"))
+                    ExtLen = 4;
+                else if (Name.ends_with(".c"))
+                    ExtLen = 2;
+                if (ExtLen > 0) {
+                    const std::string Digits = Name.substr(Prefix.size(), Name.size() - Prefix.size() - ExtLen);
+                    if (Digits.size() >= 4 && Digits.find_first_not_of("0123456789") == std::string::npos)
+                        Candidate = true;
+                }
+            }
+            if (!Candidate) continue;
             std::ifstream Source(Entry.path());
             std::string Marker;
             std::getline(Source, Marker);
@@ -134,8 +151,10 @@ bool CppEmitter::Emit(const std::filesystem::path& OutDir) {
         }
     }
 
+    const std::string Ext = Config.EmitC ? ".c" : ".cpp";
+
     if (Config.EmitDataSections && !Ir.DataSections.empty()) {
-        const auto Path = OutDir / (Ir.Name + "_data.cpp");
+        const auto Path = OutDir / (Ir.Name + "_data" + Ext);
         std::ostringstream Out;
         EmitFilePrologue(Out);
         Out << "#include \"" << Hdr << "\"\n\n";
@@ -147,17 +166,27 @@ bool CppEmitter::Emit(const std::filesystem::path& OutDir) {
     }
 
     {
-        const auto Path = OutDir / (Ir.Name + "_register.cpp");
+        const auto Path = OutDir / (Ir.Name + "_register" + Ext);
         std::ostringstream Out;
-        Out << Detail::GeneratedBanner << "\n#include <" << Config.RuntimeHeader << ">\n#include \"" << Hdr
-            << "\"\n\nextern \"C\" void " << Ir.Name << "_game_register(CPUState* Cpu) {\n";
+        Out << Detail::GeneratedBanner << "\n#include <" << Config.RuntimeHeader << ">\n#include \"" << Hdr << "\"\n\n";
+        if (Config.EmitC)
+            Out << "void " << Ir.Name << "_game_register(CPUState* Cpu) {\n";
+        else
+            Out << "extern \"C\" void " << Ir.Name << "_game_register(CPUState* Cpu) {\n";
         for (const auto& Func : Ir.Functions) {
             const std::string Fn = Names.FunctionName(Func.EntryAddr, Func.Name);
             const bool Hooked = Config.Hooked.contains(Func.EntryAddr);
-            Out << "    SplatPortEngine::Runtime::RegisterFunc(Cpu, 0x" << std::hex << std::uppercase << Func.EntryAddr
-                << "u, " << Fn << "_entry);\n"
-                << "    SplatPortEngine::Runtime::RegisterGuestBody(0x" << Func.EntryAddr
-                << "u, reinterpret_cast<void*>(" << Fn << "), " << (Hooked ? "true" : "false") << ");\n";
+            if (Config.EmitC) {
+                Out << "    SplatRegisterFunc(Cpu, 0x" << std::hex << std::uppercase << Func.EntryAddr << "u, " << Fn
+                    << "_entry);\n"
+                    << "    SplatRegisterGuestBody(0x" << Func.EntryAddr << "u, (void*)" << Fn << ", "
+                    << (Hooked ? "true" : "false") << ");\n";
+            } else {
+                Out << "    SplatPortEngine::Runtime::RegisterFunc(Cpu, 0x" << std::hex << std::uppercase
+                    << Func.EntryAddr << "u, " << Fn << "_entry);\n"
+                    << "    SplatPortEngine::Runtime::RegisterGuestBody(0x" << Func.EntryAddr
+                    << "u, reinterpret_cast<void*>(" << Fn << "), " << (Hooked ? "true" : "false") << ");\n";
+            }
         }
         Out << "}\n";
         if (!Utils::WriteFileIfChanged(Path.string(), Out.str(), &Err)) {
@@ -170,7 +199,7 @@ bool CppEmitter::Emit(const std::filesystem::path& OutDir) {
     std::set<std::string> LiveParts;
     for (size_t Part = 0; Part < Shards.size(); ++Part) {
         char Suffix[32];
-        std::snprintf(Suffix, sizeof(Suffix), "_part%04zu.cpp", Part);
+        std::snprintf(Suffix, sizeof(Suffix), "_part%04zu%s", Part, Ext.c_str());
         const auto Path = OutDir / (Ir.Name + Suffix);
         LiveParts.insert(Path.filename().string());
 
@@ -187,15 +216,19 @@ bool CppEmitter::Emit(const std::filesystem::path& OutDir) {
         }
     }
 
-    return Detail::ArchiveObsoleteParts(OutDir, Ir.Name, LiveParts, LastErrorText);
+    return Detail::ArchiveObsoleteParts(OutDir, Ir.Name, Ext, LiveParts, LastErrorText);
 }
 
 void CppEmitter::EmitHeader(std::ostream& Out) {
     Out << "#pragma once\n" << Detail::GeneratedBanner << "\n#include <" << Config.RuntimeHeader << ">\n\n";
     const auto ModName = NamingContext::Sanitize(Ir.Name.empty() ? "Module" : Ir.Name);
-    Out << "namespace SplatPortEngine::Generated {\ninline constexpr uint32_t " << ModName << "EntryPoint = 0x"
+    Out << "#ifdef __cplusplus\n"
+        << "namespace SplatPortEngine::Generated {\ninline constexpr uint32_t " << ModName << "EntryPoint = 0x"
         << std::hex << Rpx.EntryPoint << "u;\n}\n\n"
-        << "#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n";
+        << "extern \"C\" {\n#endif\n\n";
+
+    Out << "void " << Ir.Name << "_game_register(CPUState* Cpu);\n"
+        << "void " << Ir.Name << "_data_init(uint8_t* Arena);\n\n";
 
     for (const auto& Func : Ir.Functions) {
         const std::string Fn = Names.FunctionName(Func.EntryAddr, Func.Name);
@@ -207,8 +240,13 @@ void CppEmitter::EmitHeader(std::ostream& Out) {
 }
 
 void CppEmitter::EmitFilePrologue(std::ostream& Out) {
-    Out << Detail::GeneratedBanner << "\n#include <" << Config.RuntimeHeader
-        << ">\n#include <cmath>\n#include <cstdint>\n\nusing namespace SplatPortEngine::Runtime;\n\n";
+    if (Config.EmitC) {
+        Out << Detail::GeneratedBanner << "\n#include <" << Config.RuntimeHeader
+            << ">\n#include <math.h>\n#include <stdint.h>\n\n";
+    } else {
+        Out << Detail::GeneratedBanner << "\n#include <" << Config.RuntimeHeader
+            << ">\n#include <cmath>\n#include <cstdint>\n\nusing namespace SplatPortEngine::Runtime;\n\n";
+    }
 }
 
 } // namespace SplatPortEngine::Recompiler::Codegen

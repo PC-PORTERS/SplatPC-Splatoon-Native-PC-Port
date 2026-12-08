@@ -3,9 +3,12 @@ cmake_minimum_required(VERSION 3.20)
 project(SplatPortEngine
     VERSION 1.0.0
     DESCRIPTION "SplatPortEngine - Wii U static recompiler, Cafe OS runtime, and Vulkan GX2 renderer"
-    LANGUAGES CXX
+    LANGUAGES C CXX
 )
 
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -28,12 +31,13 @@ option(SPLATPORT_BUILD_MODS "Build first-party native mods against SplatPortModS
 option(SPLATPORT_BUILD_TESTS "Build the SplatPortEngine test suite" OFF)
 option(SPLATPORT_ENABLE_ASAN "Enable AddressSanitizer" OFF)
 option(SPLATPORT_HYPER_OPTIMIZE "Zero-check guest memory and aggressive codegen flags" ON)
+option(SPLATPORT_GAME_LTO "Enable MSVC Release whole-program optimization (/GL + /LTCG) for generated game code" ON)
 option(SPLATPORT_HOST_DEBUG_INFO "Emit debug symbols (-g) for non-Gambit host targets in Release builds" OFF)
 
 set(SPLATPORT_RPX "" CACHE FILEPATH "Optional path to Gambit.rpx for manifest selection and game build")
 set(SPLATPORT_MANIFEST "" CACHE FILEPATH "Optional explicit manifest path overriding auto-selection")
 set(SPLATPORT_MANIFEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../Manifest" CACHE PATH "Directory containing *.manifest files")
-set(SPLATPORT_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated/Gambit" CACHE PATH "Directory containing generated Gambit C++")
+set(SPLATPORT_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated/Gambit" CACHE PATH "Directory containing generated Gambit C/C++ sources")
 set(SPLATPORT_TITLE_METADATA "" CACHE FILEPATH "Optional meta.xml override for console region profile")
 set(SPLATPORT_APP_VERSION "" CACHE STRING "Client release version injected from release tag")
 set(SPLATPORT_BUILD_VERSION "" CACHE STRING "Build version string displayed in the window title")

@@ -12,6 +12,7 @@
 namespace SplatPortEngine::Recompiler::Codegen {
 
 struct EmitConfig {
+    bool EmitC{true};
     bool EmitComments{false};
     bool EmitGuestAddrLabels{true};
     bool Verbose{false};

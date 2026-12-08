@@ -194,3 +194,27 @@ int32_t RunEntry(CPUState* Cpu, uint32_t Entry, uint32_t Argc, uint32_t Argv) {
 }
 
 } // namespace SplatPortEngine::Runtime
+
+extern "C" {
+
+void SplatDispatchMem(CPUState* Cpu, uint8_t* Mem, uint32_t GuestAddr) noexcept(false) {
+    SplatPortEngine::Runtime::DispatchMem(Cpu, Mem, GuestAddr);
+}
+
+void SplatCallIndirectMem(CPUState* Cpu, uint8_t* Mem, uint32_t GuestAddr) noexcept(false) {
+    SplatPortEngine::Runtime::CallIndirectMem(Cpu, Mem, GuestAddr);
+}
+
+void SplatRegisterFunc(CPUState* Cpu, uint32_t GuestAddr, HostFunc Fn) {
+    SplatPortEngine::Runtime::RegisterFunc(Cpu, GuestAddr, Fn);
+}
+
+void SplatRegisterGuestBody(uint32_t GuestAddr, void* Body, bool ManifestHooked) {
+    SplatPortEngine::Runtime::RegisterGuestBody(GuestAddr, Body, ManifestHooked);
+}
+
+SplatGuestHookFn SplatGetGuestHook(uint32_t GuestAddr) {
+    return SplatPortEngine::Runtime::GetGuestHook(GuestAddr);
+}
+
+} // extern "C"
