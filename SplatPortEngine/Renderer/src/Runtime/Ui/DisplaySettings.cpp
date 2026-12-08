@@ -2,6 +2,8 @@
 #include "Ui/ImGuiOverlay.hpp"
 #include "Utils.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -55,7 +57,12 @@ void LoadDisplayConfig(const std::string& Path) {
         else if (Key == "target_height")
             Cfg.TargetHeight.store(static_cast<uint32_t>(std::strtoul(Val.c_str(), nullptr, 10)),
                                    std::memory_order_relaxed);
-        else if (Key == "simple_overlay") {
+        else if (Key == "imgui_scale") {
+            const float Parsed = std::strtof(Val.c_str(), nullptr);
+            if (std::isfinite(Parsed) && Parsed > 0.0f) {
+                Cfg.ImGuiScale.store(std::clamp(Parsed, 0.5f, 3.0f), std::memory_order_relaxed);
+            }
+        } else if (Key == "simple_overlay") {
             Cfg.ShowSimpleOverlay.store(BoolVal, std::memory_order_relaxed);
             SetSimpleOverlayVisible(BoolVal);
         } else if (Key == "fps_overlay") {
@@ -79,6 +86,7 @@ void SaveDisplayConfig(const std::string& Path) {
     Out << "max_anisotropy=" << Cfg.MaxAnisotropy.load(std::memory_order_relaxed) << '\n';
     Out << "target_width=" << Cfg.TargetWidth.load(std::memory_order_relaxed) << '\n';
     Out << "target_height=" << Cfg.TargetHeight.load(std::memory_order_relaxed) << '\n';
+    Out << "imgui_scale=" << Cfg.ImGuiScale.load(std::memory_order_relaxed) << '\n';
     Out << "simple_overlay=" << (IsSimpleOverlayVisible() ? 1 : 0) << '\n';
     Out << "fps_overlay=" << (IsPerfOverlayVisible() ? 1 : 0) << '\n';
     std::error_code Error;

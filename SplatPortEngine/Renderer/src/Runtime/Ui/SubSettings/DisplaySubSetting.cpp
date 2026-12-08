@@ -1,6 +1,9 @@
 #include "Runtime/Ui/SubSettings/DisplaySubSetting.hpp"
+#include "HostBridge.hpp"
 #include "Runtime/Ui/ImGuiDetail.hpp"
 #include "Ui/DisplaySettings.hpp"
+
+#include <algorithm>
 
 namespace SplatPortEngine::Renderer::Ui::Detail {
 
@@ -56,6 +59,31 @@ SubSettingAction DisplaySubSetting::Draw(const SubSettingContext&) {
     if (ImGui::Checkbox("Performance overlay (F3)", &PerfVis)) SetPerfOverlayVisible(PerfVis);
     bool SimpleVis = IsSimpleOverlayVisible();
     if (ImGui::Checkbox("Simple FPS overlay", &SimpleVis)) SetSimpleOverlayVisible(SimpleVis);
+
+    ImGui::SeparatorText("Interface");
+    if (!EditingImGuiScale) {
+        PendingImGuiScale = std::clamp(Cfg.ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
+    }
+    ImGui::SliderFloat("ImGui size multiplier", &PendingImGuiScale, 0.5f, 3.0f, "%.2fx");
+    EditingImGuiScale = ImGui::IsItemActive();
+    bool SaveScale = false;
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        Cfg.ImGuiScale.store(std::clamp(PendingImGuiScale, 0.5f, 3.0f), std::memory_order_relaxed);
+        EditingImGuiScale = false;
+        SaveScale = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reset##imgui_scale")) {
+        PendingImGuiScale = 1.0f;
+        EditingImGuiScale = false;
+        Cfg.ImGuiScale.store(1.0f, std::memory_order_relaxed);
+        SaveScale = true;
+    }
+    if (SaveScale) {
+        if (const auto& Host = GetHostCallbacks(); Host.ConsumeGameSettingsSave) {
+            Host.ConsumeGameSettingsSave(Host.User);
+        }
+    }
 
     return SubSettingAction::Stay;
 }

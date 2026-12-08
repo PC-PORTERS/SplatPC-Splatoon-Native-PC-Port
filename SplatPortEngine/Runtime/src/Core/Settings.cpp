@@ -5,6 +5,7 @@
 #include "Utils.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -80,6 +81,8 @@ void Normalize(Values& V) {
     V.CameraFov = std::clamp(V.CameraFov, 40, 90);
     V.CameraDistance = std::clamp(V.CameraDistance, 50, 250);
     V.CameraHeight = std::clamp(V.CameraHeight, -20, 60);
+    if (!std::isfinite(V.ImGuiScale)) V.ImGuiScale = 1.0f;
+    V.ImGuiScale = std::clamp(V.ImGuiScale, 0.5f, 3.0f);
     if (V.FrameRate != 30 && V.FrameRate != 120 && V.FrameRate != 180) V.FrameRate = 60;
     for (int I = 0; I < ActionCount; ++I) {
         const int Key = V.Keys[I];
@@ -121,6 +124,7 @@ static void PublishValues(const Values& V) {
     Disp.Fps180.store(V.FrameRate == 180, std::memory_order_relaxed);
     Disp.ShowPerfOverlay.store(V.FpsOverlay, std::memory_order_relaxed);
     Disp.ShowSimpleOverlay.store(V.SimpleOverlay, std::memory_order_relaxed);
+    Disp.ImGuiScale.store(V.ImGuiScale, std::memory_order_relaxed);
 }
 
 void Load() {

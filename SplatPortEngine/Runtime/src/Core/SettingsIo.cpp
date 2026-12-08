@@ -2,6 +2,8 @@
 #include "Core/Paths.hpp"
 #include "Utils.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <mutex>
@@ -41,6 +43,7 @@ static bool IsOwnedKey(const std::string& Key) {
                                             "fps_overlay",
                                             "confirm_quit",
                                             "simple_overlay",
+                                            "imgui_scale",
                                             "gyro",
                                             "gyro_sensitivity",
                                             "gyro_invert_pitch",
@@ -86,6 +89,7 @@ void WriteIni(const Values& V) {
         << "rumble=" << V.Rumble << "\n"
         << "fps_overlay=" << V.FpsOverlay << "\n"
         << "simple_overlay=" << V.SimpleOverlay << "\n"
+        << "imgui_scale=" << V.ImGuiScale << "\n"
         << "confirm_quit=" << V.ConfirmQuit << "\n"
         << "gyro=" << V.Gyro << "\n"
         << "gyro_sensitivity=" << V.GyroSensitivity << "\n"
@@ -134,7 +138,10 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
             V.FpsOverlay = Num != 0;
         else if (Key == "simple_overlay")
             V.SimpleOverlay = Num != 0;
-        else if (Key == "confirm_quit")
+        else if (Key == "imgui_scale") {
+            const float Parsed = std::strtof(Val.c_str(), nullptr);
+            if (std::isfinite(Parsed) && Parsed > 0.0f) V.ImGuiScale = std::clamp(Parsed, 0.5f, 3.0f);
+        } else if (Key == "confirm_quit")
             V.ConfirmQuit = Num != 0;
         else if (Key == "gyro")
             V.Gyro = Num != 0;

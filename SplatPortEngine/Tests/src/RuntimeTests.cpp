@@ -10,6 +10,7 @@
 #include "Core/Settings.hpp"
 #include "Hooks/CameraAutoPitch.hpp"
 #include "Mods/ModLoader.hpp"
+#include "Ui/DisplaySettings.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 
 #include <SDL3/SDL.h>
@@ -424,10 +425,13 @@ TEST_CASE("DisableAutoPitch setting persists and round-trips through settings.in
     Settings::Values V;
     REQUIRE_FALSE(V.DisableAutoPitch);
     V.DisableAutoPitch = true;
+    V.ImGuiScale = 1.75f;
     Settings::Set(V);
     Settings::Load();
     REQUIRE(Settings::Get().DisableAutoPitch);
     REQUIRE(Settings::GDisableAutoPitch.load(std::memory_order_relaxed));
+    REQUIRE(Settings::Get().ImGuiScale == 1.75f);
+    REQUIRE(Renderer::Ui::GetDisplayConfig().ImGuiScale.load(std::memory_order_relaxed) == 1.75f);
 }
 
 } // namespace SplatPortEngine::Tests

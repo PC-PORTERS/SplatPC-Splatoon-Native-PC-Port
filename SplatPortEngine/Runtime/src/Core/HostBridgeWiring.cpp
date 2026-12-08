@@ -14,6 +14,8 @@
 #include "Ui/DisplaySettings.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -54,8 +56,9 @@ static bool ConsumeGameSettingsSave(void*) {
     const bool Gsync = Cfg.Gsync.load(std::memory_order_relaxed);
     const bool Perf = Renderer::Ui::IsPerfOverlayVisible();
     const bool Simple = Renderer::Ui::IsSimpleOverlayVisible();
+    const float ImGuiScale = std::clamp(Cfg.ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
     if (Cur.Fullscreen == Full && Cur.Borderless == Bord && Cur.Gsync == Gsync && Cur.FrameRate == Rate &&
-        Cur.FpsOverlay == Perf && Cur.SimpleOverlay == Simple) {
+        Cur.FpsOverlay == Perf && Cur.SimpleOverlay == Simple && std::abs(Cur.ImGuiScale - ImGuiScale) <= 0.001f) {
         return false;
     }
     Cur.Fullscreen = Full;
@@ -64,8 +67,8 @@ static bool ConsumeGameSettingsSave(void*) {
     Cur.FrameRate = Rate;
     Cur.FpsOverlay = Perf;
     Cur.SimpleOverlay = Simple;
+    Cur.ImGuiScale = ImGuiScale;
     Settings::Set(Cur);
-    Renderer::Ui::SaveDisplayConfig(ResolveSettingsPath().string());
     return true;
 }
 

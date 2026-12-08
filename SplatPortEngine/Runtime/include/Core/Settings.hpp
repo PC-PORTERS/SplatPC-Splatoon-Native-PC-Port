@@ -50,6 +50,7 @@ struct Values {
     bool Rumble{false};
     bool FpsOverlay{false};
     bool SimpleOverlay{false};
+    float ImGuiScale{1.0f};
     bool ConfirmQuit{true};
     bool Gyro{true};
     int GyroSensitivity{100};
