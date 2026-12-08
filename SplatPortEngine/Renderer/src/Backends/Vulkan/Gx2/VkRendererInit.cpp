@@ -127,71 +127,75 @@ bool SetDisplayResolution(uint32_t Width, uint32_t Height) {
     return true;
 }
 
+static void ResolveNativeResolution(uint32_t& OutW, uint32_t& OutH) {
+    if (const SDL_DisplayMode* Mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+        Mode && Mode->w > 0 && Mode->h > 0) {
+        OutW = static_cast<uint32_t>(Mode->w);
+        OutH = static_cast<uint32_t>(Mode->h);
+        return;
+    }
+    OutW = 1280u;
+    OutH = 720u;
+}
+
+static void ApplyResolutionEnvOverride(uint32_t& TargetW, uint32_t& TargetH) {
+    const std::string Env = Utils::GetEnv({"SPLATPORT_RENDER_RESOLUTION", "RBREW_RENDER_RESOLUTION"});
+    if (Env.empty()) return;
+
+    struct NamedRes {
+        const char* Name;
+        uint32_t W;
+        uint32_t H;
+    };
+    static constexpr NamedRes Presets[] = {
+        {"720p", 1280u, 720u}, {"1080p", 1920u, 1080u}, {"1440p", 2560u, 1440u},
+        {"4k", 3840u, 2160u},  {"4K", 3840u, 2160u},    {"2160p", 3840u, 2160u},
+        {"8k", 7680u, 4320u},  {"8K", 7680u, 4320u},    {"4320p", 7680u, 4320u},
+    };
+    for (const auto& P : Presets) {
+        if (Env == P.Name) {
+            TargetW = P.W;
+            TargetH = P.H;
+            return;
+        }
+    }
+    if (Env == "native") {
+        ResolveNativeResolution(TargetW, TargetH);
+        return;
+    }
+    uint32_t Pw = 0u, Ph = 0u;
+    if (std::sscanf(Env.c_str(), "%ux%u", &Pw, &Ph) == 2 && Pw > 0u && Ph > 0u) {
+        TargetW = Pw;
+        TargetH = Ph;
+    }
+}
+
+static void ApplyDisplayResolutionWithFallback(uint32_t TargetW, uint32_t TargetH) {
+    if (SetDisplayResolution(TargetW, TargetH)) return;
+    const auto& Limits = ::SplatPortEngine::Renderer::Vulkan::GetCaps().Limits;
+    const uint32_t MaxDim =
+        ::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()
+            ? std::min({Limits.maxImageDimension2D, Limits.maxFramebufferWidth, Limits.maxFramebufferHeight})
+            : 0u;
+    Utils::TraceLog(Utils::LogLevel::Warning, "gx2_render",
+                    "requested render resolution %ux%u exceeds GPU limits (max %u); falling back", TargetW, TargetH,
+                    MaxDim);
+    static constexpr std::pair<uint32_t, uint32_t> Fallbacks[] = {
+        {3840u, 2160u}, {2560u, 1440u}, {1920u, 1080u}, {1280u, 720u}};
+    for (const auto [Fw, Fh] : Fallbacks) {
+        if ((Fw < TargetW || Fh < TargetH) && SetDisplayResolution(Fw, Fh)) return;
+    }
+    SetDisplayResolution(1280u, 720u);
+}
+
 static void ConfigureResolutionAndBridge(const Ui::DisplayConfig& Cfg) {
     auto& S = Internal::State();
-    const uint32_t CfgW = Cfg.TargetWidth.load();
-    const uint32_t CfgH = Cfg.TargetHeight.load();
-    uint32_t TargetW = CfgW;
-    uint32_t TargetH = CfgH;
-    auto ResolveNative = [&]() {
-        if (const SDL_DisplayMode* Mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-            Mode && Mode->w > 0 && Mode->h > 0) {
-            TargetW = static_cast<uint32_t>(Mode->w);
-            TargetH = static_cast<uint32_t>(Mode->h);
-        } else {
-            TargetW = 1280u;
-            TargetH = 720u;
-        }
-    };
-    if (TargetW == 0u || TargetH == 0u) ResolveNative();
+    uint32_t TargetW = Cfg.TargetWidth.load();
+    uint32_t TargetH = Cfg.TargetHeight.load();
+    if (TargetW == 0u || TargetH == 0u) ResolveNativeResolution(TargetW, TargetH);
 
-    const std::string Env = Utils::GetEnv({"SPLATPORT_RENDER_RESOLUTION", "RBREW_RENDER_RESOLUTION"});
-    if (!Env.empty()) {
-        uint32_t Pw = 0, Ph = 0;
-        if (std::strcmp(Env.c_str(), "720p") == 0) {
-            TargetW = 1280u;
-            TargetH = 720u;
-        } else if (std::strcmp(Env.c_str(), "1080p") == 0) {
-            TargetW = 1920u;
-            TargetH = 1080u;
-        } else if (std::strcmp(Env.c_str(), "1440p") == 0) {
-            TargetW = 2560u;
-            TargetH = 1440u;
-        } else if (std::strcmp(Env.c_str(), "4k") == 0 || std::strcmp(Env.c_str(), "4K") == 0 ||
-                   std::strcmp(Env.c_str(), "2160p") == 0) {
-            TargetW = 3840u;
-            TargetH = 2160u;
-        } else if (std::strcmp(Env.c_str(), "8k") == 0 || std::strcmp(Env.c_str(), "8K") == 0 ||
-                   std::strcmp(Env.c_str(), "4320p") == 0) {
-            TargetW = 7680u;
-            TargetH = 4320u;
-        } else if (std::strcmp(Env.c_str(), "native") == 0) {
-            ResolveNative();
-        } else if (std::sscanf(Env.c_str(), "%ux%u", &Pw, &Ph) == 2 && Pw > 0 && Ph > 0) {
-            TargetW = Pw;
-            TargetH = Ph;
-        }
-    }
-    if (!SetDisplayResolution(TargetW, TargetH)) {
-        const auto& Limits = ::SplatPortEngine::Renderer::Vulkan::GetCaps().Limits;
-        const uint32_t MaxDim =
-            ::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()
-                ? std::min({Limits.maxImageDimension2D, Limits.maxFramebufferWidth, Limits.maxFramebufferHeight})
-                : 0u;
-        Utils::TraceLog(Utils::LogLevel::Warning, "gx2_render",
-                        "requested render resolution %ux%u exceeds GPU limits (max %u); falling back", TargetW, TargetH,
-                        MaxDim);
-        bool Selected = false;
-        static constexpr std::pair<uint32_t, uint32_t> kFallbacks[] = {
-            {3840u, 2160u}, {2560u, 1440u}, {1920u, 1080u}, {1280u, 720u}};
-        for (const auto [Fw, Fh] : kFallbacks) {
-            if ((Fw < TargetW || Fh < TargetH) && SetDisplayResolution(Fw, Fh)) {
-                Selected = true;
-                break;
-            }
-        }
-        if (!Selected) SetDisplayResolution(1280u, 720u);
-    }
+    ApplyResolutionEnvOverride(TargetW, TargetH);
+    ApplyDisplayResolutionWithFallback(TargetW, TargetH);
     S.Raster.Viewport = {0, 0, 1280, 720};
 
     SplatModVulkanContext VkCtx{};

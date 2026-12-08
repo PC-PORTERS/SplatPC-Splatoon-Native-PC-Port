@@ -266,87 +266,84 @@ Image* SampledSource(const Image& Source, uint32_t W, uint32_t H) {
     return &FxState.Staging;
 }
 
+static Image* ApplyAntiAliasing(Image* Cur, uint32_t W, uint32_t H, int AaMode, float Sharpness) {
+    if (AaMode == static_cast<int>(Ui::AntiAliasingMode::Fxaa)) {
+        if (!EnsureImage(FxState.AaA, W, H) ||
+            !DispatchPass(kPipeFxaa, *Cur, nullptr, FxState.AaA, W, H, W, H, Sharpness)) {
+            return nullptr;
+        }
+        return &FxState.AaA;
+    }
+    if (AaMode == static_cast<int>(Ui::AntiAliasingMode::Smaa)) {
+        if (!EnsureImage(FxState.AaA, W, H) || !EnsureImage(FxState.AaB, W, H)) return nullptr;
+        if (!DispatchPass(kPipeSmaaEdge, *Cur, nullptr, FxState.AaA, W, H, W, H, Sharpness)) return nullptr;
+        if (!DispatchPass(kPipeSmaaWeight, FxState.AaA, nullptr, FxState.AaB, W, H, W, H, Sharpness)) return nullptr;
+        if (!DispatchPass(kPipeSmaaBlend, *Cur, &FxState.AaB, FxState.AaA, W, H, W, H, Sharpness)) return nullptr;
+        return &FxState.AaA;
+    }
+    return Cur;
+}
+
+static Image* ApplyFsrUpscaler(Image* Cur, uint32_t CurW, uint32_t CurH, uint32_t DstW, uint32_t DstH,
+                               float Sharpness) {
+    if (!EnsureImage(FxState.UpA, DstW, DstH) || !EnsureImage(FxState.UpB, DstW, DstH)) return nullptr;
+    if (CurW == DstW && CurH == DstH) {
+        return DispatchPass(kPipeFsrRcas, *Cur, nullptr, FxState.UpA, CurW, CurH, DstW, DstH, Sharpness) ? &FxState.UpA
+                                                                                                         : nullptr;
+    }
+    if (!DispatchPass(kPipeFsrEasu, *Cur, nullptr, FxState.UpA, CurW, CurH, DstW, DstH, Sharpness)) return nullptr;
+    return DispatchPass(kPipeFsrRcas, FxState.UpA, nullptr, FxState.UpB, DstW, DstH, DstW, DstH, Sharpness)
+               ? &FxState.UpB
+               : nullptr;
+}
+
+static Image* ApplyAnime4kUpscaler(Image* Cur, uint32_t CurW, uint32_t CurH, uint32_t DstW, uint32_t DstH,
+                                   float Sharpness) {
+    if (!EnsureImage(FxState.UpA, DstW, DstH) || !EnsureImage(FxState.UpB, DstW, DstH)) return nullptr;
+    if (CurW == DstW && CurH == DstH) {
+        if (!DispatchPass(kPipeAnime4kThin, *Cur, nullptr, FxState.UpA, CurW, CurH, DstW, DstH, Sharpness))
+            return nullptr;
+        return DispatchPass(kPipeAnime4kRefine, FxState.UpA, nullptr, FxState.UpB, DstW, DstH, DstW, DstH, Sharpness)
+                   ? &FxState.UpB
+                   : nullptr;
+    }
+    if (!DispatchPass(kPipeAnime4kUpsample, *Cur, nullptr, FxState.UpA, CurW, CurH, DstW, DstH, Sharpness))
+        return nullptr;
+    if (!DispatchPass(kPipeAnime4kThin, FxState.UpA, nullptr, FxState.UpB, DstW, DstH, DstW, DstH, Sharpness))
+        return nullptr;
+    return DispatchPass(kPipeAnime4kRefine, FxState.UpB, nullptr, FxState.UpA, DstW, DstH, DstW, DstH, Sharpness)
+               ? &FxState.UpA
+               : nullptr;
+}
+
 } // namespace PresentFxDetail
 using namespace PresentFxDetail;
 
 Output ApplyExplicit(const Image& Source, uint32_t SrcW, uint32_t SrcH, uint32_t DstW, uint32_t DstH, int AaMode,
                      int Upscaler, int SharpnessPct) {
     if (!IsDeviceReady() || Source.Handle == VK_NULL_HANDLE || !SrcW || !SrcH || !DstW || !DstH) return {};
-    const int OffAa = static_cast<int>(Ui::AntiAliasingMode::Off);
-    const int FxaaAa = static_cast<int>(Ui::AntiAliasingMode::Fxaa);
-    const int SmaaAa = static_cast<int>(Ui::AntiAliasingMode::Smaa);
-    const int OffUp = static_cast<int>(Ui::UpscalerMode::Off);
-    const int FsrUp = static_cast<int>(Ui::UpscalerMode::Fsr);
-    const int AnimeUp = static_cast<int>(Ui::UpscalerMode::Anime4K);
-
-    if (AaMode == OffAa && Upscaler == OffUp) return {};
+    if (AaMode == static_cast<int>(Ui::AntiAliasingMode::Off) && Upscaler == static_cast<int>(Ui::UpscalerMode::Off)) {
+        return {};
+    }
 
     Image* Cur = SampledSource(Source, SrcW, SrcH);
     if (!Cur) return {};
     uint32_t CurW = SrcW, CurH = SrcH;
     const float Sharpness = std::clamp(float(SharpnessPct) / 100.0f, 0.0f, 1.0f);
 
-    if (AaMode == FxaaAa) {
-        if (!EnsureImage(FxState.AaA, SrcW, SrcH) ||
-            !DispatchPass(kPipeFxaa, *Cur, nullptr, FxState.AaA, SrcW, SrcH, SrcW, SrcH, Sharpness)) {
-            return {};
-        }
-        Cur = &FxState.AaA;
-    } else if (AaMode == SmaaAa) {
-        if (!EnsureImage(FxState.AaA, SrcW, SrcH) || !EnsureImage(FxState.AaB, SrcW, SrcH)) return {};
-        if (!DispatchPass(kPipeSmaaEdge, *Cur, nullptr, FxState.AaA, SrcW, SrcH, SrcW, SrcH, Sharpness)) return {};
-        if (!DispatchPass(kPipeSmaaWeight, FxState.AaA, nullptr, FxState.AaB, SrcW, SrcH, SrcW, SrcH, Sharpness)) {
-            return {};
-        }
-        if (!DispatchPass(kPipeSmaaBlend, *Cur, &FxState.AaB, FxState.AaA, SrcW, SrcH, SrcW, SrcH, Sharpness)) {
-            return {};
-        }
-        Cur = &FxState.AaA;
-    }
+    Cur = ApplyAntiAliasing(Cur, SrcW, SrcH, AaMode, Sharpness);
+    if (!Cur) return {};
 
-    if (Upscaler == FsrUp) {
-        if (!EnsureImage(FxState.UpA, DstW, DstH) || !EnsureImage(FxState.UpB, DstW, DstH)) return {};
-        if (SrcW == DstW && SrcH == DstH) {
-            if (!DispatchPass(kPipeFsrRcas, *Cur, nullptr, FxState.UpA, CurW, CurH, DstW, DstH, Sharpness)) return {};
-            Cur = &FxState.UpA;
-        } else {
-            if (!DispatchPass(kPipeFsrEasu, *Cur, nullptr, FxState.UpA, CurW, CurH, DstW, DstH, Sharpness)) return {};
-            if (!DispatchPass(kPipeFsrRcas, FxState.UpA, nullptr, FxState.UpB, DstW, DstH, DstW, DstH, Sharpness)) {
-                return {};
-            }
-            Cur = &FxState.UpB;
-        }
+    if (Upscaler == static_cast<int>(Ui::UpscalerMode::Fsr)) {
+        Cur = ApplyFsrUpscaler(Cur, CurW, CurH, DstW, DstH, Sharpness);
         CurW = DstW;
         CurH = DstH;
-    } else if (Upscaler == AnimeUp) {
-        if (!EnsureImage(FxState.UpA, DstW, DstH) || !EnsureImage(FxState.UpB, DstW, DstH)) return {};
-        if (SrcW != DstW || SrcH != DstH) {
-            if (!DispatchPass(kPipeAnime4kUpsample, *Cur, nullptr, FxState.UpA, CurW, CurH, DstW, DstH, Sharpness)) {
-                return {};
-            }
-            if (!DispatchPass(kPipeAnime4kThin, FxState.UpA, nullptr, FxState.UpB, DstW, DstH, DstW, DstH, Sharpness)) {
-                return {};
-            }
-            if (!DispatchPass(kPipeAnime4kRefine, FxState.UpB, nullptr, FxState.UpA, DstW, DstH, DstW, DstH,
-                              Sharpness)) {
-                return {};
-            }
-            Cur = &FxState.UpA;
-        } else {
-            if (!DispatchPass(kPipeAnime4kThin, *Cur, nullptr, FxState.UpA, CurW, CurH, DstW, DstH, Sharpness)) {
-                return {};
-            }
-            if (!DispatchPass(kPipeAnime4kRefine, FxState.UpA, nullptr, FxState.UpB, DstW, DstH, DstW, DstH,
-                              Sharpness)) {
-                return {};
-            }
-            Cur = &FxState.UpB;
-        }
+    } else if (Upscaler == static_cast<int>(Ui::UpscalerMode::Anime4K)) {
+        Cur = ApplyAnime4kUpscaler(Cur, CurW, CurH, DstW, DstH, Sharpness);
         CurW = DstW;
         CurH = DstH;
     }
-
-    return {Cur, CurW, CurH};
+    return Cur ? Output{Cur, CurW, CurH} : Output{};
 }
 
 Output Apply(const Image& Source, uint32_t SrcW, uint32_t SrcH, uint32_t DstW, uint32_t DstH) {

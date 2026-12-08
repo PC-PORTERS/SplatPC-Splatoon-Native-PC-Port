@@ -7,19 +7,8 @@
 
 namespace SplatPortEngine::Renderer::Ui::Detail {
 
-std::string_view DisplaySubSetting::Title() const {
-    return "Display";
-}
-
-int DisplaySubSetting::SortOrder() const {
-    return 0;
-}
-
-SubSettingAction DisplaySubSetting::Draw(const SubSettingContext&) {
-    auto& S = GetOverlayState();
-    auto& Cfg = GetDisplayConfig();
+static bool DrawWindowSection(OverlayState& S, DisplayConfig& Cfg) {
     bool Dirty = false;
-
     ImGui::SeparatorText("Window");
     bool Fullscreen = S.FullscreenMirror.load(std::memory_order_relaxed);
     if (ImGui::Checkbox("Fullscreen", &Fullscreen)) {
@@ -40,7 +29,11 @@ SubSettingAction DisplaySubSetting::Draw(const SubSettingContext&) {
         Cfg.ForceNativeAspect.store(ForceNativeAspect, std::memory_order_relaxed);
         Dirty = true;
     }
+    return Dirty;
+}
 
+static bool DrawFrameRateSection(DisplayConfig& Cfg) {
+    bool Dirty = false;
     ImGui::SeparatorText("Frame Rate & Quality");
     bool Gsync = Cfg.Gsync.load(std::memory_order_relaxed);
     if (ImGui::Checkbox("VRR / Immediate Present (G-Sync / FreeSync)", &Gsync)) {
@@ -58,27 +51,29 @@ SubSettingAction DisplaySubSetting::Draw(const SubSettingContext&) {
         Cfg.Fps180.store(Fps180, std::memory_order_relaxed);
         Dirty = true;
     }
+    return Dirty;
+}
 
+static bool DrawFilteringAndScalingSection(DisplayConfig& Cfg) {
+    bool Dirty = false;
     ImGui::SeparatorText("Texture Filtering & Scaling");
-    static constexpr const char* kAnisoLabels[] = {"Auto (game)", "2x", "4x", "8x", "16x"};
-    static constexpr int kAnisoValues[] = {0, 2, 4, 8, 16};
+    static constexpr const char* AnisoLabels[] = {"Auto (game)", "2x", "4x", "8x", "16x"};
+    static constexpr int AnisoValues[] = {0, 2, 4, 8, 16};
     const int CurAf = SanitizeAnisotropy(Cfg.AnisotropicFiltering.load(std::memory_order_relaxed));
     int AnisoIdx = 0;
     for (int I = 0; I < 5; ++I) {
-        if (kAnisoValues[I] == CurAf) AnisoIdx = I;
+        if (AnisoValues[I] == CurAf) AnisoIdx = I;
     }
-    if (ImGui::Combo("Anisotropic filtering", &AnisoIdx, kAnisoLabels, 5)) {
-        Cfg.AnisotropicFiltering.store(kAnisoValues[AnisoIdx], std::memory_order_relaxed);
+    if (ImGui::Combo("Anisotropic filtering", &AnisoIdx, AnisoLabels, 5)) {
+        Cfg.AnisotropicFiltering.store(AnisoValues[AnisoIdx], std::memory_order_relaxed);
         Dirty = true;
     }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Sharpens ground and ink textures viewed at steep angles.");
-    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Sharpens ground and ink textures viewed at steep angles.");
 
-    static constexpr const char* kAaLabels[] = {"Off", "FXAA", "SMAA"};
+    static constexpr const char* AaLabels[] = {"Off", "FXAA", "SMAA"};
     int AaMode =
         std::clamp(Cfg.AaMode.load(std::memory_order_relaxed), 0, static_cast<int>(AntiAliasingMode::Count) - 1);
-    if (ImGui::Combo("Anti-aliasing", &AaMode, kAaLabels, static_cast<int>(AntiAliasingMode::Count))) {
+    if (ImGui::Combo("Anti-aliasing", &AaMode, AaLabels, static_cast<int>(AntiAliasingMode::Count))) {
         Cfg.AaMode.store(AaMode, std::memory_order_relaxed);
         Dirty = true;
     }
@@ -86,10 +81,10 @@ SubSettingAction DisplaySubSetting::Draw(const SubSettingContext&) {
         ImGui::SetTooltip("Off: raw pixels. FXAA: fast smoothing. SMAA: crisp subpixel edge AA.");
     }
 
-    static constexpr const char* kUpscalerLabels[] = {"Off (Bilinear)", "FSR 1.0 (EASU + RCAS)", "Anime4K"};
+    static constexpr const char* UpscalerLabels[] = {"Off (Bilinear)", "FSR 1.0 (EASU + RCAS)", "Anime4K"};
     int Upscaler =
         std::clamp(Cfg.Upscaler.load(std::memory_order_relaxed), 0, static_cast<int>(UpscalerMode::Count) - 1);
-    if (ImGui::Combo("Upscaler", &Upscaler, kUpscalerLabels, static_cast<int>(UpscalerMode::Count))) {
+    if (ImGui::Combo("Upscaler", &Upscaler, UpscalerLabels, static_cast<int>(UpscalerMode::Count))) {
         Cfg.Upscaler.store(Upscaler, std::memory_order_relaxed);
         Dirty = true;
     }
@@ -104,7 +99,11 @@ SubSettingAction DisplaySubSetting::Draw(const SubSettingContext&) {
         Dirty = true;
     }
     ImGui::EndDisabled();
+    return Dirty;
+}
 
+static bool DrawOverlaySection() {
+    bool Dirty = false;
     ImGui::SeparatorText("FPS Overlays");
     bool PerfVis = IsPerfOverlayVisible();
     if (ImGui::Checkbox("Performance overlay (F3)", &PerfVis)) {
@@ -116,12 +115,30 @@ SubSettingAction DisplaySubSetting::Draw(const SubSettingContext&) {
         SetSimpleOverlayVisible(SimpleVis);
         Dirty = true;
     }
+    return Dirty;
+}
+
+std::string_view DisplaySubSetting::Title() const {
+    return "Display";
+}
+
+int DisplaySubSetting::SortOrder() const {
+    return 0;
+}
+
+SubSettingAction DisplaySubSetting::Draw(const SubSettingContext&) {
+    auto& S = GetOverlayState();
+    auto& Cfg = GetDisplayConfig();
+    bool Dirty = false;
+    Dirty |= DrawWindowSection(S, Cfg);
+    Dirty |= DrawFrameRateSection(Cfg);
+    Dirty |= DrawFilteringAndScalingSection(Cfg);
+    Dirty |= DrawOverlaySection();
     if (Dirty) {
         if (const auto& Host = GetHostCallbacks(); Host.ConsumeGameSettingsSave) {
             Host.ConsumeGameSettingsSave(Host.User);
         }
     }
-
     return SubSettingAction::Stay;
 }
 

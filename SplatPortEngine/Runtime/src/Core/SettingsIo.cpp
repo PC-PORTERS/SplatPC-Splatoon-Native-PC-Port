@@ -131,84 +131,127 @@ void WriteIni(const Values& V) {
     Out << Foreign;
 }
 
-void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
-    bool LegacyFps120 = false;
-    bool SawAaMode = false;
-    std::ifstream In(ResolveSettingsPath());
-    for (std::string Line; In && std::getline(In, Line);) {
-        while (!Line.empty() && (Line.back() == '\r' || Line.back() == '\n')) Line.pop_back();
-        const size_t Eq = Line.find('=');
-        if (Line.empty() || Line[0] == '#' || Eq == std::string::npos) continue;
-        const std::string Key = Line.substr(0, Eq), Val = Line.substr(Eq + 1);
-        const int Num = std::atoi(Val.c_str());
-        if (Key == "resolution") {
-            if (const int Parsed = ParseResolutionName(Val); Parsed >= 0) V.ResolutionIndex = Parsed;
-        } else if (Key == "fps120")
-            LegacyFps120 = Num != 0;
-        else if (Key == "frame_rate") {
-            V.FrameRate = Num;
-            SawFrameRate = true;
-        } else if (Key == "gsync")
-            V.Gsync = Num != 0;
-        else if (Key == "fullscreen")
-            V.Fullscreen = Num != 0;
-        else if (Key == "borderless")
-            V.Borderless = Num != 0;
-        else if (Key == "rumble")
-            V.Rumble = Num != 0;
-        else if (Key == "fps_overlay")
-            V.FpsOverlay = Num != 0;
-        else if (Key == "simple_overlay")
-            V.SimpleOverlay = Num != 0;
-        else if (Key == "confirm_quit")
-            V.ConfirmQuit = Num != 0;
-        else if (Key == "anisotropic_filtering")
-            V.AnisotropicFiltering = Num;
-        else if (Key == "antialiasing")
-            V.AntiAliasing = Num != 0;
-        else if (Key == "aa_mode") {
-            if (const int Parsed = Renderer::Ui::ParseAaMode(Val); Parsed >= 0) {
-                V.AaMode = Parsed;
-                SawAaMode = true;
-            }
-        } else if (Key == "upscaler") {
-            if (const int Parsed = Renderer::Ui::ParseUpscalerMode(Val); Parsed >= 0) V.Upscaler = Parsed;
-        } else if (Key == "upscaler_sharpness")
-            V.UpscalerSharpness = Num;
-        else if (Key == "gyro")
-            V.Gyro = Num != 0;
-        else if (Key == "gyro_sensitivity")
-            V.GyroSensitivity = Num;
-        else if (Key == "gyro_invert_pitch")
-            V.GyroInvertPitch = Num != 0;
-        else if (Key == "mouse_sensitivity")
-            V.MouseSensitivity = Num;
-        else if (Key == "mouse_direct")
-            V.MouseDirect = Num != 0;
-        else if (Key == "volume")
-            V.Volume = Num;
-        else if (Key == "camera_fov")
-            V.CameraFov = Num;
-        else if (Key == "camera_distance")
-            V.CameraDistance = Num;
-        else if (Key == "camera_height")
-            V.CameraHeight = Num;
-        else if (Key == "bindings")
-            BindingsVersion = Num;
-        else {
-            for (int I = 0; I < ActionCount; ++I) {
-                if (Key == std::string("key_") + ActionKeys[I]) V.Keys[I] = Num;
-                if (Key == std::string("pad_") + ActionKeys[I]) V.Pad[I] = Num;
-            }
-        }
+static bool ApplyDisplayIniKey(Values& V, const std::string& Key, const std::string& Val, int Num, bool& LegacyFps120,
+                               bool& SawFrameRate, bool& SawAaMode) {
+    if (Key == "resolution") {
+        if (const int Parsed = ParseResolutionName(Val); Parsed >= 0) V.ResolutionIndex = Parsed;
+        return true;
     }
-    if (!SawFrameRate && LegacyFps120) V.FrameRate = 120;
-    if (!SawAaMode)
-        V.AaMode = static_cast<int>(V.AntiAliasing ? Renderer::Ui::AntiAliasingMode::Fxaa
-                                                   : Renderer::Ui::AntiAliasingMode::Off);
-    else
-        V.AntiAliasing = (V.AaMode != static_cast<int>(Renderer::Ui::AntiAliasingMode::Off));
+    if (Key == "fps120") {
+        LegacyFps120 = Num != 0;
+        return true;
+    }
+    if (Key == "frame_rate") {
+        V.FrameRate = Num;
+        SawFrameRate = true;
+        return true;
+    }
+    if (Key == "gsync") {
+        V.Gsync = Num != 0;
+        return true;
+    }
+    if (Key == "fullscreen") {
+        V.Fullscreen = Num != 0;
+        return true;
+    }
+    if (Key == "borderless") {
+        V.Borderless = Num != 0;
+        return true;
+    }
+    if (Key == "fps_overlay") {
+        V.FpsOverlay = Num != 0;
+        return true;
+    }
+    if (Key == "simple_overlay") {
+        V.SimpleOverlay = Num != 0;
+        return true;
+    }
+    if (Key == "anisotropic_filtering") {
+        V.AnisotropicFiltering = Num;
+        return true;
+    }
+    if (Key == "antialiasing") {
+        V.AntiAliasing = Num != 0;
+        return true;
+    }
+    if (Key == "aa_mode") {
+        if (const int Parsed = Renderer::Ui::ParseAaMode(Val); Parsed >= 0) {
+            V.AaMode = Parsed;
+            SawAaMode = true;
+        }
+        return true;
+    }
+    if (Key == "upscaler") {
+        if (const int Parsed = Renderer::Ui::ParseUpscalerMode(Val); Parsed >= 0) V.Upscaler = Parsed;
+        return true;
+    }
+    if (Key == "upscaler_sharpness") {
+        V.UpscalerSharpness = Num;
+        return true;
+    }
+    return false;
+}
 
+static bool ApplyControlIniKey(Values& V, const std::string& Key, int Num, int& BindingsVersion) {
+    if (Key == "rumble") {
+        V.Rumble = Num != 0;
+        return true;
+    }
+    if (Key == "confirm_quit") {
+        V.ConfirmQuit = Num != 0;
+        return true;
+    }
+    if (Key == "gyro") {
+        V.Gyro = Num != 0;
+        return true;
+    }
+    if (Key == "gyro_sensitivity") {
+        V.GyroSensitivity = Num;
+        return true;
+    }
+    if (Key == "gyro_invert_pitch") {
+        V.GyroInvertPitch = Num != 0;
+        return true;
+    }
+    if (Key == "mouse_sensitivity") {
+        V.MouseSensitivity = Num;
+        return true;
+    }
+    if (Key == "mouse_direct") {
+        V.MouseDirect = Num != 0;
+        return true;
+    }
+    if (Key == "volume") {
+        V.Volume = Num;
+        return true;
+    }
+    if (Key == "camera_fov") {
+        V.CameraFov = Num;
+        return true;
+    }
+    if (Key == "camera_distance") {
+        V.CameraDistance = Num;
+        return true;
+    }
+    if (Key == "camera_height") {
+        V.CameraHeight = Num;
+        return true;
+    }
+    if (Key == "bindings") {
+        BindingsVersion = Num;
+        return true;
+    }
+    return false;
+}
+
+static void ApplyBindingIniKey(Values& V, const std::string& Key, int Num) {
+    for (int I = 0; I < ActionCount; ++I) {
+        if (Key == std::string("key_") + ActionKeys[I]) V.Keys[I] = Num;
+        if (Key == std::string("pad_") + ActionKeys[I]) V.Pad[I] = Num;
+    }
+}
+
+static void ApplyGraphicsEnvOverrides(Values& V) {
     if (const std::string ResEnv = Utils::GetEnv({"SPLATPORT_RENDER_RESOLUTION", "RBREW_RENDER_RESOLUTION"});
         !ResEnv.empty()) {
         if (const int Parsed = ParseResolutionName(ResEnv); Parsed >= 0) V.ResolutionIndex = Parsed;
@@ -240,6 +283,9 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
         !SharpEnv.empty()) {
         V.UpscalerSharpness = std::atoi(SharpEnv.c_str());
     }
+}
+
+static void ApplyGeneralEnvOverrides(Values& V) {
     if (const std::string FrameRate = Utils::GetEnv("SPLATPORT_FRAME_RATE"); !FrameRate.empty())
         V.FrameRate = std::atoi(FrameRate.c_str());
     if (const std::string FpsOverlay = Utils::GetEnv("SPLATPORT_FPS_OVERLAY"); !FpsOverlay.empty())
@@ -247,6 +293,32 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
     if (const std::string SimpleOverlay = Utils::GetEnv("SPLATPORT_SIMPLE_OVERLAY"); !SimpleOverlay.empty())
         V.SimpleOverlay = SimpleOverlay[0] != '0';
     if (const std::string Gyro = Utils::GetEnv("SPLATPORT_GYRO"); !Gyro.empty()) V.Gyro = Gyro[0] != '0';
+}
+
+void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
+    bool LegacyFps120 = false;
+    bool SawAaMode = false;
+    std::ifstream In(ResolveSettingsPath());
+    for (std::string Line; In && std::getline(In, Line);) {
+        while (!Line.empty() && (Line.back() == '\r' || Line.back() == '\n')) Line.pop_back();
+        const size_t Eq = Line.find('=');
+        if (Line.empty() || Line[0] == '#' || Eq == std::string::npos) continue;
+        const std::string Key = Line.substr(0, Eq), Val = Line.substr(Eq + 1);
+        const int Num = std::atoi(Val.c_str());
+        if (!ApplyDisplayIniKey(V, Key, Val, Num, LegacyFps120, SawFrameRate, SawAaMode) &&
+            !ApplyControlIniKey(V, Key, Num, BindingsVersion)) {
+            ApplyBindingIniKey(V, Key, Num);
+        }
+    }
+    if (!SawFrameRate && LegacyFps120) V.FrameRate = 120;
+    if (!SawAaMode)
+        V.AaMode = static_cast<int>(V.AntiAliasing ? Renderer::Ui::AntiAliasingMode::Fxaa
+                                                   : Renderer::Ui::AntiAliasingMode::Off);
+    else
+        V.AntiAliasing = (V.AaMode != static_cast<int>(Renderer::Ui::AntiAliasingMode::Off));
+
+    ApplyGraphicsEnvOverrides(V);
+    ApplyGeneralEnvOverrides(V);
 }
 
 } // namespace SplatPortEngine::Runtime::Settings::Detail
