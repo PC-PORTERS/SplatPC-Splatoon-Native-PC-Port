@@ -2,18 +2,44 @@
 
 #include "Mods/ModLoader.hpp"
 
+#include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <mutex>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace SplatPortEngine::Runtime::Mods::ModDetail {
+
+struct LoadedMod {
+    void* LibHandle{nullptr};
+    std::string Path;
+    std::string Id;
+    std::string Name;
+    std::string Version;
+    std::string Author;
+    SplatModEarlyInitFn EarlyInit{nullptr};
+    SplatModInitFn Init{nullptr};
+    SplatModShutdownFn Shutdown{nullptr};
+    bool Enabled{true};
+    bool Initialized{false};
+};
+
+std::mutex& ModMutex();
+std::vector<LoadedMod>& LoadedMods();
+std::unordered_set<std::string>& DisabledModIds();
+void CloseLib(void* Lib);
+bool TryLoadModLocked(const std::filesystem::path& FilePath, LoadedMod*& OutMod);
 
 struct NativeHookNode {
     uint64_t Handle{0};
     unsigned int Priority{0};
     void* Detour{nullptr};
     void* OrigStub{nullptr};
+    std::string OwnerModId;
 };
 
 struct NativeHookSlot {
@@ -29,6 +55,7 @@ struct ExtensionEntry {
     void* Callback{nullptr};
     void* Extra{nullptr};
     void* User{nullptr};
+    std::string OwnerModId;
 };
 
 SplatModHookHandle ApiAddMenuPage(const char* Title, SplatModMenuPageCallback Draw, SplatModMenuStatusCallback Status,
@@ -49,5 +76,7 @@ void ApiRequestScreenMode(int ScreenMode);
 int ApiCurrentScreenMode();
 void ApiRequestPhoto();
 void ApiRequestQuit();
+void ApiOpenMenuPage(SplatModHookHandle PageHandle);
+void ApiCloseMenu();
 
 } // namespace SplatPortEngine::Runtime::Mods::ModDetail

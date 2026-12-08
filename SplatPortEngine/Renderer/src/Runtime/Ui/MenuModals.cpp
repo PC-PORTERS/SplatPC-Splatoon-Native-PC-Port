@@ -1,4 +1,6 @@
 #include "Runtime/Ui/ImGuiDetail.hpp"
+#include "Runtime/Ui/SubSettings/CallbackSubSetting.hpp"
+#include "Ui/SubSettingRegistry.hpp"
 
 namespace SplatPortEngine::Renderer::Ui {
 
@@ -10,6 +12,7 @@ void BuildQuitConfirmationPopup(OverlayState& S) {
     }
     const ImGuiViewport* Viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(Viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ScopedPauseStyle PauseStyle;
     if (ImGui::BeginPopupModal("Quit Game?###quit_confirm", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
         S.QuitConfirmOpen.store(true, std::memory_order_relaxed);
@@ -52,6 +55,7 @@ void BuildStartupModalWindow(OverlayState& S) {
     const ImGuiViewport* Viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(Viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(480.0f, 0.0f), ImGuiCond_Always);
+    ScopedPauseStyle LoginStyle;
     if (ImGui::Begin("Account Login###startup_modal", nullptr,
                      ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove)) {
         const int Rc = Draw(&GetModUiAdapter(), User);
@@ -89,23 +93,11 @@ bool UnregisterMenuPage(SplatModHookHandle Handle) {
 
 SplatModHookHandle RegisterSettingsTab(const char* Title, SplatModMenuPageCallback Draw,
                                        SplatModMenuStatusCallback Status, void* User) {
-    auto& S = Detail::GetOverlayState();
-    const uint64_t Handle = S.NextHandle.fetch_add(1u, std::memory_order_relaxed);
-    std::lock_guard Lock(S.ExtensionsMutex);
-    S.SettingsTabs.push_back({Handle, Title ? Title : "Settings", Draw, Status, User});
-    return Handle;
+    return GetSubSettingRegistry().Register<Detail::CallbackSubSetting>(Title ? Title : "Settings", Draw, Status, User);
 }
 
 bool UnregisterSettingsTab(SplatModHookHandle Handle) {
-    auto& S = Detail::GetOverlayState();
-    std::lock_guard Lock(S.ExtensionsMutex);
-    for (auto It = S.SettingsTabs.begin(); It != S.SettingsTabs.end(); ++It) {
-        if (It->Handle == Handle) {
-            S.SettingsTabs.erase(It);
-            return true;
-        }
-    }
-    return false;
+    return GetSubSettingRegistry().Unregister(Handle);
 }
 
 void OpenSettingsTab(const char* Title) {
@@ -125,6 +117,12 @@ void ToggleSettingsTab(const char* Title) {
     }
     std::lock_guard Lock(S.ExtensionsMutex);
     S.ToggledTabTitle = Title ? Title : "";
+}
+
+void OpenModPage(SplatModHookHandle PageHandle) {
+    if (PageHandle == 0u) return;
+    Detail::GetOverlayState().RequestedModPage.store(PageHandle, std::memory_order_release);
+    SetMenuOpen(true);
 }
 
 } // namespace SplatPortEngine::Renderer::Ui

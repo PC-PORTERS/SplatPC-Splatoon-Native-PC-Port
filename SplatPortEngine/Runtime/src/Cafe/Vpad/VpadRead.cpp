@@ -2,14 +2,7 @@
 #include "Core/ScreenMode.hpp"
 #include "Hooks/MouseCamera.hpp"
 #include "Mods/ModLoader.hpp"
-
-#if __has_include(<volk.h>)
 #include "Ui/ImGuiOverlay.hpp"
-#else
-namespace SplatPortEngine::Renderer::Ui {
-bool DoesMenuBlockInput(bool AnyInputHeld);
-} // namespace SplatPortEngine::Renderer::Ui
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -107,19 +100,30 @@ static void PollKeyboardMouseInput(uint32_t& Buttons, float& Lx, float& Ly, floa
     float Mdx = 0.0f;
     float Mdy = 0.0f;
     SDL_GetRelativeMouseState(&Mdx, &Mdy);
-    if (Mdx != 0.0f || Mdy != 0.0f)
-        MouseAims = true;
-    else if (std::fabs(Rx) > 0.25f || std::fabs(Ry) > 0.25f)
+    const bool MouseForUi =
+        Renderer::Ui::IsMenuOpen() || Renderer::Ui::IsStartupModalActive() || Renderer::Ui::DoesMenuBlockInput(false);
+    if (MouseForUi) {
+        // Keep SDL's relative counter drained above while discarding cursor movement
+        // so moving the UI cursor (or closing the menu) never rotates the camera.
+        Mdx = 0.0f;
+        Mdy = 0.0f;
         MouseAims = false;
-
-    const float MouseScale = Settings::GMouseScale.load(std::memory_order_relaxed);
-    if (Settings::GMouseDirect.load(std::memory_order_relaxed)) {
-        AccumulateMouseMotion(-Mdx * MouseDegreesPerCount * MouseScale, Mdy * MouseDegreesPerCount * MouseScale);
+        ResetMouseMotion();
     } else {
-        const float Mrx = std::clamp(Mdx * KbmMouseSensitivity * MouseScale, -1.0f, 1.0f);
-        const float Mry = std::clamp(-Mdy * KbmMouseSensitivity * MouseScale, -1.0f, 1.0f);
-        Rx = std::clamp(Rx + Mrx, -1.0f, 1.0f);
-        Ry = std::clamp(Ry + Mry, -1.0f, 1.0f);
+        if (Mdx != 0.0f || Mdy != 0.0f)
+            MouseAims = true;
+        else if (std::fabs(Rx) > 0.25f || std::fabs(Ry) > 0.25f)
+            MouseAims = false;
+
+        const float MouseScale = Settings::GMouseScale.load(std::memory_order_relaxed);
+        if (Settings::GMouseDirect.load(std::memory_order_relaxed)) {
+            AccumulateMouseMotion(-Mdx * MouseDegreesPerCount * MouseScale, Mdy * MouseDegreesPerCount * MouseScale);
+        } else {
+            const float Mrx = std::clamp(Mdx * KbmMouseSensitivity * MouseScale, -1.0f, 1.0f);
+            const float Mry = std::clamp(-Mdy * KbmMouseSensitivity * MouseScale, -1.0f, 1.0f);
+            Rx = std::clamp(Rx + Mrx, -1.0f, 1.0f);
+            Ry = std::clamp(Ry + Mry, -1.0f, 1.0f);
+        }
     }
 
     for (int Act = 0; Act < Settings::FirstMoveAction; ++Act) {
@@ -164,13 +168,30 @@ void VPADRead(CPUState* Cpu) {
 #endif
     ApplyAutoInput(Buttons, Lx, Ly, Rx, Ry);
 
-    if (Renderer::Ui::DoesMenuBlockInput(Buttons != 0u)) {
+    const bool Replayed =
+        ApplyScriptedInput(Cpu->mem, Buttons, Lx, Ly, Rx, Ry, HasPhysGyro, HasPhysAccel, AutoTouched, AutoTx, AutoTy);
+    if (Replayed && Renderer::Ui::IsMenuOpen()) {
+        Renderer::Ui::FeedReplayVpadButtons(Buttons);
+        Renderer::Ui::DoesMenuBlockInput(Buttons != 0u);
         Buttons = 0u;
         Lx = Ly = Rx = Ry = 0.0f;
         HasPhysGyro = HasPhysAccel = false;
+        AutoTouched = false;
+        CurrentTouchState.Touched = false;
+        MouseAims = false;
+        ResetMouseMotion();
+    } else {
+        Renderer::Ui::FeedReplayVpadButtons(0u);
+        if (Renderer::Ui::DoesMenuBlockInput(Buttons != 0u)) {
+            Buttons = 0u;
+            Lx = Ly = Rx = Ry = 0.0f;
+            HasPhysGyro = HasPhysAccel = false;
+            AutoTouched = false;
+            CurrentTouchState.Touched = false;
+            MouseAims = false;
+            ResetMouseMotion();
+        }
     }
-
-    ApplyScriptedInput(Cpu->mem, Buttons, Lx, Ly, Rx, Ry, HasPhysGyro, HasPhysAccel, AutoTouched, AutoTx, AutoTy);
 
     const bool Touched = CurrentTouchState.Touched || AutoTouched;
     const uint16_t Tx = Touched ? (AutoTouched ? AutoTx : TouchRawX(CurrentTouchState.X)) : 0u;

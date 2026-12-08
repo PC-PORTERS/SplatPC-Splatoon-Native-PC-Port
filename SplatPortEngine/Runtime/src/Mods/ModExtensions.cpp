@@ -86,6 +86,22 @@ std::atomic<bool>& QuitRequestedFlag() {
     static std::atomic<bool> F{false};
     return F;
 }
+std::atomic<uint64_t>& OpenMenuPageReq() {
+    static std::atomic<uint64_t> Req{0};
+    return Req;
+}
+std::atomic<bool>& CloseMenuReq() {
+    static std::atomic<bool> Req{false};
+    return Req;
+}
+uint64_t& RenderHookHandle() {
+    static uint64_t Handle{0};
+    return Handle;
+}
+std::string& RenderHookOwner() {
+    static std::string Owner;
+    return Owner;
+}
 
 static void SyncExtFlagsLocked() {
     Detail::HasVpadHooksFlag.store(!VpadEntries().empty(), std::memory_order_relaxed);
@@ -102,7 +118,7 @@ SplatModHookHandle ApiAddMenuPage(const char* Title, SplatModMenuPageCallback Dr
     const SplatModHookHandle UiHandle = Renderer::Ui::RegisterMenuPage(Title, Draw, Status, User);
     const uint64_t Handle = UiHandle ? UiHandle : AllocateHandle();
     std::lock_guard Lock(ExtMutex());
-    MenuPages().push_back({Handle, Title, Draw, Status, User});
+    MenuPages().push_back({Handle, ActiveModId(), Title, Draw, Status, User});
     return Handle;
 }
 
@@ -110,7 +126,7 @@ SplatModHookHandle ApiAddVpadHook(SplatModVpadCallback Cb, void* User) {
     if (!Cb) return 0;
     std::lock_guard Lock(ExtMutex());
     const uint64_t H = AllocateHandle();
-    VpadEntries().push_back({H, reinterpret_cast<void*>(Cb), nullptr, User});
+    VpadEntries().push_back({H, reinterpret_cast<void*>(Cb), nullptr, User, ActiveModId()});
     SyncExtFlagsLocked();
     return H;
 }
@@ -119,7 +135,7 @@ SplatModHookHandle ApiAddKpadProvider(SplatModKpadProvider Provider, void* User)
     if (!Provider) return 0;
     std::lock_guard Lock(ExtMutex());
     const uint64_t H = AllocateHandle();
-    KpadEntries().push_back({H, reinterpret_cast<void*>(Provider), nullptr, User});
+    KpadEntries().push_back({H, reinterpret_cast<void*>(Provider), nullptr, User, ActiveModId()});
     SyncExtFlagsLocked();
     return H;
 }
@@ -128,7 +144,7 @@ SplatModHookHandle ApiAddAudioTap(SplatModAudioCallback Cb, void* User) {
     if (!Cb) return 0;
     std::lock_guard Lock(ExtMutex());
     const uint64_t H = AllocateHandle();
-    AudioEntries().push_back({H, reinterpret_cast<void*>(Cb), nullptr, User});
+    AudioEntries().push_back({H, reinterpret_cast<void*>(Cb), nullptr, User, ActiveModId()});
     SyncExtFlagsLocked();
     return H;
 }
@@ -141,7 +157,7 @@ SplatModHookHandle ApiSetFrameCapture(SplatModCaptureQuery Query, SplatModCaptur
         return 0;
     }
     const uint64_t H = AllocateHandle();
-    CaptureEntry() = {H, reinterpret_cast<void*>(Query), reinterpret_cast<void*>(Submit), User};
+    CaptureEntry() = {H, reinterpret_cast<void*>(Query), reinterpret_cast<void*>(Submit), User, ActiveModId()};
     SyncExtFlagsLocked();
     return H;
 }
@@ -150,7 +166,7 @@ SplatModHookHandle ApiAddFrameSwapHook(SplatModFrameSwapCallback Cb, void* User)
     if (!Cb) return 0;
     std::lock_guard Lock(ExtMutex());
     const uint64_t H = AllocateHandle();
-    FrameSwapEntries().push_back({H, reinterpret_cast<void*>(Cb), nullptr, User});
+    FrameSwapEntries().push_back({H, reinterpret_cast<void*>(Cb), nullptr, User, ActiveModId()});
     SyncExtFlagsLocked();
     return H;
 }
@@ -159,14 +175,21 @@ SplatModHookHandle ApiAddSdlEventHook(SplatModSdlEventCallback Cb, void* User) {
     if (!Cb) return 0;
     std::lock_guard Lock(ExtMutex());
     const uint64_t H = AllocateHandle();
-    SdlEventEntries().push_back({H, reinterpret_cast<void*>(Cb), nullptr, User});
+    SdlEventEntries().push_back({H, reinterpret_cast<void*>(Cb), nullptr, User, ActiveModId()});
     SyncExtFlagsLocked();
     return H;
 }
 
 bool ApiUnhookExtension(SplatModHookHandle Handle) {
     if (!Handle) return false;
-    if (Renderer::ModRenderBridge::UnregisterCallbacks(Handle)) return true;
+    if (Renderer::ModRenderBridge::UnregisterCallbacks(Handle)) {
+        std::lock_guard Lock(ExtMutex());
+        if (RenderHookHandle() == Handle) {
+            RenderHookHandle() = 0;
+            RenderHookOwner().clear();
+        }
+        return true;
+    }
     Renderer::Ui::UnregisterMenuPage(Handle);
     std::lock_guard Lock(ExtMutex());
     auto Erase = [Handle](auto& Vec) {
@@ -186,9 +209,11 @@ bool ApiUnhookExtension(SplatModHookHandle Handle) {
 
 void ResetAllExtensions() {
     Renderer::ModRenderBridge::Clear();
+    std::vector<uint64_t> RemovedPages;
     {
         std::lock_guard Lock(ExtMutex());
-        for (const auto& P : MenuPages()) Renderer::Ui::UnregisterMenuPage(P.Handle);
+        RemovedPages.reserve(MenuPages().size());
+        for (const auto& P : MenuPages()) RemovedPages.push_back(P.Handle);
         VpadEntries().clear();
         KpadEntries().clear();
         AudioEntries().clear();
@@ -196,10 +221,13 @@ void ResetAllExtensions() {
         SdlEventEntries().clear();
         CaptureEntry() = {};
         MenuPages().clear();
+        RenderHookHandle() = 0;
+        RenderHookOwner().clear();
         WindowTitleOverride().clear();
         SyncExtFlagsLocked();
         Detail::HasWindowTitleOverrideFlag.store(false, std::memory_order_release);
     }
+    for (uint64_t H : RemovedPages) Renderer::Ui::UnregisterMenuPage(H);
     Detail::DualViewFlag.store(false, std::memory_order_relaxed);
     Detail::SuppressCinemaHudFlag.store(false, std::memory_order_relaxed);
     Detail::RelativeMouseGamepadFlag.store(false, std::memory_order_relaxed);
@@ -207,6 +235,45 @@ void ResetAllExtensions() {
     WindowTitleChangedFlag().store(false, std::memory_order_relaxed);
     ScreenModeRequestedFlag().store(false, std::memory_order_relaxed);
     QuitRequestedFlag().store(false, std::memory_order_relaxed);
+    OpenMenuPageReq().store(0, std::memory_order_relaxed);
+    CloseMenuReq().store(false, std::memory_order_relaxed);
+}
+
+void ResetExtensionsByOwner(const std::string& ModId) {
+    if (ModId.empty()) return;
+    std::vector<uint64_t> RemovedPages;
+    uint64_t RenderHandle = 0;
+    {
+        std::lock_guard Lock(ExtMutex());
+        auto EraseByOwner = [&ModId](auto& Vec) {
+            std::erase_if(Vec, [&ModId](const auto& E) { return E.OwnerModId == ModId; });
+        };
+        EraseByOwner(VpadEntries());
+        EraseByOwner(KpadEntries());
+        EraseByOwner(AudioEntries());
+        EraseByOwner(FrameSwapEntries());
+        EraseByOwner(SdlEventEntries());
+        std::erase_if(MenuPages(), [&ModId, &RemovedPages](const ModMenuPageView& P) {
+            if (P.OwnerModId == ModId) {
+                RemovedPages.push_back(P.Handle);
+                return true;
+            }
+            return false;
+        });
+        if (CaptureEntry().OwnerModId == ModId) CaptureEntry() = {};
+        if (RenderHookHandle() != 0 && RenderHookOwner() == ModId) {
+            RenderHandle = RenderHookHandle();
+            RenderHookHandle() = 0;
+            RenderHookOwner().clear();
+        }
+        SyncExtFlagsLocked();
+    }
+    for (uint64_t H : RemovedPages) {
+        Renderer::Ui::UnregisterMenuPage(H);
+        uint64_t Expected = H;
+        OpenMenuPageReq().compare_exchange_strong(Expected, 0, std::memory_order_acq_rel);
+    }
+    if (RenderHandle != 0) Renderer::ModRenderBridge::UnregisterCallbacks(RenderHandle);
 }
 
 } // namespace ModDetail

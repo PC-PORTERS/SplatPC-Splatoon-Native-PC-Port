@@ -77,12 +77,13 @@ void LogControllerInput(int Player, uint32_t Buttons, float Lx, float Ly, float 
 
 void ApplyMotionPolicy(uint8_t* Mem);
 void AccumulateMouseMotion(float DeltaYaw, float DeltaPitch);
+void ResetMouseMotion();
 void UpdateVpadMotion(uint8_t* Mem, uint32_t Buf, float Rx, float Ry, float Dt, const float* PhysGyro,
                       const float* PhysAccel);
 float MeasureMotionSeconds();
 
 void ApplyAutoInput(uint32_t& Buttons, float& Lx, float& Ly, float& Rx, float& Ry);
-void ApplyScriptedInput(uint8_t* Mem, uint32_t& Buttons, float& Lx, float& Ly, float& Rx, float& Ry, bool& HasPhysGyro,
+bool ApplyScriptedInput(uint8_t* Mem, uint32_t& Buttons, float& Lx, float& Ly, float& Rx, float& Ry, bool& HasPhysGyro,
                         bool& HasPhysAccel, bool& AutoTouched, uint16_t& AutoTx, uint16_t& AutoTy);
 
 void VPADRead(CPUState* Cpu);

@@ -110,10 +110,10 @@ void ApplyAutoInput(uint32_t& Buttons, float& Lx, float& Ly, float& Rx, float& R
     }
 }
 
-void ApplyScriptedInput(uint8_t* Mem, uint32_t& Buttons, float& Lx, float& Ly, float& Rx, float& Ry, bool& HasPhysGyro,
+bool ApplyScriptedInput(uint8_t* Mem, uint32_t& Buttons, float& Lx, float& Ly, float& Rx, float& Ry, bool& HasPhysGyro,
                         bool& HasPhysAccel, bool& AutoTouched, uint16_t& AutoTx, uint16_t& AutoTy) {
     Benchmark::ScriptInput Scripted{};
-    if (!Benchmark::QueryScriptedInput(Scripted)) return;
+    if (!Benchmark::QueryScriptedInput(Scripted)) return false;
 
     Buttons = Scripted.Buttons;
     Lx = Scripted.Lx;
@@ -138,6 +138,7 @@ void ApplyScriptedInput(uint8_t* Mem, uint32_t& Buttons, float& Lx, float& Ly, f
         if ((Age / 60u) % 4u == 3u) Buttons |= VpadButtonB;
         AutoTouched = false;
     }
+    return true;
 }
 
 } // namespace VpadDetail

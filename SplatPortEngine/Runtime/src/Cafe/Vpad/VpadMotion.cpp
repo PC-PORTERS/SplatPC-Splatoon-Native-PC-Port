@@ -84,6 +84,14 @@ void AccumulateMouseMotion(float DeltaYaw, float DeltaPitch) {
     MousePitch += DeltaPitch;
 }
 
+void ResetMouseMotion() {
+    std::lock_guard Lock(MotionLock);
+    MouseYaw = 0.0f;
+    MousePitch = 0.0f;
+    Hooks::MouseYawQueue().Take();
+    Hooks::MousePitchQueue().Take();
+}
+
 void UpdateVpadMotion(uint8_t* Mem, uint32_t Buf, float Rx, float Ry, float Dt, const float* PhysGyro,
                       const float* /*PhysAccel*/) {
     std::lock_guard Lock(MotionLock);

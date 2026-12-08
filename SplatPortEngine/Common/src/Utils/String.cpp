@@ -1,7 +1,9 @@
 #include "Utils.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 
 namespace SplatPortEngine::Utils {
 
@@ -68,6 +70,13 @@ std::vector<std::string> SplitWhitespace(std::string_view Text) {
         Tokens.emplace_back(Text.substr(Start, Pos - Start));
     }
     return Tokens;
+}
+
+void CopyToBuffer(char* Dst, size_t Capacity, std::string_view Src) {
+    if (!Dst || Capacity == 0u) return;
+    const size_t Count = std::min(Src.size(), Capacity - 1u);
+    if (Count > 0u) std::memcpy(Dst, Src.data(), Count);
+    Dst[Count] = '\0';
 }
 
 } // namespace SplatPortEngine::Utils

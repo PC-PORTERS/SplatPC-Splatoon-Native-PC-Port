@@ -162,7 +162,7 @@ SplatModHookHandle ApiHookGuest(uint32_t GuestAddr, SplatModGuestHook Hook, Spla
         auto& Nodes = Existing->second->Nodes;
         const auto Pos = std::upper_bound(Nodes.begin(), Nodes.end(), Priority,
                                           [](unsigned int P, const GuestHookNode& N) { return P < N.Priority; });
-        Nodes.insert(Pos, {Handle, Priority, Hook, OrigStub});
+        Nodes.insert(Pos, {Handle, Priority, Hook, OrigStub, ActiveModId()});
         GuestHandleToAddr()[Handle] = GuestAddr;
         if (OutOrig) *OutOrig = reinterpret_cast<SplatModGuestOrig>(OrigStub);
         return Handle;
@@ -202,7 +202,7 @@ SplatModHookHandle ApiHookGuest(uint32_t GuestAddr, SplatModGuestHook Hook, Spla
         Cpu->dispatch_table[Idx] = reinterpret_cast<HostFunc>(Slot->Bridge);
     }
 
-    Slot->Nodes.push_back({Handle, Priority, Hook, OrigStub});
+    Slot->Nodes.push_back({Handle, Priority, Hook, OrigStub, ActiveModId()});
     GuestSlots().emplace(GuestAddr, std::move(Slot));
     GuestHandleToAddr()[Handle] = GuestAddr;
     if (OutOrig) *OutOrig = reinterpret_cast<SplatModGuestOrig>(OrigStub);
@@ -241,6 +241,19 @@ void ResetAllGuestHooksLocked() {
     std::vector<uint64_t> Handles;
     Handles.reserve(GuestHandleToAddr().size());
     for (const auto& [H, _] : GuestHandleToAddr()) Handles.push_back(H);
+    for (uint64_t H : Handles) RemoveGuestHookLocked(H);
+}
+
+void RemoveGuestHooksByOwnerLocked(const std::string& ModId) {
+    if (ModId.empty()) return;
+    std::vector<uint64_t> Handles;
+    for (const auto& [Addr, Slot] : GuestSlots()) {
+        (void)Addr;
+        if (!Slot) continue;
+        for (const auto& Node : Slot->Nodes) {
+            if (Node.OwnerModId == ModId) Handles.push_back(Node.Handle);
+        }
+    }
     for (uint64_t H : Handles) RemoveGuestHookLocked(H);
 }
 

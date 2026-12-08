@@ -14,11 +14,14 @@ struct ModSummary {
     std::string Name;
     std::string Version;
     std::string Author;
+    std::string FileName;
+    bool Enabled{true};
     bool Initialized{false};
 };
 
 struct ModMenuPageView {
     uint64_t Handle{0};
+    std::string OwnerModId;
     std::string Title;
     SplatModMenuPageCallback Draw{nullptr};
     SplatModMenuStatusCallback Status{nullptr};
@@ -49,6 +52,7 @@ void InitMods(CPUState* Cpu);
 void ShutdownMods();
 
 bool LoadModFromPath(const char* Path, uint32_t GameRevision);
+void SetModsDirForTest(const char* Dir);
 void SetDispatchCpuForTest(CPUState* Cpu);
 void UnloadModsForTest();
 const SplatModHost* HostApi();
@@ -56,6 +60,11 @@ const SplatModHost* HostApi();
 bool HasMods();
 std::vector<ModSummary> ListMods();
 std::vector<ModMenuPageView> ListMenuPages();
+
+bool IsModEnabled(const std::string& ModId);
+bool SetModEnabled(const std::string& ModId, bool Enabled, std::string* OutError = nullptr);
+bool DeleteMod(const std::string& ModId, std::string* OutError = nullptr);
+size_t RescanMods();
 
 inline bool HasVpadHooks() {
     return Detail::HasVpadHooksFlag.load(std::memory_order_relaxed);
@@ -109,6 +118,8 @@ bool ConsumeScreenModeRequest(int* OutMode);
 void NoteScreenMode(int Mode);
 int CurrentScreenMode();
 bool ConsumeQuitRequest();
+bool ConsumeOpenMenuPageRequest(uint64_t* OutHandle);
+bool ConsumeCloseMenuRequest();
 
 void SetSceneTypeProvider(int (*Provider)());
 int GetActiveSceneType();

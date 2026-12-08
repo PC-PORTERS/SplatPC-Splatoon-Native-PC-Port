@@ -31,7 +31,7 @@ SplatModHookHandle ApiHookNative(void* Target, void* Detour, void** OutOrig, uns
         void* OrigStub = CreateJumpStub(BelowTarget);
         void* AboveStub = (InsertIdx == Slot->Nodes.size()) ? Slot->EntryStub : Slot->Nodes[InsertIdx].OrigStub;
         if (!OrigStub || !PatchJumpStubTarget(AboveStub, Detour)) return 0;
-        Slot->Nodes.insert(Pos, {Handle, Priority, Detour, OrigStub});
+        Slot->Nodes.insert(Pos, {Handle, Priority, Detour, OrigStub, ActiveModId()});
         NativeHandleToTarget()[Handle] = Target;
         if (OutOrig) *OutOrig = OrigStub;
         return Handle;
@@ -50,7 +50,7 @@ SplatModHookHandle ApiHookNative(void* Target, void* Detour, void** OutOrig, uns
         RemoveNativeTrampoline(Slot->TrampolineId);
         return 0;
     }
-    Slot->Nodes.push_back({Handle, Priority, Detour, OrigStub});
+    Slot->Nodes.push_back({Handle, Priority, Detour, OrigStub, ActiveModId()});
     NativeSlots().emplace(Target, std::move(Slot));
     NativeHandleToTarget()[Handle] = Target;
     if (OutOrig) *OutOrig = OrigStub;
@@ -99,6 +99,19 @@ void ResetAllNativeHooksLocked() {
     std::vector<uint64_t> Handles;
     Handles.reserve(NativeHandleToTarget().size());
     for (const auto& [H, _] : NativeHandleToTarget()) Handles.push_back(H);
+    for (uint64_t H : Handles) RemoveNativeHookLocked(H);
+}
+
+void RemoveNativeHooksByOwnerLocked(const std::string& ModId) {
+    if (ModId.empty()) return;
+    std::vector<uint64_t> Handles;
+    for (const auto& [Target, Slot] : NativeSlots()) {
+        (void)Target;
+        if (!Slot) continue;
+        for (const auto& Node : Slot->Nodes) {
+            if (Node.OwnerModId == ModId) Handles.push_back(Node.Handle);
+        }
+    }
     for (uint64_t H : Handles) RemoveNativeHookLocked(H);
 }
 
