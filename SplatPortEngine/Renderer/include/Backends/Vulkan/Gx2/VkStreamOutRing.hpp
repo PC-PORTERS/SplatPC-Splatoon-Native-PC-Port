@@ -22,6 +22,7 @@ struct BatchEntry {
     std::array<uint32_t, 4> Sizes{};
     std::array<uint32_t, 4> Offsets{};
     std::array<uint32_t, 4> Expected{};
+    std::array<uint64_t, 4> MemHashes{};
     uint64_t SubmitSerial{0};
     uint32_t Mask{0};
     uint32_t Count{0};

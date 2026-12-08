@@ -4,6 +4,7 @@
 #include "Backends/Vulkan/Gx2/RenderProgramCacheTypes.hpp"
 #include "Backends/Vulkan/Gx2/RenderProgramTypes/ProgramLayouts.hpp"
 #include "Backends/Vulkan/CompileQueue.hpp"
+#include "Backends/Vulkan/VkShader.hpp"
 
 #include <array>
 #include <cstdint>
@@ -20,9 +21,13 @@ struct Program {
     std::string VsSource;
     std::string PsSource;
     std::string GsSource;
+    ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey VsKey{};
+    ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey PsKey{};
+    ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey GsKey{};
     uint32_t Rect{0};
     bool Points{false};
     VkShaderModule Vs{VK_NULL_HANDLE};
+    VkShaderModule Ps{VK_NULL_HANDLE};
     VkShaderModule Gs{VK_NULL_HANDLE};
     std::shared_ptr<ProgramLayouts> SharedLayouts;
     VkDescriptorSetLayout SetLayout{VK_NULL_HANDLE};

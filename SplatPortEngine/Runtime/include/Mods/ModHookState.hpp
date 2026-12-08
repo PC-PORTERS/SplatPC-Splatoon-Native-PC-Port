@@ -8,9 +8,22 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace SplatPortEngine::Runtime::Mods::ModDetail {
+
+inline std::string& ActiveModId() {
+    thread_local std::string Id;
+    return Id;
+}
+
+struct ActiveModScope {
+    std::string Prev;
+    explicit ActiveModScope(const std::string& Id) : Prev(ActiveModId()) { ActiveModId() = Id; }
+    ~ActiveModScope() { ActiveModId() = std::move(Prev); }
+};
 
 enum class GuestSlotKind { Manifest, BodyTrampoline, Dispatch };
 
@@ -19,6 +32,7 @@ struct GuestHookNode {
     unsigned int Priority{0};
     SplatModGuestHook Callback{nullptr};
     void* OrigStub{nullptr};
+    std::string OwnerModId;
 };
 
 struct GuestHookSlot {
@@ -48,7 +62,10 @@ bool ApiUnhookNative(SplatModHookHandle Handle);
 
 void ResetAllGuestHooksLocked();
 void ResetAllNativeHooksLocked();
+void RemoveGuestHooksByOwnerLocked(const std::string& ModId);
+void RemoveNativeHooksByOwnerLocked(const std::string& ModId);
 void ResetAllExtensions();
+void ResetExtensionsByOwner(const std::string& ModId);
 
 void ApiSetDualViewActive(bool Active);
 void ApiSetSuppressCinemaHud(bool Suppress);
@@ -58,6 +75,8 @@ void ApiRequestScreenMode(int Mode);
 int ApiCurrentScreenMode();
 void ApiRequestPhoto();
 void ApiRequestQuit();
+void ApiOpenMenuPage(SplatModHookHandle PageHandle);
+void ApiCloseMenu();
 SplatModHookHandle ApiSetRenderHook(const SplatModRenderCallbacks* Callbacks, void* User);
 
 } // namespace SplatPortEngine::Runtime::Mods::ModDetail

@@ -2,6 +2,7 @@
 #include "Gx2/Surface.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
@@ -70,16 +71,24 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
         const auto PrevIt = Entry.CopiedSources.find(D.Id);
         if (PrevIt != Entry.CopiedSources.end() && PrevIt->second == D.Img.ContentGeneration) continue;
         EndRendering();
-        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
         VkImageCopy Region{};
         Region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
         Region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, Key[5], Key[6] - FirstSlice, 1};
         Region.extent = {D.Width, D.Height, 1};
         if (D.Img.Desc.Width == D.Width && D.Img.Desc.Height == D.Height) {
+            ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(D.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                  VK_ACCESS_2_TRANSFER_READ_BIT);
+            ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Entry.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                   VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
             vkCmdCopyImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), D.Img.Handle,
                            VK_IMAGE_LAYOUT_GENERAL, Entry.Img.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
+            ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Entry.Img);
         } else if (::SplatPortEngine::Renderer::Vulkan::FormatSupports(D.Format, VK_FORMAT_FEATURE_BLIT_SRC_BIT |
                                                                                      VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
+            ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(D.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                  VK_ACCESS_2_TRANSFER_READ_BIT);
+            ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Entry.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                                   VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
             VkImageBlit Blit{};
             Blit.srcSubresource = Region.srcSubresource;
             Blit.dstSubresource = Region.dstSubresource;
@@ -88,10 +97,10 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
             vkCmdBlitImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), D.Img.Handle,
                            VK_IMAGE_LAYOUT_GENERAL, Entry.Img.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Blit,
                            VK_FILTER_NEAREST);
+            ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Entry.Img);
         } else if (!DepthToDepthPass(D, Entry.Img, Key[5], Key[6] - FirstSlice)) {
             return true;
         }
-        ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Entry.Img);
         Entry.CopiedDestination = Entry.Img.ContentGeneration;
         Entry.CopiedSources[D.Id] = D.Img.ContentGeneration;
         WatchAliasDepthTarget(Entry, D);
@@ -117,19 +126,27 @@ bool TryCopyShadowDepthDirect(const TexObject& Source, ::SplatPortEngine::Render
         }
     }
     EndRendering();
-    VkCommandBuffer Cmd = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirtyFor(
-        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    std::vector<::SplatPortEngine::Renderer::Vulkan::Image*> SrcImgs;
+    SrcImgs.reserve(Dst.Desc.Layers);
     for (uint32_t L = 0u; L < Dst.Desc.Layers; ++L) {
         DepthTarget* D = Entry->AliasSliceColors[L]->DepthAliasSource;
         FlushPendingDepthClear(*D);
+        SrcImgs.push_back(&D->Img);
+    }
+    VkCommandBuffer Cmd = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
+    ::SplatPortEngine::Renderer::Vulkan::SyncImagesForRead(
+        SrcImgs.data(), SrcImgs.size(), VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Dst, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
+    for (uint32_t L = 0u; L < Dst.Desc.Layers; ++L) {
+        DepthTarget* D = Entry->AliasSliceColors[L]->DepthAliasSource;
         VkImageCopy Region{};
         Region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0u, 0u, 1u};
         Region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0u, L, 1u};
         Region.extent = {Dst.Desc.Width, Dst.Desc.Height, 1u};
         vkCmdCopyImage(Cmd, D->Img.Handle, VK_IMAGE_LAYOUT_GENERAL, Dst.Handle, VK_IMAGE_LAYOUT_GENERAL, 1u, &Region);
     }
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Dst);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Dst);
     return true;
 }
 

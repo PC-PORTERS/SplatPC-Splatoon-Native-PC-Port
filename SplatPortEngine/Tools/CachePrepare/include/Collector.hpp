@@ -41,6 +41,8 @@ struct PretranslatedVs {
 
 class AotCollector {
 public:
+    explicit AotCollector(AotCacheMode Mode = AotCacheMode::Both) : Mode(Mode) {}
+
     bool SubmitProgram(std::span<const uint8_t> VsBc, std::span<const uint8_t> PsBc,
                        const std::array<uint32_t, 0x10000>& Regs,
                        const std::vector<Renderer::Gx2::R700FetchAttribute>& Attributes, uint32_t NumAttribs,
@@ -54,11 +56,14 @@ public:
     bool CompileAllSpirv();
     bool WriteOutputs(const std::filesystem::path& TranslatedDir) const;
 
+    AotCacheMode Mode{AotCacheMode::Both};
     CollectorStats Stats{};
     std::vector<std::vector<uint8_t>> Bodies;
     std::unordered_map<uint64_t, uint32_t> KeyToBody;
 
 private:
+    std::vector<uint8_t> BuildProgramBlob(const std::string& VsGlsl, const std::string& PsGlsl,
+                                          const std::array<Renderer::Gx2::R700TranslationInfo, 2>& Info, uint32_t Rect);
     uint32_t InternBody(std::vector<uint8_t>&& Blob);
     void AddSpirvStage(VkShaderStageFlagBits Stage, const std::string& Glsl);
 

@@ -121,6 +121,9 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         uint32_t InputCount = 0;
         Internal::BindVertexInputs(Mem, *Prog, InputCount, InputAttrs.data(), VbBuffers, VbOffsets);
         const bool SamePipe = SameAttachmentMeta && Prev.MatchesVertexLayout(InputCount, InputAttrs.data());
+        if (!SamePipe && (UintMask != 0u || SintMask != 0u) && Prog->PsSource.empty()) {
+            Internal::EnsureProgramPixelGlsl(Mem, *Prog);
+        }
         const VkPipeline Pipe = SamePipe
                                     ? Prev.Pipe
                                     : Internal::GetPipeline(*Prog, Topology, Colors, Blend, DepthFmt, Stencil, UintMask,
@@ -222,8 +225,6 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         }
         if (StreamoutOnly || HasStreamout) {
             Prev.Valid = false;
-            ::SplatPortEngine::Renderer::Vulkan::NoteGpuWrite(VK_PIPELINE_STAGE_2_TRANSFORM_FEEDBACK_BIT_EXT,
-                                                              VK_ACCESS_2_TRANSFORM_FEEDBACK_WRITE_BIT_EXT);
         } else {
             Prev.Record(S, Prog, Mem, Topology, IndexedRestart, Stencil, RecSerial, Epoch, ImgWriteGen, Colors, Blend,
                         DepthFmt, UintMask, SintMask, Pipe, InputCount, InputAttrs.data(), VbBuffers.data(),

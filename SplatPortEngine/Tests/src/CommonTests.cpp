@@ -20,6 +20,16 @@ TEST_CASE("Common string and hex helpers", "[common][utils]") {
     REQUIRE(ParseHexU64("not_hex") == std::nullopt);
     const auto Parts = SplitWhitespace("one\t two   three");
     REQUIRE(Parts == std::vector<std::string>{"one", "two", "three"});
+
+    char Small[5]{'x', 'x', 'x', 'x', 'x'};
+    CopyToBuffer(Small, sizeof(Small), "hi");
+    REQUIRE(std::string(Small) == "hi");
+    CopyToBuffer(Small, sizeof(Small), "abcdef");
+    REQUIRE(std::string(Small) == "abcd");
+    CopyToBuffer(Small, sizeof(Small), "");
+    REQUIRE(Small[0] == '\0');
+    CopyToBuffer(Small, 0u, "ignored");
+    CopyToBuffer(nullptr, 4u, "ignored");
 }
 
 TEST_CASE("Common hashing and byte swaps", "[common][hash]") {

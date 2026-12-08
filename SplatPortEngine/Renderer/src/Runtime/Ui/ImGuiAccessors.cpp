@@ -26,6 +26,55 @@ void ProcessSdlEvent(const SDL_Event& Event) {
     if (S.Events.size() < 256u) S.Events.push_back(Event);
 }
 
+void FeedReplayVpadButtons(uint32_t Buttons) {
+    static uint32_t PrevBtns = 0u;
+    static bool WasOpen = false;
+    auto& S = Detail::GetOverlayState();
+    if (!IsMenuOpen()) {
+        PrevBtns = 0u;
+        WasOpen = false;
+        return;
+    }
+    if (!WasOpen) {
+        WasOpen = true;
+        PrevBtns = Buttons;
+        return;
+    }
+    struct BtnMap {
+        uint32_t Mask;
+        SDL_Scancode Scancode;
+        SDL_Keycode Key;
+    };
+    static constexpr BtnMap Map[] = {
+        {0x8000u, SDL_SCANCODE_SPACE, SDLK_SPACE}, {0x4000u, SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE},
+        {0x0200u, SDL_SCANCODE_UP, SDLK_UP},       {0x0100u, SDL_SCANCODE_DOWN, SDLK_DOWN},
+        {0x0800u, SDL_SCANCODE_LEFT, SDLK_LEFT},   {0x0400u, SDL_SCANCODE_RIGHT, SDLK_RIGHT},
+    };
+    const uint32_t Rising = Buttons & ~PrevBtns;
+    const uint32_t Falling = ~Buttons & PrevBtns;
+    PrevBtns = Buttons;
+    for (const auto& M : Map) {
+        if (Rising & M.Mask) {
+            SDL_Event Ev{};
+            Ev.type = SDL_EVENT_KEY_DOWN;
+            Ev.key.windowID = S.SdlWindowId;
+            Ev.key.down = true;
+            Ev.key.scancode = M.Scancode;
+            Ev.key.key = M.Key;
+            ProcessSdlEvent(Ev);
+        }
+        if (Falling & M.Mask) {
+            SDL_Event Ev{};
+            Ev.type = SDL_EVENT_KEY_UP;
+            Ev.key.windowID = S.SdlWindowId;
+            Ev.key.down = false;
+            Ev.key.scancode = M.Scancode;
+            Ev.key.key = M.Key;
+            ProcessSdlEvent(Ev);
+        }
+    }
+}
+
 bool HandleMenuSdlEvent(const SDL_Event& Event) {
     auto& S = Detail::GetOverlayState();
 
@@ -42,7 +91,8 @@ bool HandleMenuSdlEvent(const SDL_Event& Event) {
         if (S.InputCaptureActive.load(std::memory_order_relaxed)) SetInputCaptureActive(false);
     }
 
-    if (S.InputCaptureActive.load(std::memory_order_acquire) && IsMenuOpen()) {
+    const bool Capturing = S.InputCaptureActive.load(std::memory_order_acquire) && IsMenuOpen();
+    if (Capturing) {
         const bool IsKeyDown = Event.type == SDL_EVENT_KEY_DOWN && !Event.key.repeat;
         const bool IsMouseDown = Event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         const bool IsPadDown = Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
@@ -51,7 +101,23 @@ bool HandleMenuSdlEvent(const SDL_Event& Event) {
             if (S.CapturedEvents.size() < 64u) S.CapturedEvents.push_back(Event);
             return true;
         }
-        return Event.type == SDL_EVENT_KEY_DOWN || Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+        return Event.type == SDL_EVENT_KEY_DOWN || Event.type == SDL_EVENT_KEY_UP ||
+               Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || Event.type == SDL_EVENT_GAMEPAD_BUTTON_UP;
+    }
+
+    if (Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && Event.gbutton.button == SDL_GAMEPAD_BUTTON_TOUCHPAD) {
+        if (S.QuitConfirmOpen.load(std::memory_order_relaxed)) {
+            S.CancelQuitConfirm.store(true, std::memory_order_relaxed);
+            return true;
+        }
+        if (!IsStartupModalActive()) SetMenuOpen(!IsMenuOpen());
+        return true;
+    }
+
+    if (Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && Event.gbutton.button == SDL_GAMEPAD_BUTTON_EAST &&
+        IsMenuOpen() && S.ModPageDirectOpen.load(std::memory_order_acquire)) {
+        S.ModBackPressed.store(true, std::memory_order_release);
+        return true;
     }
 
     if (Event.type == SDL_EVENT_KEY_DOWN && !Event.key.repeat && Event.key.scancode == SDL_SCANCODE_ESCAPE) {
@@ -59,14 +125,42 @@ bool HandleMenuSdlEvent(const SDL_Event& Event) {
             S.CancelQuitConfirm.store(true, std::memory_order_relaxed);
             return true;
         }
-        SetMenuOpen(!IsMenuOpen());
+        if (IsMenuOpen() && S.ModPageDirectOpen.load(std::memory_order_acquire)) {
+            S.ModBackPressed.store(true, std::memory_order_release);
+            return true;
+        }
+        if (!IsStartupModalActive()) SetMenuOpen(!IsMenuOpen());
         return true;
     }
+
     if (Event.type == SDL_EVENT_KEY_DOWN && !Event.key.repeat && Event.key.scancode == SDL_SCANCODE_F3) {
         SetPerfOverlayVisible(!IsPerfOverlayVisible());
         return true;
     }
-    return IsMenuOpen() && (Event.type == SDL_EVENT_KEY_DOWN || Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+
+    if (!IsMenuOpen() && !IsStartupModalActive()) return false;
+
+    // Consume all gameplay input while pause menu or startup modal is open, keeping F11 / F4 / OS lifecycle active.
+    switch (Event.type) {
+    case SDL_EVENT_KEY_DOWN:
+        if (!Capturing && Event.key.scancode == SDL_SCANCODE_F11) return false;
+        if (!Capturing && !IsStartupModalActive() && Event.key.scancode == SDL_SCANCODE_F4) return false;
+        return true;
+    case SDL_EVENT_KEY_UP:
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_TEXT_EDITING:
+    case SDL_EVENT_MOUSE_MOTION:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+    case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+    case SDL_EVENT_JOYSTICK_BUTTON_UP:
+    case SDL_EVENT_JOYSTICK_AXIS_MOTION: return true;
+    default: return false;
+    }
 }
 
 void SetInputCaptureActive(bool Active) {
@@ -110,7 +204,7 @@ bool DoesMenuBlockInput(bool AnyInputHeld) {
     static std::chrono::steady_clock::time_point ClosedAt{};
     static bool WasOpen = false;
     auto& S = Detail::GetOverlayState();
-    if (S.MenuOpen.load(std::memory_order_relaxed)) {
+    if (S.MenuOpen.load(std::memory_order_relaxed) || S.StartupModalOpen.load(std::memory_order_relaxed)) {
         WasOpen = true;
         return true;
     }
@@ -121,6 +215,7 @@ bool DoesMenuBlockInput(bool AnyInputHeld) {
     const bool Blocked = S.BlockUntilReleased.load(std::memory_order_relaxed);
     if (Blocked && (!AnyInputHeld || std::chrono::steady_clock::now() - ClosedAt > std::chrono::milliseconds(500))) {
         S.BlockUntilReleased.store(false, std::memory_order_relaxed);
+        return false;
     }
     return Blocked;
 }
@@ -210,5 +305,15 @@ void SetGameDisplayTitle(const char* Title) {
     std::lock_guard Lock(S.ExtensionsMutex);
     S.GameDisplayTitle = (Title && *Title) ? Title : "Splatoon";
 }
+
+#if defined(SPLATPORT_BACKEND_NULL)
+namespace Detail {
+uint64_t CreateModRgbaTexture(const uint8_t*, uint32_t, uint32_t) {
+    return 0u;
+}
+void DestroyModTexture(uint64_t) {}
+void ClearModTextures() {}
+} // namespace Detail
+#endif
 
 } // namespace SplatPortEngine::Renderer::Ui

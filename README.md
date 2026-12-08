@@ -136,9 +136,9 @@ GAMEORIGINAL[Original game ROM] --> STATIC(Static Recompilation, fork of RebrewU
 
 CustomRuntime[Native Cafe OS runtime.] --> STATIC
 
-Renderer[Custom Render, GX2 to Vulkan] --> STATIC
+Renderer[Differents backend to convert GX2 calls to other graphicals api] --> STATIC
 
-ShaderCache[Shader cache] --> Renderer
+ShaderCache[Shader cache AOT Generator] --> Renderer
 
 CemuShader[Cemu Shader converter] --> Renderer
 

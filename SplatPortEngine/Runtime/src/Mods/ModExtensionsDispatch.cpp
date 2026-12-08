@@ -1,7 +1,8 @@
 #include "Gx2/RenderApi.hpp"
-#include "Mods/ModNativeState.hpp"
 #include "ModRenderBridge.hpp"
+#include "Mods/ModHookState.hpp"
 #include "Mods/ModLoader.hpp"
+#include "Mods/ModNativeState.hpp"
 
 #include <mutex>
 #include <string>
@@ -24,6 +25,10 @@ std::atomic<bool>& ScreenModeRequestedFlag();
 std::atomic<int>& RequestedScreenModeVal();
 std::atomic<int>& CurrentScreenModeAtomic();
 std::atomic<bool>& QuitRequestedFlag();
+std::atomic<uint64_t>& OpenMenuPageReq();
+std::atomic<bool>& CloseMenuReq();
+uint64_t& RenderHookHandle();
+std::string& RenderHookOwner();
 
 } // namespace SplatPortEngine::Runtime::Mods::ModDetail
 
@@ -138,6 +143,15 @@ int CurrentScreenMode() {
 bool ConsumeQuitRequest() {
     return ModDetail::QuitRequestedFlag().exchange(false, std::memory_order_acq_rel);
 }
+bool ConsumeOpenMenuPageRequest(uint64_t* OutHandle) {
+    const uint64_t H = ModDetail::OpenMenuPageReq().exchange(0, std::memory_order_acq_rel);
+    if (H == 0) return false;
+    if (OutHandle) *OutHandle = H;
+    return true;
+}
+bool ConsumeCloseMenuRequest() {
+    return ModDetail::CloseMenuReq().exchange(false, std::memory_order_acq_rel);
+}
 
 namespace ModDetail {
 
@@ -178,12 +192,28 @@ void ApiRequestPhoto() {
 void ApiRequestQuit() {
     QuitRequestedFlag().store(true, std::memory_order_release);
 }
+void ApiOpenMenuPage(SplatModHookHandle PageHandle) {
+    if (!PageHandle) return;
+    OpenMenuPageReq().store(PageHandle, std::memory_order_release);
+}
+void ApiCloseMenu() {
+    CloseMenuReq().store(true, std::memory_order_release);
+}
 SplatModHookHandle ApiSetRenderHook(const SplatModRenderCallbacks* Callbacks, void* User) {
     if (!Callbacks) {
         Renderer::ModRenderBridge::Clear();
+        std::lock_guard Lock(ExtMutex());
+        RenderHookHandle() = 0;
+        RenderHookOwner().clear();
         return 0;
     }
-    return Renderer::ModRenderBridge::RegisterCallbacks(*Callbacks, User);
+    const SplatModHookHandle H = Renderer::ModRenderBridge::RegisterCallbacks(*Callbacks, User);
+    if (H != 0) {
+        std::lock_guard Lock(ExtMutex());
+        RenderHookHandle() = H;
+        RenderHookOwner() = ActiveModId();
+    }
+    return H;
 }
 
 } // namespace ModDetail

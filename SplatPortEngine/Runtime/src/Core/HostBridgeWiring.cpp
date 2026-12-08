@@ -106,6 +106,23 @@ static bool QueryModCapture(uint32_t* OutView, uint32_t* OutW, uint32_t* OutH, v
 static void SubmitModCapture(const uint8_t* Rgba, uint32_t W, uint32_t H, void*) {
     Mods::SubmitCapturedFrame(Rgba, W, H);
 }
+static void ListModsCb(std::vector<Renderer::HostModEntry>& OutMods, void*) {
+    const auto Loaded = Mods::ListMods();
+    OutMods.clear();
+    OutMods.reserve(Loaded.size());
+    for (const auto& M : Loaded) {
+        OutMods.push_back({M.Id, M.Name, M.Version, M.Author, M.FileName, M.Enabled, M.Initialized});
+    }
+}
+static bool SetModEnabledCb(const char* ModId, bool Enabled, std::string* OutError, void*) {
+    return ModId && Mods::SetModEnabled(ModId, Enabled, OutError);
+}
+static bool DeleteModCb(const char* ModId, std::string* OutError, void*) {
+    return ModId && Mods::DeleteMod(ModId, OutError);
+}
+static size_t RescanModsCb(void*) {
+    return Mods::RescanMods();
+}
 
 static bool IsDualViewActive(void*) {
     return Mods::IsDualViewActive();
@@ -167,6 +184,10 @@ void InstallRendererHostBridge() {
     Cb.DispatchModSdlEventHooks = &Detail::DispatchModSdlEventHooks;
     Cb.QueryModCapture = &Detail::QueryModCapture;
     Cb.SubmitModCapture = &Detail::SubmitModCapture;
+    Cb.ListMods = &Detail::ListModsCb;
+    Cb.SetModEnabled = &Detail::SetModEnabledCb;
+    Cb.DeleteMod = &Detail::DeleteModCb;
+    Cb.RescanMods = &Detail::RescanModsCb;
     Cb.IsDualViewActive = &Detail::IsDualViewActive;
     Cb.CurrentScreenMode = &Detail::CurrentScreenModeCb;
     Cb.RequestQuit = &Detail::RequestQuitCb;

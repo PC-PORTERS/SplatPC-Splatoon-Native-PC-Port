@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"splatpc-builder/mods"
 	"splatpc-builder/prereq"
 	"splatpc-builder/proc"
 	"splatpc-builder/roms"
@@ -368,8 +369,8 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 		} else {
 			progress(8, "Packaging Game Directory", "Compiling game shaders ahead-of-time (this may take a few minutes)", 0.94)
 			_ = os.MkdirAll(vulkanCacheDir, 0755)
-			log("Compiling game shaders ahead-of-time from %s into %s...", gameSourceDump, vulkanCacheDir)
-			cmdAot := proc.CommandContext(ctx, cacheToolExe, "--aot", gameSourceDump, vulkanCacheDir)
+			log("Compiling game shaders ahead-of-time from %s into %s (--spirv-only)...", gameSourceDump, vulkanCacheDir)
+			cmdAot := proc.CommandContext(ctx, cacheToolExe, "--aot", "--spirv-only", gameSourceDump, vulkanCacheDir)
 			if runErr := runCmdWithLog(cmdAot, log); runErr != nil {
 				if ctx.Err() != nil {
 					failDone(ctx.Err())
@@ -397,6 +398,21 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 	}
 	if err := settings.WriteSettingsIni(cfg, cfg.OutputDir); err != nil {
 		log("Warning: Failed to write settings.ini: %v", err)
+	}
+	if len(cfg.SelectedModIDs) > 0 {
+		catalog := mods.CatalogWithExtras(mods.DefaultExtrasPath())
+		for _, modID := range cfg.SelectedModIDs {
+			entry, ok := mods.FindByIDInCatalog(catalog, modID)
+			if !ok {
+				continue
+			}
+			log("Installing mod %s (%s)...", entry.Name, entry.Version)
+			if err := mods.Install(ctx, cfg.OutputDir, entry, nil); err != nil {
+				log("Warning: Failed to install mod %s: %v", entry.Name, err)
+			} else {
+				log("Installed mod: %s (%s)", entry.Name, entry.Version)
+			}
+		}
 	}
 	// Remove the legacy AtmosphereMod.ini left by older builds (mod moved out of tree).
 	_ = os.Remove(filepath.Join(cfg.OutputDir, "mods", "AtmosphereMod.ini"))

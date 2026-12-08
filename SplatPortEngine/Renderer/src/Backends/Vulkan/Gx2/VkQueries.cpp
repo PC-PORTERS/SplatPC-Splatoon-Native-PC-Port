@@ -82,7 +82,9 @@ static uint32_t AllocateQuery() {
 }
 
 void ReleaseQuery(uint32_t Q) {
-    vkResetQueryPool(::SplatPortEngine::Renderer::Vulkan::GetDevice(), GetPool(Q), Q % QueriesPerPool, 1);
+    const size_t PoolIdx = Q / QueriesPerPool;
+    if (PoolIdx >= QueryPools().size() || !QueryPools()[PoolIdx]) return;
+    vkResetQueryPool(::SplatPortEngine::Renderer::Vulkan::GetDevice(), QueryPools()[PoolIdx], Q % QueriesPerPool, 1);
     FreeQueries().push_back(Q);
 }
 
@@ -126,7 +128,7 @@ void OpenSegment() {
 } // namespace QueryDetail
 
 QuerySegment::~QuerySegment() {
-    if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return;
+    if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady() || QueryDetail::QueryPools().empty()) return;
     const uint64_t Completed = ::SplatPortEngine::Renderer::Vulkan::GetCompletedSerial();
     const bool Done = (Serial != 0u && Serial <= Completed);
     const uint64_t SafeSerial = Serial ? Serial : ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
@@ -194,6 +196,16 @@ bool HasOpenQueries() {
 }
 bool HasActiveQuerySegment() {
     return QueryDetail::ActiveSegment() != nullptr;
+}
+bool HasEndedUnsubmittedQueries() {
+    const uint64_t Rec = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
+    for (const auto& [Key, Q] : QueryDetail::NativeQueries()) {
+        if (!Q.Ended || Q.Published) continue;
+        for (const auto& Seg : Q.Segments) {
+            if (!Seg->Ready && Seg->Serial >= Rec) return true;
+        }
+    }
+    return false;
 }
 void QueryRenderingBegin(VkCommandBuffer Cb) {
     QueryDetail::BeginSegmentQuery(Cb);

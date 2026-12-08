@@ -49,6 +49,7 @@ void SetQueryWaiterCount(bool Waiting);
 void PostAsyncWork(std::unique_ptr<AsyncWork> Work, void* CoreSlot = nullptr);
 
 void FlushGpuAsync();
+void DrainGpuAsync();
 bool FinishGpuSync();
 uint64_t GetGpuFlushCount();
 uint64_t GetGpuFinishCount();

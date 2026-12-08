@@ -49,12 +49,29 @@ void StoreCachedProgram(uint64_t Key, Program* Prog) {
 }
 
 Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R700TranslationInfo, 2>& Info,
-                     uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background) {
+                     uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background,
+                     const TranslationSpirvKeys* SpirvKeys) {
     OutReused = false;
-    if (!VsGlsl || !*VsGlsl || !PsGlsl || !*PsGlsl) return nullptr;
+    const bool HasGlsl = (VsGlsl && *VsGlsl && PsGlsl && *PsGlsl);
+    const bool HasSpirv = (SpirvKeys && SpirvKeys->Valid && SpirvKeys->Vs.Size != 0u && SpirvKeys->Ps.Size != 0u &&
+                           (!Rect || SpirvKeys->Gs.Size != 0u));
+    if (!HasGlsl && !HasSpirv) return nullptr;
     auto Mix = [](uint64_t& Acc, uint64_t Val) { Acc ^= Val + Utils::GoldenRatio64 + (Acc << 6) + (Acc >> 2); };
-    uint64_t H = Utils::HashBytes(VsGlsl, std::strlen(VsGlsl));
-    Mix(H, Utils::HashBytes(PsGlsl, std::strlen(PsGlsl)));
+    uint64_t H = 0u;
+    if (HasGlsl) {
+        H = Utils::HashBytes(VsGlsl, std::strlen(VsGlsl));
+        Mix(H, Utils::HashBytes(PsGlsl, std::strlen(PsGlsl)));
+    } else {
+        auto MixKey = [&](const ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey& K) {
+            Mix(H, K.A);
+            Mix(H, K.B);
+            Mix(H, K.Size);
+            Mix(H, K.Stage);
+        };
+        MixKey(SpirvKeys->Vs);
+        MixKey(SpirvKeys->Ps);
+        if (Rect) MixKey(SpirvKeys->Gs);
+    }
     Mix(H, (uint64_t(Rect) << 32) | Points);
     for (const auto& Stage : Info) {
         Mix(H, (uint64_t(Stage.UniformMode) << 16) | Stage.RegisterCount);
@@ -81,36 +98,43 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
             auto& P = *Linked;
             P.Id = LinkerDetail::NextProgramId()++;
             P.Info = Info;
-            P.VsSource = VsGlsl;
-            P.PsSource = PsGlsl;
+            if (HasGlsl) {
+                P.VsSource = VsGlsl;
+                P.PsSource = PsGlsl;
+                if (Rect) P.GsSource = BuildRectGeometryShader(VsGlsl, Rect == 2u);
+            } else {
+                P.VsKey = SpirvKeys->Vs;
+                P.PsKey = SpirvKeys->Ps;
+                P.GsKey = SpirvKeys->Gs;
+            }
             P.Rect = Rect;
             P.Points = (Points != 0u);
-            if (Rect) P.GsSource = BuildRectGeometryShader(VsGlsl, Rect == 2u);
             ++Counters().UniformLookups;
             P.Compiled = LinkerDetail::GetQueue().Post(
                 [Prog = &P, Background] {
+                    auto LoadStage = [](VkShaderStageFlagBits Stage, const std::string& Source,
+                                        const ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey& Key) {
+                        return !Source.empty()
+                                   ? ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(Stage, Source)
+                                   : ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModuleByKey(Key);
+                    };
                     std::future<VkShaderModule> Pixel;
                     if (!Background) {
-                        Pixel = std::async(std::launch::async, [Prog] {
-                            return ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
-                                VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource);
+                        Pixel = std::async(std::launch::async, [Prog, LoadStage] {
+                            return LoadStage(VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource, Prog->PsKey);
                         });
                     }
-                    Prog->Vs = ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(VK_SHADER_STAGE_VERTEX_BIT,
-                                                                                            Prog->VsSource);
-                    if (Prog->Rect)
-                        Prog->Gs = ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
-                            VK_SHADER_STAGE_GEOMETRY_BIT, Prog->GsSource);
-                    const VkShaderModule Ps = Pixel.valid()
-                                                  ? Pixel.get()
-                                                  : ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
-                                                        VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource);
+                    Prog->Vs = LoadStage(VK_SHADER_STAGE_VERTEX_BIT, Prog->VsSource, Prog->VsKey);
+                    if (Prog->Rect) Prog->Gs = LoadStage(VK_SHADER_STAGE_GEOMETRY_BIT, Prog->GsSource, Prog->GsKey);
+                    Prog->Ps = Pixel.valid() ? Pixel.get()
+                                             : LoadStage(VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource, Prog->PsKey);
                     Prog->Valid =
-                        Prog->Vs && Ps && (!Prog->Rect || Prog->Gs) && LinkerDetail::CreateProgramLayouts(*Prog);
-                    if (!Prog->Valid) {
-                        Utils::TraceLog(
-                            Utils::LogLevel::Warning, "vkdbg", "LinkInvalid id=%u vs=%d ps=%d rect=%u gs=%d", Prog->Id,
-                            Prog->Vs != VK_NULL_HANDLE, Ps != VK_NULL_HANDLE, Prog->Rect, Prog->Gs != VK_NULL_HANDLE);
+                        Prog->Vs && Prog->Ps && (!Prog->Rect || Prog->Gs) && LinkerDetail::CreateProgramLayouts(*Prog);
+                    if (!Prog->Valid && !Prog->VsSource.empty()) {
+                        Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg",
+                                        "LinkInvalid id=%u vs=%d ps=%d rect=%u gs=%d", Prog->Id,
+                                        Prog->Vs != VK_NULL_HANDLE, Prog->Ps != VK_NULL_HANDLE, Prog->Rect,
+                                        Prog->Gs != VK_NULL_HANDLE);
                     }
                     return Prog->Valid;
                 },
@@ -177,28 +201,43 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
     uint64_t MemoKey = 0u;
     if (Program* FastHit =
             TryResolveProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, MemoKey)) {
-        return Finish(FastHit, "ensure_fast");
+        if (Program* Out = EnsureProgramCompiled(FastHit)) {
+            StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Out);
+            return Out;
+        }
+        if (!FastHit->VsSource.empty()) return Finish(FastHit, "ensure_fast");
     }
 
     const auto Keys = ComputeShaderKeys({Mem + Vs.Address, Vs.Size}, {Mem + Ps.Address, Ps.Size}, S.Regs, Attrs,
                                         S.CurVsAttribs, Rect, Points);
     if (Program* Hit = LookupProgramMru(Keys.ExactKey)) {
-        RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Hit);
-        return Finish(Hit, "ensure_exact");
+        if (Program* Out = EnsureProgramCompiled(Hit)) {
+            RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Out);
+            StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Out);
+            return Out;
+        }
+        if (!Hit->VsSource.empty()) return Finish(Hit, "ensure_exact");
     }
     if (Program* CachedCanon = FindCachedProgram(Keys.CanonKey)) {
-        if (Program* Hit = Finish(CachedCanon, "ensure_canon")) {
+        if (Program* Hit = EnsureProgramCompiled(CachedCanon)) {
             StoreCachedProgram(Keys.ExactKey, Hit);
             RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Hit);
+            StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Hit);
             return Hit;
         }
-        return nullptr;
+        if (!CachedCanon->VsSource.empty()) return Finish(CachedCanon, "ensure_canon");
     }
 
     std::string VsGlsl, PsGlsl;
     std::array<R700TranslationInfo, 2> Info{};
-    if (!LoadTranslation(Keys.ExactKey, VsGlsl, PsGlsl, Info) &&
-        !LoadTranslation(Keys.CanonKey, VsGlsl, PsGlsl, Info)) {
+    TranslationSpirvKeys SpirvKeys{};
+    Program* Prog = nullptr;
+    if (LoadTranslation(Keys.ExactKey, VsGlsl, PsGlsl, Info, &SpirvKeys) ||
+        LoadTranslation(Keys.CanonKey, VsGlsl, PsGlsl, Info, &SpirvKeys)) {
+        bool Reused = false;
+        Prog = LinkProgram(VsGlsl.c_str(), PsGlsl.c_str(), Info, Rect, Points, true, Reused, false, &SpirvKeys);
+    }
+    if (!Prog) {
         const std::span<const uint8_t> VsBytes{Mem + Vs.Address, Vs.Size};
         const std::span<const uint8_t> PsBytes{Mem + Ps.Address, Ps.Size};
         const std::span<const uint32_t> Regs{S.Regs.data(), S.Regs.size()};
@@ -221,15 +260,9 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
             return nullptr;
         }
         StoreTranslation(Keys.ExactKey, VsGlsl, PsGlsl, Info, Keys.CanonKey);
+        bool Reused = false;
+        Prog = LinkProgram(VsGlsl.c_str(), PsGlsl.c_str(), Info, Rect, Points, true, Reused, false);
     }
-    if (VsGlsl.empty() || PsGlsl.empty()) {
-        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail(
-            "empty_cached", Vs.Address, Ps.Address, uint32_t(VsGlsl.size()), uint32_t(PsGlsl.size()));
-        return nullptr;
-    }
-
-    bool Reused = false;
-    Program* Prog = LinkProgram(VsGlsl.c_str(), PsGlsl.c_str(), Info, Rect, Points, true, Reused, false);
     if (!Prog) {
         ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail("link_fail", Vs.Address, Ps.Address, Rect,
                                                                         Points);
@@ -245,6 +278,22 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
         return Out;
     }
     return Prog;
+}
+
+void EnsureProgramPixelGlsl(uint8_t* Mem, Program& Prog) {
+    {
+        std::lock_guard Lock(LinkerDetail::LinkerMutex());
+        if (!Prog.PsSource.empty()) return;
+    }
+    const auto Ps = ActiveShaderProgram(State(), Mem, true);
+    if (!Ps) return;
+    const auto& Regs = State().Regs;
+    const bool NegativeOneToOne = ::SplatPortEngine::Renderer::Vulkan::GetCaps().NegativeOneToOne;
+    auto Stage = ::SplatPortEngine::Renderer::Gx2::TranslateGx2PixelShader(
+        {Mem + Ps.Address, Ps.Size}, {Regs.data(), Regs.size()}, NegativeOneToOne);
+    if (!Stage.Ok || Stage.Source.empty()) return;
+    std::lock_guard Lock(LinkerDetail::LinkerMutex());
+    if (Prog.PsSource.empty()) Prog.PsSource = std::move(Stage.Source);
 }
 
 void ShutdownLinkerAndQueues() {

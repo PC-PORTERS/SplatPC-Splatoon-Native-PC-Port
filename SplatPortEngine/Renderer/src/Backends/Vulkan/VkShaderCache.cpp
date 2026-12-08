@@ -32,18 +32,21 @@ void SetShaderDeviceHooks(const ShaderDeviceHooks& Hooks) {
     Detail::DeviceHooks = Hooks;
 }
 
-VkShaderModule GetOrCreateShaderModule(VkShaderStageFlagBits Stage, const std::string& Source) {
-    const Detail::ShaderModuleKey Key = Detail::MakeModuleKey(Stage, Source);
+namespace Detail {
+
+VkShaderModule GetOrCreateShaderModuleImpl(const ShaderModuleKey& Key, VkShaderStageFlagBits Stage,
+                                           const std::string* Source) {
+    if (Key.Size == 0u || Key.Stage == 0u) return VK_NULL_HANDLE;
     std::shared_future<VkShaderModule> Existing;
     std::optional<std::promise<VkShaderModule>> Promise;
     {
-        std::lock_guard Lock(Detail::ModuleMutex);
-        const auto It = Detail::Modules.find(Key);
-        if (It != Detail::Modules.end()) {
+        std::lock_guard Lock(ModuleMutex);
+        const auto It = Modules.find(Key);
+        if (It != Modules.end()) {
             Existing = It->second;
         } else {
             Promise.emplace();
-            Detail::Modules.emplace(Key, Promise->get_future().share());
+            Modules.emplace(Key, Promise->get_future().share());
         }
     }
     if (Existing.valid()) return Existing.get();
@@ -51,14 +54,18 @@ VkShaderModule GetOrCreateShaderModule(VkShaderStageFlagBits Stage, const std::s
     VkShaderModule Module = VK_NULL_HANDLE;
     try {
         std::vector<uint32_t> Spirv;
-        std::string Log;
-        if (!Detail::CompileGlslCached(Stage, Source, Key, Spirv, &Log)) {
-            Utils::TraceLog(Utils::LogLevel::Error, "vk", "Shader compilation failed (stage %d): %s",
-                            static_cast<int>(Stage), Log.c_str());
-            Promise->set_value(VK_NULL_HANDLE);
-            return VK_NULL_HANDLE;
+        bool HaveSpirv = false;
+        if (Source != nullptr) {
+            std::string Log;
+            HaveSpirv = CompileGlslCached(Stage, *Source, Key, Spirv, &Log);
+            if (!HaveSpirv) {
+                Utils::TraceLog(Utils::LogLevel::Error, "vk", "Shader compilation failed (stage %d): %s",
+                                static_cast<int>(Stage), Log.c_str());
+            }
+        } else {
+            HaveSpirv = LoadCachedSpirv(Key, Spirv);
         }
-        const VkDevice Device = Detail::ActiveDevice();
+        const VkDevice Device = HaveSpirv ? ActiveDevice() : VK_NULL_HANDLE;
         if (Device == VK_NULL_HANDLE) {
             Promise->set_value(VK_NULL_HANDLE);
             return VK_NULL_HANDLE;
@@ -78,6 +85,17 @@ VkShaderModule GetOrCreateShaderModule(VkShaderStageFlagBits Stage, const std::s
         Promise->set_exception(std::current_exception());
         throw;
     }
+}
+
+} // namespace Detail
+
+VkShaderModule GetOrCreateShaderModule(VkShaderStageFlagBits Stage, const std::string& Source) {
+    const Detail::ShaderModuleKey Key = Detail::MakeModuleKey(Stage, Source);
+    return Detail::GetOrCreateShaderModuleImpl(Key, Stage, &Source);
+}
+
+VkShaderModule GetOrCreateShaderModuleByKey(const ShaderModuleKey& Key) {
+    return Detail::GetOrCreateShaderModuleImpl(Key, static_cast<VkShaderStageFlagBits>(Key.Stage), nullptr);
 }
 
 VkPipelineCache GetPipelineCache() {

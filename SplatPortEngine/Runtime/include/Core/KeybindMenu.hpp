@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Core/Settings.hpp"
-#include "SplatModApi.hpp"
 
 #include <array>
 #include <string>
@@ -30,7 +29,5 @@ bool AssignPadBinding(Settings::Values& Values, Settings::Action Target, int New
 
 void ResetKeyBindingsToDefaults(Settings::Values& Values);
 void ResetPadBindingsToDefaults(Settings::Values& Values);
-
-int DrawKeybindsTab(const SplatModUi* Ui, void*);
 
 } // namespace SplatPortEngine::Runtime::Detail

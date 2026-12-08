@@ -9,16 +9,7 @@
 
 namespace SplatPortEngine::Renderer::Vulkan::Detail {
 
-struct ShaderModuleKey {
-    uint64_t A{0};
-    uint64_t B{0};
-    uint64_t Size{0};
-    uint32_t Stage{0};
-
-    bool operator==(const ShaderModuleKey& Other) const {
-        return A == Other.A && B == Other.B && Size == Other.Size && Stage == Other.Stage;
-    }
-};
+using ShaderModuleKey = ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey;
 
 struct ShaderModuleKeyHash {
     size_t operator()(const ShaderModuleKey& Key) const noexcept {
@@ -32,6 +23,7 @@ extern std::atomic<uint64_t> CompileCount;
 extern std::atomic<uint64_t> DiskHitCount;
 
 ShaderModuleKey MakeModuleKey(VkShaderStageFlagBits Stage, const std::string& Source);
+bool LoadCachedSpirv(const ShaderModuleKey& Key, std::vector<uint32_t>& OutSpirv);
 bool CompileGlslCached(VkShaderStageFlagBits Stage, const std::string& Source, const ShaderModuleKey& Key,
                        std::vector<uint32_t>& OutSpirv, std::string* OutLog);
 

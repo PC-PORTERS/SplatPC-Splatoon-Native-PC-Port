@@ -1,10 +1,12 @@
 #include "Mods/ModHookState.hpp"
 #include "Mods/ModLoader.hpp"
+#include "Mods/ModNativeState.hpp"
 #include "Utils.hpp"
 
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #if defined(_WIN32)
@@ -16,19 +18,6 @@
 namespace SplatPortEngine::Runtime::Mods {
 namespace ModDetail {
 
-struct LoadedMod {
-    void* LibHandle{nullptr};
-    std::string Path;
-    std::string Id;
-    std::string Name;
-    std::string Version;
-    std::string Author;
-    SplatModEarlyInitFn EarlyInit{nullptr};
-    SplatModInitFn Init{nullptr};
-    SplatModShutdownFn Shutdown{nullptr};
-    bool Initialized{false};
-};
-
 std::mutex& ModMutex() {
     static std::mutex M;
     return M;
@@ -36,6 +25,10 @@ std::mutex& ModMutex() {
 std::vector<LoadedMod>& LoadedMods() {
     static std::vector<LoadedMod> V;
     return V;
+}
+std::unordered_set<std::string>& DisabledModIds() {
+    static std::unordered_set<std::string> S;
+    return S;
 }
 
 void* OpenLib(const std::filesystem::path& FilePath) {
@@ -90,8 +83,9 @@ bool TryLoadModLocked(const std::filesystem::path& FilePath, LoadedMod*& OutMod)
             return false;
         }
     }
+    const bool Enabled = (DisabledModIds().find(Info->id) == DisabledModIds().end());
     LoadedMods().push_back({Lib, FilePath.string(), Info->id, Info->name, Info->version ? Info->version : "",
-                            Info->author ? Info->author : "", EarlyFn, InitFn, ShutdownFn, false});
+                            Info->author ? Info->author : "", EarlyFn, InitFn, ShutdownFn, Enabled, false});
     OutMod = &LoadedMods().back();
     Utils::TraceLog(Utils::LogLevel::Info, "mods", "Loaded mod '%s' (%s %s)", OutMod->Name.c_str(), OutMod->Id.c_str(),
                     OutMod->Version.c_str());
@@ -104,9 +98,6 @@ void SetDispatchCpuForTest(CPUState* Cpu) {
     std::lock_guard Lock(ModDetail::HookMutex());
     ModDetail::DispatchCpuPtr() = Cpu;
 }
-void UnloadModsForTest() {
-    ShutdownMods();
-}
 bool HasMods() {
     std::lock_guard Lock(ModDetail::ModMutex());
     return !ModDetail::LoadedMods().empty();
@@ -114,7 +105,11 @@ bool HasMods() {
 std::vector<ModSummary> ListMods() {
     std::lock_guard Lock(ModDetail::ModMutex());
     std::vector<ModSummary> Out;
-    for (const auto& M : ModDetail::LoadedMods()) Out.push_back({M.Id, M.Name, M.Version, M.Author, M.Initialized});
+    Out.reserve(ModDetail::LoadedMods().size());
+    for (const auto& M : ModDetail::LoadedMods()) {
+        const std::string FileName = std::filesystem::path(M.Path).filename().string();
+        Out.push_back({M.Id, M.Name, M.Version, M.Author, FileName, M.Enabled, M.Initialized});
+    }
     return Out;
 }
 

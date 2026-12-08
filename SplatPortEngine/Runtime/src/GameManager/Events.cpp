@@ -116,7 +116,6 @@ void PollPlatformEvents() {
                 Settings::Set(Current);
             } else if (Event.key.scancode == SDL_SCANCODE_F4) {
                 Renderer::Ui::ToggleSettingsTab("Friends");
-                Renderer::Ui::SetMenuOpen(!Renderer::Ui::IsMenuOpen());
             } else if (Event.key.scancode == SDL_SCANCODE_F12) {
                 Renderer::Gx2::RequestPhoto();
             }
@@ -162,13 +161,22 @@ void PollPlatformEvents() {
         }
     }
 
+    if (Mods::ConsumeCloseMenuRequest()) Renderer::Ui::SetMenuOpen(false);
+    if (uint64_t ModPageHandle = 0; Mods::ConsumeOpenMenuPageRequest(&ModPageHandle)) {
+        Renderer::Ui::OpenModPage(ModPageHandle);
+    }
     if (Renderer::Ui::ConsumeQuitRequest() || Mods::ConsumeQuitRequest()) CloseRequested();
     if (Mods::ConsumeWindowTitleChanged()) UpdateWindowTitle();
     if (Mods::ConsumeRelativeMouseChanged()) SyncOverlayMouseMode();
 
     if (int ModeRequest = SPLATMOD_SCREEN_TV; Mods::ConsumeScreenModeRequest(&ModeRequest))
         ApplyScreenMode(ModeRequest);
-    if (Renderer::Ui::ConsumeMenuChanged() || Renderer::Ui::ConsumeStartupModalChanged()) SyncOverlayMouseMode();
+    static bool PrevQuitOpen = false;
+    const bool QuitOpen = Renderer::Ui::IsQuitConfirmationOpen();
+    if (Renderer::Ui::ConsumeMenuChanged() || Renderer::Ui::ConsumeStartupModalChanged() || QuitOpen != PrevQuitOpen) {
+        PrevQuitOpen = QuitOpen;
+        SyncOverlayMouseMode();
+    }
 
     Renderer::Ui::NoteFullscreenState(IsWindowFullscreen());
 }

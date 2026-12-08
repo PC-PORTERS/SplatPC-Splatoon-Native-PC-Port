@@ -40,18 +40,34 @@ void PrepareRenderPassTargetHazards(const FramebufferState& Fb, bool StreamoutOn
     size_t AttachCount = 0u;
     VkPipelineStageFlags2 DstStage = 0u;
     VkAccessFlags2 DstAccess = 0u;
+    bool AllCleared = true;
+    uint32_t BaseW = 0u;
+    uint32_t BaseH = 0u;
+    auto CheckAttachmentExtent = [&](const ::SplatPortEngine::Renderer::Vulkan::Image& Img) {
+        if (BaseW == 0u && BaseH == 0u) {
+            BaseW = Img.Desc.Width;
+            BaseH = Img.Desc.Height;
+        } else if (Img.Desc.Width != BaseW || Img.Desc.Height != BaseH) {
+            AllCleared = false;
+        }
+    };
     for (ColorTarget* T : Fb.Colors) {
         if (!T) continue;
         AttachImgs[AttachCount++] = &T->Img;
         DstStage |= VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         DstAccess |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        CheckAttachmentExtent(T->Img);
+        if (!T->PendingClear) AllCleared = false;
     }
     if (Fb.Depth) {
         AttachImgs[AttachCount++] = &Fb.Depth->Img;
         DstStage |= VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         DstAccess |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        CheckAttachmentExtent(Fb.Depth->Img);
+        if (!Fb.Depth->PendingDepthClear || (Fb.Depth->Stencil && !Fb.Depth->PendingStencilClear)) AllCleared = false;
     }
-    ::SplatPortEngine::Renderer::Vulkan::SyncImagesForWrite(AttachImgs.data(), AttachCount, DstStage, DstAccess);
+    ::SplatPortEngine::Renderer::Vulkan::SyncImagesForWrite(AttachImgs.data(), AttachCount, DstStage, DstAccess,
+                                                            AllCleared && AttachCount > 0u);
 }
 
 void RecordEndedRenderPassWrites(const FramebufferState& Fb, uint8_t ColorMask, bool DepthWritten, bool StreamoutOnly) {

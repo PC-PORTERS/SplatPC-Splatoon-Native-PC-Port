@@ -1,13 +1,19 @@
 #include "Runtime/Ui/ImGuiDetail.hpp"
 #include "Backends/Vulkan/Overlay.hpp"
+#include "Backends/Vulkan/VkImages.hpp"
+#include "Backends/Vulkan/VkSync.hpp"
 #include "Gx2/Perf.hpp"
 #include "HostBridge.hpp"
 #include "Utils.hpp"
 
+#include <SDL3/SDL_video.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_vulkan.h>
 
 #include <algorithm>
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
 
 namespace SplatPortEngine::Renderer::Ui {
 
@@ -18,6 +24,116 @@ void ClearImGuiMappedRanges();
 
 static void CheckVkResult(VkResult Res) {
     if (Res != VK_SUCCESS) Utils::TraceLog(Utils::LogLevel::Error, "imgui", "Vulkan error %d", static_cast<int>(Res));
+}
+
+struct ModTextureEntry {
+    Vulkan::Image Img{};
+    VkDescriptorSet Descriptor{VK_NULL_HANDLE};
+};
+
+static std::mutex& ModTextureMutex() {
+    static std::mutex M;
+    return M;
+}
+
+static std::unordered_map<uint64_t, ModTextureEntry>& ModTextures() {
+    static std::unordered_map<uint64_t, ModTextureEntry> Map;
+    return Map;
+}
+
+uint64_t CreateModRgbaTexture(const uint8_t* Rgba, uint32_t Width, uint32_t Height) {
+    auto& S = GetOverlayState();
+    if (!S.Ready || !Rgba || Width == 0u || Height == 0u || !Vulkan::IsDeviceReady()) return 0u;
+    {
+        std::lock_guard Lock(ModTextureMutex());
+        if (ModTextures().size() >= 64u) return 0u;
+    }
+
+    const VkDeviceSize Bytes = VkDeviceSize(Width) * VkDeviceSize(Height) * 4u;
+    Vulkan::ImageDesc Desc{};
+    Desc.Type = VK_IMAGE_TYPE_2D;
+    Desc.Format = VK_FORMAT_R8G8B8A8_UNORM;
+    Desc.Width = Width;
+    Desc.Height = Height;
+    Desc.Depth = 1u;
+    Desc.Levels = 1u;
+    Desc.Layers = 1u;
+    Desc.Usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+
+    ModTextureEntry Entry{};
+    if (!Vulkan::CreateImage(Entry.Img, Desc)) return 0u;
+
+    const Vulkan::UploadSpan Span = Vulkan::AllocateUpload(Bytes, 16u);
+    if (!Span.BufferHandle || !Span.Data) {
+        Vulkan::DestroyImage(Entry.Img);
+        return 0u;
+    }
+    std::memcpy(Span.Data, Rgba, static_cast<size_t>(Bytes));
+
+    VkCommandBuffer Cb = Vulkan::GetCommandBuffer();
+    VkBufferImageCopy Region{};
+    Region.bufferOffset = Span.Offset;
+    Region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+    Region.imageExtent = {Width, Height, 1u};
+    vkCmdCopyBufferToImage(Cb, Span.BufferHandle, Entry.Img.Handle, VK_IMAGE_LAYOUT_GENERAL, 1u, &Region);
+    Vulkan::NoteImageGpuWrite(Entry.Img);
+    Vulkan::BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+    Vulkan::ImageViewDesc VDesc{};
+    VDesc.Type = VK_IMAGE_VIEW_TYPE_2D;
+    VDesc.Format = VK_FORMAT_R8G8B8A8_UNORM;
+    VkImageView View = Vulkan::GetImageView(Entry.Img, VDesc);
+    if (View == VK_NULL_HANDLE) {
+        Vulkan::DestroyImage(Entry.Img);
+        return 0u;
+    }
+
+    Entry.Descriptor = ImGui_ImplVulkan_AddTexture(View, VK_IMAGE_LAYOUT_GENERAL);
+    if (Entry.Descriptor == VK_NULL_HANDLE) {
+        Vulkan::DestroyImage(Entry.Img);
+        return 0u;
+    }
+
+    const uint64_t Handle = reinterpret_cast<uint64_t>(Entry.Descriptor);
+    std::lock_guard Lock(ModTextureMutex());
+    ModTextures().emplace(Handle, std::move(Entry));
+    return Handle;
+}
+
+void DestroyModTexture(uint64_t TexId) {
+    if (!TexId) return;
+    ModTextureEntry Entry{};
+    {
+        std::lock_guard Lock(ModTextureMutex());
+        auto& Map = ModTextures();
+        const auto It = Map.find(TexId);
+        if (It == Map.end()) return;
+        Entry = std::move(It->second);
+        Map.erase(It);
+    }
+    VkDescriptorSet Ds = Entry.Descriptor;
+    if (Entry.Img) Vulkan::DestroyImage(Entry.Img);
+    if (Ds != VK_NULL_HANDLE) {
+        Vulkan::DeferCleanup([Ds]() {
+            if (GetOverlayState().Ready) ImGui_ImplVulkan_RemoveTexture(Ds);
+        });
+    }
+}
+
+void ClearModTextures() {
+    std::unordered_map<uint64_t, ModTextureEntry> Map;
+    {
+        std::lock_guard Lock(ModTextureMutex());
+        Map.swap(ModTextures());
+    }
+    for (auto& [Id, Entry] : Map) {
+        (void)Id;
+        if (Entry.Descriptor != VK_NULL_HANDLE && GetOverlayState().Ready) {
+            ImGui_ImplVulkan_RemoveTexture(Entry.Descriptor);
+        }
+        if (Entry.Img) Vulkan::DestroyImage(Entry.Img);
+    }
+    ++GetOverlayState().TextureEpoch;
 }
 
 } // namespace Detail
@@ -34,8 +150,10 @@ bool EnsureOverlayReady(SDL_Window* Window, VkInstance Instance, VkPhysicalDevic
     ImGuiIO& Io = ImGui::GetIO();
     Io.ConfigFlags |=
         ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_DockingEnable;
+    Io.ConfigNavCursorVisibleAlways = true;
     Io.IniFilename = nullptr;
     ImGui::StyleColorsDark();
+    Io.Fonts->AddFontDefault();
 
     if (!ImGui_ImplSDL3_InitForVulkan(Window)) {
         ImGui::DestroyContext();
@@ -55,7 +173,7 @@ bool EnsureOverlayReady(SDL_Window* Window, VkInstance Instance, VkPhysicalDevic
     Info.Device = Device;
     Info.QueueFamily = QueueFamily;
     Info.Queue = Queue;
-    Info.DescriptorPoolSize = 64u;
+    Info.DescriptorPoolSize = 128u;
     Info.MinImageCount = 2u;
     Info.ImageCount = std::max<uint32_t>(ImageCount, 2u);
     Info.UseDynamicRendering = true;
@@ -70,6 +188,7 @@ bool EnsureOverlayReady(SDL_Window* Window, VkInstance Instance, VkPhysicalDevic
         return false;
     }
     S.Format = uint32_t(Format);
+    S.SdlWindowId = SDL_GetWindowID(Window);
     S.Ready = true;
     return true;
 }
@@ -90,13 +209,43 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     const bool ShowPerf = IsPerfOverlayVisible();
     const bool ShowSimple = IsSimpleOverlayVisible();
     const bool ShowStartup = S.StartupModalOpen.load(std::memory_order_relaxed);
-    if (!ShowMenu && !ShowPerf && !ShowSimple && !ShowStartup && !S.QuitConfirmRequested.load()) return nullptr;
+    if (!ShowMenu && !ShowPerf && !ShowSimple && !ShowStartup && !S.QuitConfirmRequested.load()) {
+        if (S.PrevMenuOpen) {
+            Detail::ResetMenuSessionState(S);
+        } else {
+            S.MenuAnim = 0.0f;
+            S.ModPageDirectOpen.store(false, std::memory_order_release);
+        }
+        return nullptr;
+    }
 
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    // Keep the interface readable from 720p through 8K.
-    ImGui::GetIO().FontGlobalScale = std::clamp(float(Extent.height) / 1080.0f, 1.0f, 4.0f);
+    // Keep the default bitmap font crisp (1x up to 1080p, 2x at 1440p/4K, 4x at 8K) with no fractional distortion.
+    ImGui::GetIO().FontGlobalScale = Extent.height >= 2800u ? 4.0f : (Extent.height >= 1400u ? 2.0f : 1.0f);
+
+    if (ShowMenu != S.PrevMenuOpen) {
+        if (!ShowMenu) {
+            Detail::ResetMenuSessionState(S);
+        } else {
+            S.PrevMenuOpen = true;
+            S.DirectModPage = 0u;
+            S.ModPageDirectOpen.store(false, std::memory_order_release);
+            S.ModBackPressed.store(false, std::memory_order_release);
+            S.FocusDirectCanvas = false;
+            S.MenuAnim = 0.0f;
+        }
+    }
+    if (!ShowMenu) S.MenuAnim = 0.0f;
+    if (ShowMenu) {
+        if (const SplatModHookHandle ReqPage = S.RequestedModPage.exchange(0u, std::memory_order_acq_rel);
+            ReqPage != 0u) {
+            S.DirectModPage = ReqPage;
+            S.ModPageDirectOpen.store(true, std::memory_order_release);
+            S.FocusDirectCanvas = true;
+        }
+    }
     Detail::UpdateShaderActivity(S);
 
     if (ShowStartup)
@@ -164,14 +313,18 @@ bool RenderOverlayDrawDataInActivePass(ImDrawData* DrawData, VkCommandBuffer Cb)
 void ShutdownOverlay() {
     auto& S = Detail::GetOverlayState();
     if (!S.Ready) return;
+    Detail::ClearModTextures();
+    Detail::ResetMenuSessionState(S);
     ImGui_ImplVulkan_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
     Detail::ClearImGuiMappedRanges();
     S.Ready = false;
     S.Format = 0u;
+    S.SdlWindowId = 0u;
     S.FrameHistory.clear();
     S.MaxFps = 0.0f;
+    S.NavHover.clear();
 }
 
 } // namespace SplatPortEngine::Renderer::Ui

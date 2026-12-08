@@ -4,6 +4,7 @@
 #include "Core/MemoryAccess.hpp"
 #include "Core/OsCommon.hpp"
 #include "Mods/ModLoader.hpp"
+#include "Ui/ImGuiOverlay.hpp"
 
 #if defined(SPLATPORT_HAVE_SDL3)
 #include <SDL3/SDL.h>
@@ -130,6 +131,9 @@ static void KPADReadEx(CPUState* Cpu) {
     if (Mods::HasKpadProviders()) {
         SplatModProPad ModPad{};
         if (Mods::PollKpadProvider(Chan, &ModPad)) {
+            if (Renderer::Ui::IsMenuOpen() || Renderer::Ui::IsStartupModalActive()) {
+                ModPad = {};
+            }
             static uint32_t ModPrevHold[4]{};
             uint32_t DummyPrev = 0u;
             uint32_t& PrevHold = (Chan < 4u) ? ModPrevHold[Chan] : DummyPrev;
@@ -192,6 +196,10 @@ static void KPADReadEx(CPUState* Cpu) {
         ShapeStick(Rx, Ry);
 
         static uint32_t Player2PrevHold = 0u;
+        if (Renderer::Ui::IsMenuOpen() || Renderer::Ui::IsStartupModalActive()) {
+            ProHold = 0u;
+            Lx = Ly = Rx = Ry = 0.0f;
+        }
         WriteKpadProStatus(Cpu->mem, Buf, ProHold, Lx, Ly, Rx, Ry, Player2PrevHold);
         SetError(KpadOk);
         Ret(Cpu) = 1u;

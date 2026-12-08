@@ -81,13 +81,7 @@ bool AotCollector::SubmitProgram(std::span<const uint8_t> VsBc, std::span<const 
     }
 
     ++Stats.TranslatedPrograms;
-    AddSpirvStage(VK_SHADER_STAGE_VERTEX_BIT, VsGlsl);
-    AddSpirvStage(VK_SHADER_STAGE_FRAGMENT_BIT, PsGlsl);
-    if (Rect != 0u) {
-        AddSpirvStage(VK_SHADER_STAGE_GEOMETRY_BIT, Renderer::Gx2::BuildRectGeometryShader(VsGlsl.c_str(), Rect == 2u));
-    }
-
-    std::vector<uint8_t> Blob = SerializeTranslationBlob(0u, VsGlsl, PsGlsl, Info);
+    std::vector<uint8_t> Blob = BuildProgramBlob(VsGlsl, PsGlsl, Info, Rect);
     const uint32_t BodyId = InternBody(std::move(Blob));
     CanonToBody.emplace(Keys.CanonKey, BodyId);
     KeyToBody.try_emplace(Keys.CanonKey, BodyId);
@@ -97,18 +91,57 @@ bool AotCollector::SubmitProgram(std::span<const uint8_t> VsBc, std::span<const 
     return true;
 }
 
+std::vector<uint8_t> AotCollector::BuildProgramBlob(const std::string& VsGlsl, const std::string& PsGlsl,
+                                                    const std::array<Renderer::Gx2::R700TranslationInfo, 2>& Info,
+                                                    uint32_t Rect) {
+    if (Mode == AotCacheMode::SpirvOnly) {
+        std::array<Renderer::Gx2::SpirvStageKey, 3> SpirvKeys{};
+        auto AddStageKey = [&](size_t Slot, VkShaderStageFlagBits Stage, const std::string& Glsl) {
+            AddSpirvStage(Stage, Glsl);
+            const auto K = Renderer::Vulkan::ComputeShaderModuleKey(Stage, Glsl);
+            SpirvKeys[Slot] = Renderer::Gx2::SpirvStageKey{K.A, K.B, K.Size, K.Stage};
+        };
+        AddStageKey(0u, VK_SHADER_STAGE_VERTEX_BIT, VsGlsl);
+        AddStageKey(1u, VK_SHADER_STAGE_FRAGMENT_BIT, PsGlsl);
+        if (Rect != 0u) {
+            AddStageKey(2u, VK_SHADER_STAGE_GEOMETRY_BIT,
+                        Renderer::Gx2::BuildRectGeometryShader(VsGlsl.c_str(), Rect == 2u));
+        }
+        return Renderer::Gx2::SerializeTranslationBlobSpirvOnly(0u, SpirvKeys, Info);
+    }
+    if (Mode == AotCacheMode::Both) {
+        AddSpirvStage(VK_SHADER_STAGE_VERTEX_BIT, VsGlsl);
+        AddSpirvStage(VK_SHADER_STAGE_FRAGMENT_BIT, PsGlsl);
+        if (Rect != 0u) {
+            AddSpirvStage(VK_SHADER_STAGE_GEOMETRY_BIT,
+                          Renderer::Gx2::BuildRectGeometryShader(VsGlsl.c_str(), Rect == 2u));
+        }
+    }
+    return Renderer::Gx2::SerializeTranslationBlobGlsl(0u, VsGlsl, PsGlsl, Info);
+}
+
 void AotCollector::ImportExistingV2Blob(uint64_t Key, std::span<const uint8_t> Blob, uint32_t Rect, uint32_t Points,
                                         bool RecordWarm) {
-    std::string Vs, Ps;
-    std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
+    Renderer::Gx2::TranslationBlobData Parsed;
     const bool Preloaded = Blob.size() >= 16u && std::memcmp(Blob.data() + 8u, "\0\0\0\0\0\0\0\0", 8u) == 0;
-    if (!ParseTranslationBlob(Blob, Key, Preloaded, Vs, Ps, Info)) return;
-    AddSpirvStage(VK_SHADER_STAGE_VERTEX_BIT, Vs);
-    AddSpirvStage(VK_SHADER_STAGE_FRAGMENT_BIT, Ps);
-    (void)Rect;
+    if (!Renderer::Gx2::ParseTranslationBlob(Blob, Key, Preloaded, Parsed)) return;
 
-    std::vector<uint8_t> Zeroed(Blob.begin(), Blob.end());
-    if (Zeroed.size() >= 16u) std::memset(Zeroed.data() + 8u, 0, 8u);
+    std::vector<uint8_t> Zeroed;
+    if (Parsed.IsSpirvOnly()) {
+        if (Mode != AotCacheMode::SpirvOnly) return;
+        if (!Parsed.SpirvKeys[0].IsValid() || !Parsed.SpirvKeys[1].IsValid()) return;
+        if (Rect != 0u && !Parsed.SpirvKeys[2].IsValid()) return;
+        for (const auto& Sk : Parsed.SpirvKeys) {
+            if (!Sk.IsValid()) continue;
+            const Renderer::Vulkan::ShaderModuleKey VkKey{Sk.A, Sk.B, Sk.Size, Sk.Stage};
+            if (!Renderer::Vulkan::HasCachedSpirvOnDisk(VkKey)) return;
+        }
+        Zeroed.assign(Blob.begin(), Blob.end());
+        if (Zeroed.size() >= 16u) std::memset(Zeroed.data() + 8u, 0, 8u);
+    } else {
+        Zeroed = BuildProgramBlob(Parsed.VsGlsl, Parsed.PsGlsl, Parsed.Info, Rect);
+    }
+
     const uint32_t BodyId = InternBody(std::move(Zeroed));
     if (KeyToBody.try_emplace(Key, BodyId).second) ++Stats.MigratedV2;
     if (RecordWarm) {
@@ -118,12 +151,12 @@ void AotCollector::ImportExistingV2Blob(uint64_t Key, std::span<const uint8_t> B
 }
 
 void AotCollector::ImportV1GlslForSpirv(std::span<const uint8_t> Blob) {
-    std::string Vs, Ps;
-    std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
+    if (Mode == AotCacheMode::GlslOnly) return;
+    Renderer::Gx2::TranslationBlobData Parsed;
     const bool Preloaded = Blob.size() >= 16u && std::memcmp(Blob.data() + 8u, "\0\0\0\0\0\0\0\0", 8u) == 0;
-    if (!ParseTranslationBlob(Blob, 0u, Preloaded, Vs, Ps, Info)) return;
-    AddSpirvStage(VK_SHADER_STAGE_VERTEX_BIT, Vs);
-    AddSpirvStage(VK_SHADER_STAGE_FRAGMENT_BIT, Ps);
+    if (!Renderer::Gx2::ParseTranslationBlob(Blob, 0u, Preloaded, Parsed) || Parsed.IsSpirvOnly()) return;
+    AddSpirvStage(VK_SHADER_STAGE_VERTEX_BIT, Parsed.VsGlsl);
+    AddSpirvStage(VK_SHADER_STAGE_FRAGMENT_BIT, Parsed.PsGlsl);
 }
 
 void AotCollector::AddMask(uint64_t Base, const ExactReads& Reads) {

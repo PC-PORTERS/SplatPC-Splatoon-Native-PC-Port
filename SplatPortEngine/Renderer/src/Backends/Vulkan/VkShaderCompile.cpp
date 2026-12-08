@@ -84,6 +84,14 @@ void StoreSpirvToDisk(const std::string& Path, size_t SourceSize, const std::vec
     if (!Written || !Closed || Error) std::filesystem::remove(TempPath, Error);
 }
 
+bool LoadCachedSpirv(const ShaderModuleKey& Key, std::vector<uint32_t>& OutSpirv) {
+    if (GlobalCacheDir.empty() || Key.Size == 0u || Key.Stage == 0u) return false;
+    const std::string Path = SpirvDiskPath(Key);
+    if (!LoadSpirvFromDisk(Path, Key.Size, OutSpirv)) return false;
+    ++DiskHitCount;
+    return true;
+}
+
 bool CompileGlslCached(VkShaderStageFlagBits Stage, const std::string& Source, const ShaderModuleKey& Key,
                        std::vector<uint32_t>& OutSpirv, std::string* OutLog) {
     const std::string Path = GlobalCacheDir.empty() ? std::string() : SpirvDiskPath(Key);
@@ -104,6 +112,16 @@ bool CompileGlslCached(VkShaderStageFlagBits Stage, const std::string& Source, c
 }
 
 } // namespace Detail
+
+ShaderModuleKey ComputeShaderModuleKey(VkShaderStageFlagBits Stage, const std::string& Source) {
+    return Detail::MakeModuleKey(Stage, Source);
+}
+
+bool HasCachedSpirvOnDisk(const ShaderModuleKey& Key) {
+    if (Detail::GlobalCacheDir.empty() || Key.Size == 0u || Key.Stage == 0u) return false;
+    std::error_code Error;
+    return std::filesystem::is_regular_file(Detail::SpirvDiskPath(Key), Error) && !Error;
+}
 
 void SetShaderCacheDir(const std::string& Directory) {
     Detail::GlobalCacheDir = Directory;

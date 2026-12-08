@@ -179,7 +179,7 @@ void Invalidate(uint32_t Mode, uint32_t Addr, uint32_t Size) {
         Internal::InvalidateVertexCache(Addr, Size);
         Internal::InvalidateIndexCache(Addr, Size);
     }
-    if (Mode & 0x40u) Internal::InvalidateGpuStreamoutRange(Addr, Size);
+    if ((Mode & 0x40u) || ((Mode & 0x07u) != 0u && !(Mode & 0x80u))) Internal::InvalidateGpuStreamoutRange(Addr, Size);
     if (Mode & (0x04u | 0x40u | 0x80u)) Internal::InvalidateUniformCache(Addr, Size);
     if (Mode & (0x08u | 0x40u)) Internal::InvalidateShaderCache(Addr, Size);
 }

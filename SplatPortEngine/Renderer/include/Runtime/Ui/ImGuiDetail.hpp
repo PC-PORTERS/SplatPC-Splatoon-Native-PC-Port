@@ -9,6 +9,7 @@
 #include <chrono>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace SplatPortEngine::Renderer::Ui::Detail {
@@ -67,27 +68,45 @@ struct OverlayState {
     std::mutex ExtensionsMutex;
     std::atomic<uint64_t> NextHandle{1};
     std::vector<ExtensionPage> ModPages;
-    std::vector<ExtensionPage> SettingsTabs;
     SplatModMenuPageCallback StartupModalDraw{nullptr};
     void* StartupModalUser{nullptr};
     std::string GameDisplayTitle{"Splatoon"};
 
     std::string RequestedTabTitle;
     std::string ToggledTabTitle;
+    std::atomic<SplatModHookHandle> RequestedModPage{0};
     bool PrevMenuOpen{false};
-    int ActiveTab{-1};
-    int PrevActiveTab{-1};
-    SplatModHookHandle ActiveModPage{0};
-    bool ShowModsView{false};
+    SplatModHookHandle DirectModPage{0};
+    std::atomic<bool> ModPageDirectOpen{false};
+    std::atomic<bool> ModBackPressed{false};
+    bool FocusDirectCanvas{false};
+    uint64_t TextureEpoch{1u};
+    float MenuAnim{0.0f};
+    std::unordered_map<ImGuiID, float> NavHover;
+    uint32_t SdlWindowId{0u};
+};
+
+// Applies cohesive spacing, border sizes, and corner rounding for pause menus and modals.
+struct ScopedPauseStyle {
+    ScopedPauseStyle();
+    ~ScopedPauseStyle();
+    ScopedPauseStyle(const ScopedPauseStyle&) = delete;
+    ScopedPauseStyle& operator=(const ScopedPauseStyle&) = delete;
 };
 
 OverlayState& GetOverlayState();
 const SplatModUi& GetModUiAdapter();
 
+uint64_t CreateModRgbaTexture(const uint8_t* Rgba, uint32_t Width, uint32_t Height);
+void DestroyModTexture(uint64_t TexId);
+void ClearModTextures();
+
 void UpdateShaderActivity(OverlayState& S);
 void RecordFrameInterval(OverlayState& S);
 void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t Height);
 void BuildSimpleFpsOverlay(OverlayState& S);
+void ResetMenuSessionState(OverlayState& S);
+void DrawDirectModPageWindow(OverlayState& S, const std::vector<ExtensionPage>& ModPages);
 void BuildSettingsMenuWindow(OverlayState& S);
 void BuildQuitConfirmationPopup(OverlayState& S);
 void BuildStartupModalWindow(OverlayState& S);

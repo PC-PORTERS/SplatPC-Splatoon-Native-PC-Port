@@ -2,6 +2,7 @@
 #include "Backends/Vulkan/Gx2/VkTextureViewFormat.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -159,8 +160,10 @@ TexObject* EnsureShadowDepthCopy(TexObject& Source) {
             }
             EndRendering();
             VkCommandBuffer Cb = Vk::GetCommandBuffer();
-            Vk::BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                                  VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            Vk::SyncImageForRead(const_cast<Vk::Image&>(Src), VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                 VK_ACCESS_2_TRANSFER_READ_BIT);
+            Vk::SyncImageForWrite(Entry.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                  true);
             std::vector<VkBufferImageCopy> Regions;
             VkDeviceSize Off = 0;
             for (uint32_t L = 0; L < Src.Desc.Levels; ++L) {
@@ -177,7 +180,7 @@ TexObject* EnsureShadowDepthCopy(TexObject& Source) {
             for (auto& R : Regions) R.imageSubresource.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
             vkCmdCopyBufferToImage(Cb, Entry.Staging.Handle, Entry.Img.Handle, VK_IMAGE_LAYOUT_GENERAL,
                                    uint32_t(Regions.size()), Regions.data());
-            Vk::NoteImageGpuWrite(Entry.Img);
+            Vk::NoteImageTransferWrite(Entry.Img);
         }
         Entry.SourceGeneration = Src.ContentGeneration;
     }
@@ -189,18 +192,17 @@ VkImageView TextureObjectView(TexObject& Tex, uint32_t Dim, bool IntegerSampler,
     const uint8_t Flags = static_cast<uint8_t>((Dim & 7u) | (IntegerSampler ? 8u : 0u) | (SintSampler ? 16u : 0u) |
                                                (Tex.Integer ? 32u : 0u) | (Tex.Depth ? 64u : 0u));
     const uint64_t ImgSerial = Tex.ImagePtr->ImageSerial;
-    if (Tex.CachedView && ImgSerial && Tex.CachedImageSerial == ImgSerial && Tex.CachedViewFlags == Flags &&
+    if (ImgSerial && Tex.CachedView && Tex.CachedImageSerial == ImgSerial && Tex.CachedViewFlags == Flags &&
         Tex.CachedGx2Format == Tex.Gx2Format && Tex.CachedViewFormat == Tex.ViewFormat &&
         Tex.CachedSwizzle == Tex.Swizzle && Tex.CachedBaseLevel == Tex.Params.BaseLevel &&
         Tex.CachedMaxLevel == Tex.Params.MaxLevel && Tex.CachedLevels == Tex.Levels && Tex.CachedLayers == Tex.Layers) {
         return Tex.CachedView;
     }
     ::SplatPortEngine::Renderer::Vulkan::ImageViewDesc V{};
-    V.Type = (Dim == 1u)   ? VK_IMAGE_VIEW_TYPE_1D
-             : (Dim == 3u) ? VK_IMAGE_VIEW_TYPE_2D_ARRAY
-             : (Dim == 4u) ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY
-             : (Dim == 5u) ? VK_IMAGE_VIEW_TYPE_3D
-                           : VK_IMAGE_VIEW_TYPE_2D;
+    constexpr VkImageViewType Types[] = {VK_IMAGE_VIEW_TYPE_2D,         VK_IMAGE_VIEW_TYPE_1D,
+                                         VK_IMAGE_VIEW_TYPE_2D,         VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+                                         VK_IMAGE_VIEW_TYPE_CUBE_ARRAY, VK_IMAGE_VIEW_TYPE_3D};
+    V.Type = Dim < 6u ? Types[Dim] : VK_IMAGE_VIEW_TYPE_2D;
     V.Format = (IntegerSampler && !Tex.Integer) ? TexViewDetail::IntegerViewFormat(Tex.ViewFormat, SintSampler)
                                                 : Tex.ViewFormat;
     if (IntegerSampler && Tex.Integer)
@@ -215,14 +217,13 @@ VkImageView TextureObjectView(TexObject& Tex, uint32_t Dim, bool IntegerSampler,
     V.Layers = (V.Type == VK_IMAGE_VIEW_TYPE_2D || V.Type == VK_IMAGE_VIEW_TYPE_1D || V.Type == VK_IMAGE_VIEW_TYPE_3D)
                    ? 1u
                    : std::max(1u, Tex.Layers);
-    V.Swizzle = {TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 16) & 7u)),
-                 TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 19) & 7u)),
-                 TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 22) & 7u)),
-                 TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> 25) & 7u))};
+    auto Swz = [&](uint32_t Shift) {
+        return TexViewDetail::SwizzleComponent(AdjustTextureCompSel(Tex.Gx2Format, (Tex.Swizzle >> Shift) & 7u));
+    };
+    V.Swizzle = {Swz(16u), Swz(19u), Swz(22u), Swz(25u)};
     Vk::DebugDiag::NoteFirstFormat("TexView", Tex.Gx2Format, uint32_t(V.Format), Tex.Swizzle, Tex.ImagePtr->Desc.Width,
                                    Tex.ImagePtr->Desc.Height);
-    const VkImageView View = Vk::GetImageView(*Tex.ImagePtr, V);
-    Tex.CachedView = View;
+    Tex.CachedView = Vk::GetImageView(*Tex.ImagePtr, V);
     Tex.CachedImageSerial = ImgSerial;
     Tex.CachedGx2Format = Tex.Gx2Format;
     Tex.CachedViewFormat = Tex.ViewFormat;
@@ -232,7 +233,7 @@ VkImageView TextureObjectView(TexObject& Tex, uint32_t Dim, bool IntegerSampler,
     Tex.CachedLevels = Tex.Levels;
     Tex.CachedLayers = Tex.Layers;
     Tex.CachedViewFlags = Flags;
-    return View;
+    return Tex.CachedView;
 }
 
 void ShutdownTexViewsAndSamplers() {

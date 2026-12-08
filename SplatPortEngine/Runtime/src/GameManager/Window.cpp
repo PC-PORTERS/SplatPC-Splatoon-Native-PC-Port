@@ -56,11 +56,22 @@ bool ImGuiWantsCursor() {
 
 void SyncOverlayMouseMode() {
     if (!Detail::Window) return;
-    if (CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Tv || Mods::IsRelativeMouseInGamepad()) {
-        SDL_SetWindowRelativeMouseMode(Detail::Window, !ImGuiWantsCursor());
-    } else {
+    static bool PrevRelative = false;
+    const bool AllowRelative =
+        CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Tv || Mods::IsRelativeMouseInGamepad();
+    const bool WantRelative = AllowRelative && !ImGuiWantsCursor();
+    if (!WantRelative) {
         SDL_SetWindowRelativeMouseMode(Detail::Window, false);
+        SDL_ShowCursor();
+    } else if (!PrevRelative) {
+        SDL_HideCursor();
+        SDL_SetWindowRelativeMouseMode(Detail::Window, true);
+        float DrainX = 0.0f;
+        float DrainY = 0.0f;
+        SDL_GetRelativeMouseState(&DrainX, &DrainY);
+        SDL_FlushEvent(SDL_EVENT_MOUSE_MOTION);
     }
+    PrevRelative = WantRelative;
 }
 
 void UpdateWindowTitle() {
@@ -149,7 +160,10 @@ bool OpenPlatformWindow() {
     SDL_PumpEvents();
     SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
     SDL_SetWindowRelativeMouseMode(Detail::Window, !ImGuiWantsCursor());
-    if (ImGuiWantsCursor()) SDL_ShowCursor();
+    if (ImGuiWantsCursor())
+        SDL_ShowCursor();
+    else
+        SDL_HideCursor();
     SDL_PumpEvents();
     SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
 

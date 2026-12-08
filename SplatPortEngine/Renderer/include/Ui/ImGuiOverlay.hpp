@@ -11,6 +11,7 @@ namespace SplatPortEngine::Renderer::Ui {
 
 void ProcessSdlEvent(const SDL_Event& Event);
 bool HandleMenuSdlEvent(const SDL_Event& Event);
+void FeedReplayVpadButtons(uint32_t Buttons);
 
 void SetInputCaptureActive(bool Active);
 bool IsInputCaptureActive();
@@ -47,6 +48,7 @@ SplatModHookHandle RegisterSettingsTab(const char* Title, SplatModMenuPageCallba
 bool UnregisterSettingsTab(SplatModHookHandle Handle);
 void OpenSettingsTab(const char* Title);
 void ToggleSettingsTab(const char* Title);
+void OpenModPage(SplatModHookHandle PageHandle);
 
 void SetStartupModal(SplatModMenuPageCallback Draw, void* User, bool Active);
 bool IsStartupModalActive();

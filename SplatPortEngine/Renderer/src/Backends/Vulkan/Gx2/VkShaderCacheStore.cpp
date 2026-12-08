@@ -1,4 +1,5 @@
 #include "Gx2/RenderApi.hpp"
+#include "Gx2/TranslationBlob.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkShader.hpp"
@@ -18,8 +19,6 @@
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 namespace ShaderStoreDetail {
-constexpr uint32_t TranslationMagic = 0x4C544252u;
-constexpr uint32_t TranslationVersion = 4u;
 
 // Translations cached before the decompiler fixes: an undeclared cube map index or a vertex output declared twice.
 static bool TranslationPredatesFixes(const std::string& Text) {
@@ -105,8 +104,9 @@ std::string TranslationCacheDir() {
     return CachedDir;
 }
 
-bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs,
-                     std::array<R700TranslationInfo, 2>& OutInfo) {
+bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs, std::array<R700TranslationInfo, 2>& OutInfo,
+                     TranslationSpirvKeys* OutSpirvKeys) {
+    if (OutSpirvKeys) *OutSpirvKeys = {};
     const std::string Dir = TranslationCacheDir();
     if (Dir.empty()) return false;
     std::FILE* F = std::fopen(ShaderStoreDetail::CacheFilePath(Dir, Key).c_str(), "rb");
@@ -127,70 +127,34 @@ bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs,
     std::fclose(F);
     if (!ReadOk) return false;
 
-    size_t Pos = 0;
-    bool Ok = true;
-    auto Read = [&](void* Dst, size_t Size) {
-        if (!Ok || !Size) return;
-        if (Pos + Size > Bytes.size()) {
-            Ok = false;
-            return;
-        }
-        std::memcpy(Dst, Bytes.data() + Pos, Size);
-        Pos += Size;
-    };
-    auto ReadU32 = [&] {
-        uint32_t V = 0;
-        Read(&V, 4);
-        return V;
-    };
-    auto ReadStr = [&](std::string& Out) {
-        const uint32_t Len = ReadU32();
-        if (!Ok || Len > (64u << 20)) {
-            Ok = false;
-            return;
-        }
-        Out.resize(Len);
-        Read(Out.data(), Len);
-    };
+    ::SplatPortEngine::Renderer::Gx2::TranslationBlobData Blob;
+    if (!::SplatPortEngine::Renderer::Gx2::ParseTranslationBlob(Bytes, Key, false, Blob)) return false;
 
-    if (ReadU32() != ShaderStoreDetail::TranslationMagic || ReadU32() != ShaderStoreDetail::TranslationVersion) {
+    if (Blob.IsSpirvOnly()) {
+        if (!Blob.SpirvKeys[0].IsValid() || !Blob.SpirvKeys[1].IsValid()) return false;
+        OutVs.clear();
+        OutPs.clear();
+        OutInfo = std::move(Blob.Info);
+        if (OutSpirvKeys) {
+            auto ToVkKey = [](const ::SplatPortEngine::Renderer::Gx2::SpirvStageKey& S) {
+                return ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey{S.A, S.B, S.Size, S.Stage};
+            };
+            OutSpirvKeys->Valid = true;
+            OutSpirvKeys->Vs = ToVkKey(Blob.SpirvKeys[0]);
+            OutSpirvKeys->Ps = ToVkKey(Blob.SpirvKeys[1]);
+            OutSpirvKeys->Gs = ToVkKey(Blob.SpirvKeys[2]);
+        }
+        return true;
+    }
+
+    if (ShaderStoreDetail::TranslationPredatesFixes(Blob.VsGlsl) ||
+        ShaderStoreDetail::TranslationPredatesFixes(Blob.PsGlsl)) {
         return false;
     }
-    uint64_t StoredKey = 0;
-    Read(&StoredKey, 8);
-    if (!Ok || StoredKey != Key) return false;
-
-    ReadStr(OutVs);
-    ReadStr(OutPs);
-    for (auto& Stage : OutInfo) {
-        if (!Ok) break;
-        const uint32_t Remapped = ReadU32();
-        if (Remapped > 65536u) {
-            Ok = false;
-            break;
-        }
-        Stage.Remapped.resize(Remapped);
-        Read(Stage.Remapped.data(), Remapped * sizeof(R700UniformEntry));
-        Read(Stage.AttributeLocations.data(), sizeof(Stage.AttributeLocations));
-        Read(Stage.BufferBindings.data(), sizeof(Stage.BufferBindings));
-        Stage.UniformMode = ReadU32();
-        Stage.RegisterCount = ReadU32();
-        Read(Stage.TextureCompare.data(), sizeof(Stage.TextureCompare));
-        Stage.StreamoutMask = ReadU32();
-        Read(Stage.StreamoutStrides.data(), sizeof(Stage.StreamoutStrides));
-        for (auto& Words : Stage.StreamoutWrittenWords) {
-            const uint32_t N = ReadU32();
-            if (N > (1u << 20)) {
-                Ok = false;
-                break;
-            }
-            Words.resize(N);
-            Read(Words.data(), N);
-        }
-        Read(&Stage.Vk, sizeof(Stage.Vk));
-    }
-    return Ok && ReadU32() == ShaderStoreDetail::TranslationMagic &&
-           !ShaderStoreDetail::TranslationPredatesFixes(OutVs) && !ShaderStoreDetail::TranslationPredatesFixes(OutPs);
+    OutVs = std::move(Blob.VsGlsl);
+    OutPs = std::move(Blob.PsGlsl);
+    OutInfo = std::move(Blob.Info);
+    return true;
 }
 
 void StoreTranslation(uint64_t Key, const std::string& Vs, const std::string& Ps,
@@ -200,40 +164,7 @@ void StoreTranslation(uint64_t Key, const std::string& Vs, const std::string& Ps
     const std::string Dir = TranslationCacheDir();
     if (Dir.empty()) return;
 
-    std::vector<uint8_t> Out;
-    Out.reserve(Vs.size() + Ps.size() + Info.size() * 512u + 64u);
-    auto Write = [&](const void* Src, size_t Size) {
-        const auto* Ptr = static_cast<const uint8_t*>(Src);
-        Out.insert(Out.end(), Ptr, Ptr + Size);
-    };
-    auto WriteU32 = [&](uint32_t V) { Write(&V, 4); };
-    auto WriteStr = [&](const std::string& S) {
-        WriteU32(uint32_t(S.size()));
-        Write(S.data(), S.size());
-    };
-
-    WriteU32(ShaderStoreDetail::TranslationMagic);
-    WriteU32(ShaderStoreDetail::TranslationVersion);
-    Write(&Key, 8);
-    WriteStr(Vs);
-    WriteStr(Ps);
-    for (const auto& Stage : Info) {
-        WriteU32(uint32_t(Stage.Remapped.size()));
-        Write(Stage.Remapped.data(), Stage.Remapped.size() * sizeof(R700UniformEntry));
-        Write(Stage.AttributeLocations.data(), sizeof(Stage.AttributeLocations));
-        Write(Stage.BufferBindings.data(), sizeof(Stage.BufferBindings));
-        WriteU32(Stage.UniformMode);
-        WriteU32(Stage.RegisterCount);
-        Write(Stage.TextureCompare.data(), sizeof(Stage.TextureCompare));
-        WriteU32(Stage.StreamoutMask);
-        Write(Stage.StreamoutStrides.data(), sizeof(Stage.StreamoutStrides));
-        for (const auto& Words : Stage.StreamoutWrittenWords) {
-            WriteU32(uint32_t(Words.size()));
-            Write(Words.data(), Words.size());
-        }
-        Write(&Stage.Vk, sizeof(Stage.Vk));
-    }
-    WriteU32(ShaderStoreDetail::TranslationMagic);
+    std::vector<uint8_t> Out = ::SplatPortEngine::Renderer::Gx2::SerializeTranslationBlobGlsl(Key, Vs, Ps, Info);
 
     std::lock_guard Lock(ShaderStoreDetail::WriterMutex);
     ShaderStoreDetail::EnsureWriterThread();

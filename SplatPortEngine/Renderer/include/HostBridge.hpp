@@ -1,8 +1,21 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace SplatPortEngine::Renderer {
+
+struct HostModEntry {
+    std::string Id;
+    std::string Name;
+    std::string Version;
+    std::string Author;
+    std::string FileName;
+    bool Enabled{true};
+    bool Initialized{false};
+};
 
 // Callbacks supplied by Runtime so Renderer stays decoupled from OS, audio, and mod hosting.
 struct HostCallbacks {
@@ -17,6 +30,10 @@ struct HostCallbacks {
     bool (*DispatchModSdlEventHooks)(const void* SdlEvent, void* User){nullptr};
     bool (*QueryModCapture)(uint32_t* OutView, uint32_t* OutWidth, uint32_t* OutHeight, void* User){nullptr};
     void (*SubmitModCapture)(const uint8_t* Rgba, uint32_t Width, uint32_t Height, void* User){nullptr};
+    void (*ListMods)(std::vector<HostModEntry>& OutMods, void* User){nullptr};
+    bool (*SetModEnabled)(const char* ModId, bool Enabled, std::string* OutError, void* User){nullptr};
+    bool (*DeleteMod)(const char* ModId, std::string* OutError, void* User){nullptr};
+    size_t (*RescanMods)(void* User){nullptr};
 
     bool (*IsDualViewActive)(void* User){nullptr};
     int (*CurrentScreenMode)(void* User){nullptr};

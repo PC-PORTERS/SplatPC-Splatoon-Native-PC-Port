@@ -232,10 +232,11 @@ static void LinkProgramList(std::vector<WarmDetail::WarmProgRec> Programs, std::
                 const auto& P = Programs[I];
                 std::string Vs, Ps;
                 std::array<R700TranslationInfo, 2> Info{};
-                if (LoadTranslation(P.Key, Vs, Ps, Info) && !FindCachedProgram(P.Key)) {
+                TranslationSpirvKeys SpirvKeys{};
+                if (LoadTranslation(P.Key, Vs, Ps, Info, &SpirvKeys) && !FindCachedProgram(P.Key)) {
                     bool Reused = false;
-                    if (Program* Prog =
-                            LinkProgram(Vs.c_str(), Ps.c_str(), Info, P.Rect, P.Points, false, Reused, true)) {
+                    if (Program* Prog = LinkProgram(Vs.c_str(), Ps.c_str(), Info, P.Rect, P.Points, false, Reused, true,
+                                                    &SpirvKeys)) {
                         if (!Prog->WarmKey) Prog->WarmKey = P.Key;
                         StoreCachedProgram(P.Key, Prog);
                     }

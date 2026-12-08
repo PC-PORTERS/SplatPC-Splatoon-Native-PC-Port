@@ -303,4 +303,154 @@ TEST_CASE("Graphics and camera QoL settings normalize and round-trip through set
     REQUIRE(Reloaded.DisableAutoPitch);
 }
 
+TEST_CASE("Mod live enable/disable, persistence, delete, rescan, and menu requests", "[runtime][mods][lifecycle]") {
+    namespace fs = std::filesystem;
+    using namespace Runtime;
+
+    std::vector<uint8_t> Mem(0x20000u, 0u);
+    std::vector<HostFunc> Table(DispatchEntries, nullptr);
+    CPUState Cpu{};
+    Cpu.mem = Mem.data();
+    Cpu.dispatch_table = Table.data();
+    Cpu.dispatch_size = static_cast<uint32_t>(Table.size());
+    Cpu.guest_memory_size = Mem.size();
+
+    Mods::UnloadModsForTest();
+    RegisterFunc(&Cpu, 0x02000100u, &TestBaseGuestFn);
+    Mods::SetDispatchCpuForTest(&Cpu);
+
+    const fs::path SrcPath(SPLATPORT_TEST_MOD_PATH);
+    const fs::path TmpDir = fs::temp_directory_path() / "splatport_mod_lifecycle_test";
+    std::error_code Ec;
+    fs::remove_all(TmpDir, Ec);
+    fs::create_directories(TmpDir, Ec);
+    const fs::path InstalledPath = TmpDir / SrcPath.filename();
+    REQUIRE(fs::copy_file(SrcPath, InstalledPath, fs::copy_options::overwrite_existing));
+
+    const std::string TmpDirStr = TmpDir.string();
+    Mods::SetModsDirForTest(TmpDirStr.c_str());
+
+    const char* ArgvExit[] = {"test", "--test-mod-early-exit"};
+    REQUIRE(Mods::LoadAndEarlyInit(2, const_cast<char**>(ArgvExit), 288u) == 42);
+    Mods::InitMods(&Cpu);
+
+    REQUIRE(Mods::HasMods());
+    REQUIRE(Mods::IsModEnabled("splatport.testmod"));
+    {
+        const auto List = Mods::ListMods();
+        REQUIRE(List.size() == 1u);
+        REQUIRE(List[0].Enabled);
+        REQUIRE(List[0].Initialized);
+    }
+    REQUIRE(Mods::Detail::HasFrameSwapHooksFlag.load(std::memory_order_acquire));
+
+    const auto Pages = Mods::ListMenuPages();
+    REQUIRE(Pages.size() == 1u);
+    const SplatModHost* Host = Mods::HostApi();
+    REQUIRE(Host != nullptr);
+    REQUIRE(Host->open_menu_page != nullptr);
+    REQUIRE(Host->close_menu != nullptr);
+
+    Host->open_menu_page(Pages[0].Handle);
+    uint64_t RequestedPage = 0u;
+    REQUIRE(Mods::ConsumeOpenMenuPageRequest(&RequestedPage));
+    REQUIRE(RequestedPage == Pages[0].Handle);
+    Host->close_menu();
+    REQUIRE(Mods::ConsumeCloseMenuRequest());
+
+    Cpu.r[3] = 5u;
+    Dispatch(&Cpu, 0x02000100u);
+    REQUIRE(Cpu.r[3] == 22u);
+
+    // Disable live: cleans up hooks, menu page, and leaked frame-swap hook, and writes mods_state.ini.
+    std::string ToggleErr;
+    REQUIRE(Mods::SetModEnabled("splatport.testmod", false, &ToggleErr));
+    REQUIRE_FALSE(Mods::IsModEnabled("splatport.testmod"));
+    REQUIRE(Mods::ListMenuPages().empty());
+    REQUIRE_FALSE(Mods::Detail::HasFrameSwapHooksFlag.load(std::memory_order_acquire));
+    REQUIRE(fs::exists(TmpDir / "mods_state.ini"));
+    Cpu.r[3] = 5u;
+    Dispatch(&Cpu, 0x02000100u);
+    REQUIRE(Cpu.r[3] == 15u);
+
+    // Restart loader: persisted disabled state skips early_init and init.
+    Mods::UnloadModsForTest();
+    Mods::SetDispatchCpuForTest(&Cpu);
+    Mods::SetModsDirForTest(TmpDirStr.c_str());
+    REQUIRE(Mods::LoadAndEarlyInit(2, const_cast<char**>(ArgvExit), 288u) == -1);
+    Mods::InitMods(&Cpu);
+    REQUIRE_FALSE(Mods::IsModEnabled("splatport.testmod"));
+    Cpu.r[3] = 5u;
+    Dispatch(&Cpu, 0x02000100u);
+    REQUIRE(Cpu.r[3] == 15u);
+
+    // Re-enable live restores hooks & extensions.
+    REQUIRE(Mods::SetModEnabled("splatport.testmod", true, &ToggleErr));
+    REQUIRE(Mods::IsModEnabled("splatport.testmod"));
+    REQUIRE(Mods::ListMenuPages().size() == 1u);
+    REQUIRE(Mods::Detail::HasFrameSwapHooksFlag.load(std::memory_order_acquire));
+    Cpu.r[3] = 5u;
+    Dispatch(&Cpu, 0x02000100u);
+    REQUIRE(Cpu.r[3] == 22u);
+
+    // Delete live unloads library, removes file, and cleans up hooks.
+    REQUIRE(Mods::DeleteMod("splatport.testmod", &ToggleErr));
+    REQUIRE_FALSE(fs::exists(InstalledPath));
+    REQUIRE_FALSE(Mods::HasMods());
+    REQUIRE(Mods::ListMenuPages().empty());
+    Cpu.r[3] = 5u;
+    Dispatch(&Cpu, 0x02000100u);
+    REQUIRE(Cpu.r[3] == 15u);
+
+    // Rescan loads newly copied plugin live.
+    REQUIRE(fs::copy_file(SrcPath, InstalledPath, fs::copy_options::overwrite_existing));
+    REQUIRE(Mods::RescanMods() == 1u);
+    REQUIRE(Mods::HasMods());
+    Cpu.r[3] = 5u;
+    Dispatch(&Cpu, 0x02000100u);
+    REQUIRE(Cpu.r[3] == 22u);
+
+    Mods::UnloadModsForTest();
+    fs::remove_all(TmpDir, Ec);
+}
+
+TEST_CASE("Menu and startup modal block mouse, wheel, keyboard, and gamepad events", "[runtime][ui][input]") {
+    using namespace Renderer::Ui;
+
+    SetMenuOpen(true);
+    REQUIRE(DoesMenuBlockInput(false));
+
+    SDL_Event Motion{};
+    Motion.type = SDL_EVENT_MOUSE_MOTION;
+    REQUIRE(HandleMenuSdlEvent(Motion));
+
+    SDL_Event Click{};
+    Click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    Click.button.button = SDL_BUTTON_LEFT;
+    REQUIRE(HandleMenuSdlEvent(Click));
+
+    SDL_Event Wheel{};
+    Wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    REQUIRE(HandleMenuSdlEvent(Wheel));
+
+    SDL_Event TabKey{};
+    TabKey.type = SDL_EVENT_KEY_DOWN;
+    TabKey.key.scancode = SDL_SCANCODE_TAB;
+    REQUIRE(HandleMenuSdlEvent(TabKey));
+
+    SDL_Event F11Key{};
+    F11Key.type = SDL_EVENT_KEY_DOWN;
+    F11Key.key.scancode = SDL_SCANCODE_F11;
+    REQUIRE_FALSE(HandleMenuSdlEvent(F11Key));
+
+    SDL_Event QuitEv{};
+    QuitEv.type = SDL_EVENT_QUIT;
+    REQUIRE_FALSE(HandleMenuSdlEvent(QuitEv));
+
+    SetMenuOpen(false);
+    REQUIRE(DoesMenuBlockInput(true));
+    REQUIRE_FALSE(DoesMenuBlockInput(false));
+    REQUIRE_FALSE(HandleMenuSdlEvent(Motion));
+}
+
 } // namespace SplatPortEngine::Tests
