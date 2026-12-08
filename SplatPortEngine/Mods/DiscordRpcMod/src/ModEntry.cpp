@@ -8,9 +8,13 @@ namespace SplatPortEngine::Mods::DiscordRpc {
 
 static const SplatModHost* ActiveHost = nullptr;
 static SplatModHookHandle FrameSwapHook = 0;
-static PresenceClient Client;
 static int LastSceneType = -999;
-static bool LastBootingState = false;
+static bool LastBootingState = true;
+
+static PresenceClient& GetClient() {
+    static PresenceClient Instance;
+    return Instance;
+}
 
 static SplatModLogLevel ToSdkLogLevel(RpcLogLevel Level) {
     switch (Level) {
@@ -30,21 +34,33 @@ static void ForwardLog(RpcLogLevel Level, const char* Message) {
 
 static void OnFrameSwap(uint8_t* Mem, uint64_t SwapCount, void* User) {
     (void)User;
-    if (!ActiveHost || !ActiveHost->active_scene_type || !Client.IsRunning()) return;
+    if (!ActiveHost || !GetClient().IsRunning()) {
+        return;
+    }
 
-    // Poll once per ~60 frames (~1 Hz at 60 FPS) to avoid per-frame guest memory checks.
-    if (SwapCount % 60 != 0) return;
+    // Poll once per ~60 frames (~1 Hz at 60 FPS) to dispatch callbacks and avoid per-frame guest memory checks.
+    if (SwapCount % 60 != 0) {
+        return;
+    }
+
+    GetClient().PollCallbacks();
+
+    if (!ActiveHost->active_scene_type) {
+        return;
+    }
 
     int SceneId = -1;
     const int SceneType = ActiveHost->active_scene_type(Mem, &SceneId);
-    const bool IsBooting = SceneType < 1 || SceneType > 11 ? (SwapCount < 300) : false;
+    const bool IsBooting = (SceneType < 1 || SceneType > 17) ? (SwapCount < 300) : false;
 
-    if (SceneType == LastSceneType && IsBooting == LastBootingState) return;
+    if (SceneType == LastSceneType && IsBooting == LastBootingState) {
+        return;
+    }
     LastSceneType = SceneType;
     LastBootingState = IsBooting;
 
     const SceneActivity Mapped = MapSceneActivity(SceneType, SwapCount);
-    Client.UpdateActivity({Mapped.State, Mapped.Details, Mapped.LargeImage, Mapped.LargeText});
+    GetClient().UpdateActivity({Mapped.State, Mapped.Details, Mapped.LargeImage, Mapped.LargeText});
 }
 
 static const SplatModInfo ModMetadata = {
@@ -60,15 +76,15 @@ SPLATMOD_EXPORT const SplatModInfo* splatmod_info(void) {
 SPLATMOD_EXPORT bool splatmod_init(const SplatModHost* Host) {
     using namespace SplatPortEngine::Mods::DiscordRpc;
 
-    if (!Host || Host->abi_version != SPLATMOD_ABI_VERSION || Host->struct_size < sizeof(SplatModHost)) return false;
+    if (!Host || Host->abi_version != SPLATMOD_ABI_VERSION || Host->struct_size < sizeof(SplatModHost)) {
+        return false;
+    }
 
     ActiveHost = Host;
     LastSceneType = -999;
-    LastBootingState = false;
+    LastBootingState = true;
 
-    const char* ModsDir = Host->mods_dir ? Host->mods_dir() : nullptr;
-    if (!Client.Start(ModsDir, &ForwardLog)) {
-        // Stay loaded without registering frame hooks when no client ID is configured.
+    if (!GetClient().Start(&ForwardLog)) {
         return true;
     }
 
@@ -87,6 +103,6 @@ SPLATMOD_EXPORT void splatmod_shutdown(void) {
         FrameSwapHook = 0;
     }
 
-    Client.Shutdown();
+    GetClient().Shutdown();
     ActiveHost = nullptr;
 }

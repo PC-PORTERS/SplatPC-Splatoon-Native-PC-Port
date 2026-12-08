@@ -25,6 +25,22 @@ if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME OR SPLATPORT_BUILD_MODS)
     find_package(glslang CONFIG REQUIRED)
 endif()
 
+if(SPLATPORT_BUILD_MODS)
+    set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(DRPC_CLANG_FORMAT OFF CACHE BOOL "" FORCE)
+    set(ENABLE_IO_THREAD ON CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        discord-rpc
+        GIT_REPOSITORY https://github.com/eden-emulator/discord-rpc.git
+        GIT_TAG master
+        GIT_SHALLOW TRUE
+        PATCH_COMMAND git apply "${CMAKE_CURRENT_LIST_DIR}/discord-rpc-buttons.patch"
+    )
+    FetchContent_MakeAvailable(discord-rpc)
+    set_target_properties(discord-rpc PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(discord-rpc PUBLIC $<BUILD_INTERFACE:${discord-rpc_SOURCE_DIR}/include>)
+endif()
+
 if(SPLATPORT_BUILD_RENDERER OR SPLATPORT_BUILD_RUNTIME)
     find_package(SDL3 CONFIG REQUIRED)
     if(TARGET SDL3::SDL3-static)

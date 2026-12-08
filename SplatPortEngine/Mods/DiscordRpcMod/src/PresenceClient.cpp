@@ -1,201 +1,177 @@
 #include "PresenceClient.hpp"
-#include "IpcTransport.hpp"
 #include "Utils.hpp"
 
+#include <discord_rpc.h>
+
 #include <chrono>
-#include <sstream>
 
 namespace SplatPortEngine::Mods::DiscordRpc {
 
-static constexpr const char* ForbiddenLegacyClientId = "390198031590785024";
+static PresenceClient* ActiveClientInstance = nullptr;
+static PresenceClient::LogCallback ActiveLogger = nullptr;
 
-static std::string EscapeJson(const std::string& Input) {
-    std::string Output;
-    Output.reserve(Input.size() + 8);
-
-    for (char Ch : Input) {
-        if (Ch == '"')
-            Output += "\\\"";
-        else if (Ch == '\\')
-            Output += "\\\\";
-        else if (Ch == '\n')
-            Output += "\\n";
-        else if (Ch == '\r')
-            Output += "\\r";
-        else if (Ch == '\t')
-            Output += "\\t";
-        else
-            Output += Ch;
+std::string ResolveClientId() {
+    if (const std::string EnvId = Utils::GetEnv("SPLATPORT_DISCORD_APP_ID"); !EnvId.empty()) {
+        return EnvId;
     }
 
-    return Output;
-}
-
-static std::string ReadClientIdFile(const std::string& FilePath) {
-    const auto Text = Utils::ReadTextFile(FilePath, nullptr);
-    if (!Text) return {};
-
-    std::istringstream Stream(*Text);
-    std::string Line;
-    while (std::getline(Stream, Line)) {
-        Line = Utils::Trim(Line);
-        if (Line.empty() || Line[0] == '#' || (Line.size() >= 2 && Line[0] == '/' && Line[1] == '/')) continue;
-        if (Line != ForbiddenLegacyClientId) return Line;
-    }
-
-    return {};
-}
-
-static std::string ResolveClientId(const char* ModsDir) {
-    if (const std::string EnvId = Utils::GetEnv("SPLATPORT_DISCORD_APP_ID"); !EnvId.empty()) return EnvId;
-
-    if (ModsDir && *ModsDir) {
-        const std::string ModsFile = std::string(ModsDir) + "/discord_app_id.txt";
-        if (std::string FromMods = ReadClientIdFile(ModsFile); !FromMods.empty()) return FromMods;
-    }
-
-    if (std::string FromCwd = ReadClientIdFile("discord_app_id.txt"); !FromCwd.empty()) return FromCwd;
-
-    // Rich Presence stays off unless the user configures their own Discord application ID.
-    return {};
+    return DefaultApplicationId;
 }
 
 PresenceClient::~PresenceClient() {
     Shutdown();
 }
 
-bool PresenceClient::Start(const char* ModsDir, LogCallback LoggerFn) {
-    if (Running.load()) return true;
+void PresenceClient::HandleReady(const void* Request) {
+    const auto* User = static_cast<const DiscordUser*>(Request);
+    if (!ActiveLogger) {
+        return;
+    }
+
+    std::string Message = "Connected to Discord Rich Presence";
+    if (User && User->username && *User->username) {
+        Message += " as ";
+        Message += User->username;
+    }
+    if (ActiveClientInstance && !ActiveClientInstance->ConfiguredClientId.empty()) {
+        Message += " (Client ID: " + ActiveClientInstance->ConfiguredClientId + ")";
+    }
+    ActiveLogger(RpcLogLevel::Info, Message.c_str());
+}
+
+void PresenceClient::HandleDisconnected(int ErrorCode, const char* Message) {
+    if (!ActiveLogger) {
+        return;
+    }
+
+    const std::string Text =
+        "Discord Rich Presence disconnected (" + std::to_string(ErrorCode) + "): " + (Message ? Message : "unknown");
+    ActiveLogger(RpcLogLevel::Warning, Text.c_str());
+}
+
+void PresenceClient::HandleErrored(int ErrorCode, const char* Message) {
+    if (!ActiveLogger) {
+        return;
+    }
+
+    const std::string Text =
+        "Discord Rich Presence error (" + std::to_string(ErrorCode) + "): " + (Message ? Message : "unknown");
+    ActiveLogger(RpcLogLevel::Error, Text.c_str());
+}
+
+bool PresenceClient::Start(LogCallback LoggerFn) {
+    std::lock_guard<std::mutex> Lock(StateMutex);
+    if (Running.load()) {
+        return true;
+    }
 
     Logger = LoggerFn;
-    ConfiguredClientId = ResolveClientId(ModsDir);
+    ActiveLogger = LoggerFn;
+    ActiveClientInstance = this;
+
+    ConfiguredClientId = ResolveClientId();
     if (ConfiguredClientId.empty()) {
-        Log(RpcLogLevel::Debug, "No Discord app ID configured (set SPLATPORT_DISCORD_APP_ID or create "
-                                "discord_app_id.txt); Rich Presence inactive");
+        Log(RpcLogLevel::Warning, "Discord app ID resolved empty; Rich Presence inactive");
+        ActiveClientInstance = nullptr;
+        ActiveLogger = nullptr;
         return false;
     }
 
     StartTime =
         std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-    Dirty = true;
+
+    DiscordEventHandlers Handlers{};
+    Handlers.ready = [](const DiscordUser* User) { PresenceClient::HandleReady(User); };
+    Handlers.disconnected = &PresenceClient::HandleDisconnected;
+    Handlers.errored = &PresenceClient::HandleErrored;
+
+    Discord_Initialize(ConfiguredClientId.c_str(), &Handlers, 0, nullptr);
     Running.store(true);
-    WorkerThread = std::thread(&PresenceClient::WorkerLoop, this);
+
+    ApplyPresenceLocked();
+    Log(RpcLogLevel::Info, "Discord Rich Presence initialized (Client ID: " + ConfiguredClientId + ")");
     return true;
 }
 
 void PresenceClient::Shutdown() {
-    if (!Running.exchange(false)) return;
+    std::lock_guard<std::mutex> Lock(StateMutex);
+    if (!Running.exchange(false)) {
+        return;
+    }
 
-    WakeCondition.notify_all();
-    if (WorkerThread.joinable()) WorkerThread.join();
+    Discord_ClearPresence();
+    Discord_Shutdown();
+
+    if (ActiveClientInstance == this) {
+        ActiveClientInstance = nullptr;
+        ActiveLogger = nullptr;
+    }
+    Logger = nullptr;
 }
 
 void PresenceClient::UpdateActivity(const PresenceActivity& NextActivity) {
-    {
-        std::lock_guard<std::mutex> Lock(StateMutex);
-        if (!NextActivity.State.empty()) Activity.State = NextActivity.State;
-        if (!NextActivity.Details.empty()) Activity.Details = NextActivity.Details;
-        if (!NextActivity.LargeImage.empty()) Activity.LargeImage = NextActivity.LargeImage;
-        if (!NextActivity.LargeText.empty()) Activity.LargeText = NextActivity.LargeText;
-        Dirty = true;
+    std::lock_guard<std::mutex> Lock(StateMutex);
+    if (!Running.load()) {
+        return;
     }
-    WakeCondition.notify_one();
+
+    if (!NextActivity.State.empty()) {
+        Activity.State = NextActivity.State;
+    }
+    if (!NextActivity.Details.empty()) {
+        Activity.Details = NextActivity.Details;
+    }
+    if (!NextActivity.LargeImage.empty()) {
+        Activity.LargeImage = NextActivity.LargeImage;
+    }
+    if (!NextActivity.LargeText.empty()) {
+        Activity.LargeText = NextActivity.LargeText;
+    }
+    if (!NextActivity.ButtonLabel.empty()) {
+        Activity.ButtonLabel = NextActivity.ButtonLabel;
+    }
+    if (!NextActivity.ButtonUrl.empty()) {
+        Activity.ButtonUrl = NextActivity.ButtonUrl;
+    }
+
+    ApplyPresenceLocked();
+}
+
+void PresenceClient::PollCallbacks() {
+    std::lock_guard<std::mutex> Lock(StateMutex);
+    if (!Running.load()) {
+        return;
+    }
+
+    Discord_RunCallbacks();
 }
 
 bool PresenceClient::IsRunning() const {
     return Running.load();
 }
 
+const std::string& PresenceClient::ClientId() const {
+    return ConfiguredClientId;
+}
+
+void PresenceClient::ApplyPresenceLocked() {
+    DiscordRichPresence RichPresence{};
+    RichPresence.state = Activity.State.c_str();
+    RichPresence.details = Activity.Details.c_str();
+    RichPresence.startTimestamp = StartTime;
+    RichPresence.largeImageKey = Activity.LargeImage.c_str();
+    RichPresence.largeImageText = Activity.LargeText.c_str();
+    if (!Activity.ButtonLabel.empty() && !Activity.ButtonUrl.empty()) {
+        RichPresence.buttons[0].label = Activity.ButtonLabel.c_str();
+        RichPresence.buttons[0].url = Activity.ButtonUrl.c_str();
+    }
+    Discord_UpdatePresence(&RichPresence);
+}
+
 void PresenceClient::Log(RpcLogLevel Level, const std::string& Message) const {
-    if (Logger) Logger(Level, Message.c_str());
-}
-
-bool PresenceClient::SendHandshake(IpcTransport& Transport, const std::string& ClientId) {
-    const std::string Payload = "{\"v\":1,\"client_id\":\"" + EscapeJson(ClientId) + "\"}";
-    if (!Transport.WriteFrame(0u, Payload)) return false;
-
-    uint32_t RespOpcode = 0;
-    std::string RespPayload;
-    if (!Transport.ReadFrame(RespOpcode, RespPayload, 3000u)) return false;
-
-    if (RespOpcode != 1u) {
-        Log(RpcLogLevel::Error, "Handshake error (opcode " + std::to_string(RespOpcode) + "): " + RespPayload);
-        return false;
+    if (Logger) {
+        Logger(Level, Message.c_str());
     }
-
-    if (!RespPayload.empty() && RespPayload.find("DISPATCH") == std::string::npos &&
-        RespPayload.find("READY") == std::string::npos) {
-        Log(RpcLogLevel::Info, "Unexpected handshake response: " + RespPayload);
-        return false;
-    }
-
-    return true;
-}
-
-bool PresenceClient::SendActivity(IpcTransport& Transport, uint32_t Nonce, const PresenceActivity& ActiveData) {
-    const uint32_t Pid = IpcTransport::CurrentProcessId();
-    std::string Payload = "{\"cmd\":\"SET_ACTIVITY\",\"args\":{\"pid\":" + std::to_string(Pid) +
-                          ",\"activity\":{\"state\":\"" + EscapeJson(ActiveData.State) + "\",\"details\":\"" +
-                          EscapeJson(ActiveData.Details) + "\",\"timestamps\":{\"start\":" + std::to_string(StartTime) +
-                          "}";
-
-    if (!ActiveData.LargeImage.empty()) {
-        Payload += ",\"assets\":{\"large_image\":\"" + EscapeJson(ActiveData.LargeImage) + "\"";
-        if (!ActiveData.LargeText.empty()) {
-            Payload += ",\"large_text\":\"" + EscapeJson(ActiveData.LargeText) + "\"";
-        }
-        Payload += "}";
-    }
-
-    Payload += "}},\"nonce\":\"" + std::to_string(Nonce) + "\"}";
-
-    if (!Transport.WriteFrame(1u, Payload)) return false;
-
-    // Drain the response frame so the IPC buffer does not back up.
-    uint32_t RespOpcode = 0;
-    std::string RespPayload;
-    Transport.ReadFrame(RespOpcode, RespPayload, 1500u);
-    return true;
-}
-
-void PresenceClient::WorkerLoop() {
-    uint32_t Nonce = 1;
-    IpcTransport Transport;
-
-    while (Running.load()) {
-        if (!Transport.IsOpen() && Transport.Open()) {
-            if (!SendHandshake(Transport, ConfiguredClientId)) {
-                Transport.Close();
-            } else {
-                Log(RpcLogLevel::Info, "Connected to Discord Rich Presence (Client ID: " + ConfiguredClientId + ")");
-                std::lock_guard<std::mutex> Lock(StateMutex);
-                Dirty = true;
-            }
-        }
-
-        if (Transport.IsOpen()) {
-            PresenceActivity PendingActivity;
-            bool NeedSend = false;
-            {
-                std::lock_guard<std::mutex> Lock(StateMutex);
-                if (Dirty) {
-                    PendingActivity = Activity;
-                    Dirty = false;
-                    NeedSend = true;
-                }
-            }
-
-            if (NeedSend && !SendActivity(Transport, Nonce++, PendingActivity)) {
-                Transport.Close();
-            }
-        }
-
-        std::unique_lock<std::mutex> Lock(StateMutex);
-        const int WaitSeconds = Transport.IsOpen() ? 15 : 5;
-        WakeCondition.wait_for(Lock, std::chrono::seconds(WaitSeconds), [&] { return !Running.load() || Dirty; });
-    }
-
-    Transport.Close();
 }
 
 } // namespace SplatPortEngine::Mods::DiscordRpc
