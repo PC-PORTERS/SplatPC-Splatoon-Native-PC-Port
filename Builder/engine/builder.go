@@ -368,8 +368,8 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 		} else {
 			progress(8, "Packaging Game Directory", "Compiling game shaders ahead-of-time (this may take a few minutes)", 0.94)
 			_ = os.MkdirAll(vulkanCacheDir, 0755)
-			log("Compiling game shaders ahead-of-time from %s into %s...", gameSourceDump, vulkanCacheDir)
-			cmdAot := proc.CommandContext(ctx, cacheToolExe, "--aot", gameSourceDump, vulkanCacheDir)
+			log("Compiling game shaders ahead-of-time from %s into %s (--spirv-only)...", gameSourceDump, vulkanCacheDir)
+			cmdAot := proc.CommandContext(ctx, cacheToolExe, "--aot", "--spirv-only", gameSourceDump, vulkanCacheDir)
 			if runErr := runCmdWithLog(cmdAot, log); runErr != nil {
 				if ctx.Err() != nil {
 					failDone(ctx.Err())

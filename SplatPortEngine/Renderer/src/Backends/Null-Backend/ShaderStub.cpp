@@ -4,8 +4,20 @@ namespace SplatPortEngine::Renderer::Vulkan {
 
 void SetShaderCacheDir(const std::string&) {}
 
+ShaderModuleKey ComputeShaderModuleKey(VkShaderStageFlagBits, const std::string&) {
+    return {};
+}
+
+bool HasCachedSpirvOnDisk(const ShaderModuleKey&) {
+    return false;
+}
+
 bool CompileGlslToSpirv(VkShaderStageFlagBits, const std::string&, std::vector<uint32_t>&, std::string*) {
     return false;
+}
+
+VkShaderModule GetOrCreateShaderModuleByKey(const ShaderModuleKey&) {
+    return VK_NULL_HANDLE;
 }
 
 uint64_t GetShaderDiskHits() {

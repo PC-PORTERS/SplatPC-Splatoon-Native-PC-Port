@@ -195,6 +195,7 @@ func aotCacheFingerprint(cacheToolExe, gameSourceDump string) (string, error) {
 
 	h := sha256.New()
 	writeHashLine(h, "tool", toolHash)
+	writeHashLine(h, "mode", "spirv-only")
 	if err := hashDirectoryStatTree(h, contentDir, "content", isAOTShaderArchiveExt); err != nil {
 		return "", err
 	}
@@ -211,8 +212,9 @@ func isAOTShaderArchiveExt(rel string) bool {
 }
 
 func aotCachePopulated(vulkanCacheDir string) bool {
-	entries, err := os.ReadDir(filepath.Join(vulkanCacheDir, "translated"))
-	return err == nil && len(entries) > 0
+	tlEntries, tlErr := os.ReadDir(filepath.Join(vulkanCacheDir, "translated"))
+	spvEntries, spvErr := os.ReadDir(filepath.Join(vulkanCacheDir, "spirv"))
+	return tlErr == nil && len(tlEntries) > 0 && spvErr == nil && len(spvEntries) > 0
 }
 
 func hashDirectoryStatTree(h hash.Hash, root, label string, filter func(rel string) bool) error {

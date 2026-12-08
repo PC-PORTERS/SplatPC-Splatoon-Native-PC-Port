@@ -84,7 +84,7 @@ int RunLegacyPrepare(const char* PackArg, const char* CacheDir, const char* Reje
     }
 }
 
-int RunAot(const Fs::path& RomOrContent, const Fs::path& CacheDir) {
+int RunAot(const Fs::path& RomOrContent, const Fs::path& CacheDir, AotCacheMode Mode) {
     const auto T0 = std::chrono::steady_clock::now();
     Fs::path ContentDir = RomOrContent;
     if (Fs::exists(RomOrContent / "content")) ContentDir = RomOrContent / "content";
@@ -93,9 +93,13 @@ int RunAot(const Fs::path& RomOrContent, const Fs::path& CacheDir) {
         return 2;
     }
 
-    Renderer::Vulkan::SetShaderCacheDir(CacheDir.string());
+    if (Mode != AotCacheMode::GlslOnly) {
+        Renderer::Vulkan::SetShaderCacheDir(CacheDir.string());
+    } else {
+        Renderer::Vulkan::SetShaderCacheDir({});
+    }
     const Fs::path TranslatedDir = CacheDir / "translated";
-    AotCollector Collector;
+    AotCollector Collector(Mode);
 
     Utils::TraceLog(Utils::LogLevel::Info, "aot", "Harvesting existing cache in %s...", TranslatedDir.string().c_str());
     HarvestExistingCache(TranslatedDir, Collector);
@@ -135,10 +139,15 @@ int RunAot(const Fs::path& RomOrContent, const Fs::path& CacheDir) {
                     Collector.Stats.FshaFailures, Collector.Stats.BahsFailures, Collector.Stats.Gfx2Failures,
                     Collector.Bodies.size(), Collector.KeyToBody.size());
 
-    Utils::TraceLog(Utils::LogLevel::Info, "aot", "Compiling unique GLSL stages to SPIR-V...");
-    const bool SpirvOk = Collector.CompileAllSpirv();
-    Utils::TraceLog(Utils::LogLevel::Info, "aot", "SPIR-V stages=%zu failures=%zu", Collector.Stats.UniqueSpirvStages,
-                    Collector.Stats.SpirvFailures);
+    bool SpirvOk = true;
+    if (Mode != AotCacheMode::GlslOnly) {
+        Utils::TraceLog(Utils::LogLevel::Info, "aot", "Compiling unique GLSL stages to SPIR-V...");
+        SpirvOk = Collector.CompileAllSpirv();
+        Utils::TraceLog(Utils::LogLevel::Info, "aot", "SPIR-V stages=%zu failures=%zu",
+                        Collector.Stats.UniqueSpirvStages, Collector.Stats.SpirvFailures);
+    } else {
+        Utils::TraceLog(Utils::LogLevel::Info, "aot", "Skipping SPIR-V compilation (--glsl-only)");
+    }
 
     if (!Collector.WriteOutputs(TranslatedDir)) {
         Utils::TraceLog(Utils::LogLevel::Error, "aot", "Failed writing AOT translation pack/warm cache to %s",
@@ -146,9 +155,12 @@ int RunAot(const Fs::path& RomOrContent, const Fs::path& CacheDir) {
         return 5;
     }
 
+    const char* ModeLabel = (Mode == AotCacheMode::SpirvOnly)
+                                ? "spirv-only (metadata .tl without GLSL)"
+                                : (Mode == AotCacheMode::GlslOnly ? "glsl-only (GLSL .tl without SPIR-V)" : "full");
     const double Secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - T0).count();
     Utils::TraceLog(Utils::LogLevel::Info, "aot",
-                    "AOT shader preparation completed in %.2f s (%zu translations & %swarm.bin)", Secs,
+                    "AOT shader preparation [%s] completed in %.2f s (%zu entries & %swarm.bin)", ModeLabel, Secs,
                     Collector.KeyToBody.size(), CachePrefix);
     return SpirvOk && Collector.Stats.TranslationFailures == 0u ? 0 : 6;
 }
@@ -158,13 +170,46 @@ int RunAot(const Fs::path& RomOrContent, const Fs::path& CacheDir) {
 } // namespace SplatPortEngine::Tools::CachePrepare
 
 int main(int Argc, char** Argv) {
-    if (Argc == 4 && std::string_view(Argv[1]) == "--aot") {
-        return SplatPortEngine::Tools::CachePrepare::Detail::RunAot(Argv[2], Argv[3]);
+    using SplatPortEngine::Tools::CachePrepare::AotCacheMode;
+    bool IsAot = false;
+    bool SpirvOnly = false;
+    bool GlslOnly = false;
+    std::vector<const char*> Positional;
+    for (int I = 1; I < Argc; ++I) {
+        const std::string_view Arg(Argv[I]);
+        if (Arg == "--aot") {
+            IsAot = true;
+        } else if (Arg == "--spirv-only") {
+            SpirvOnly = true;
+        } else if (Arg == "--glsl-only") {
+            GlslOnly = true;
+        } else {
+            Positional.push_back(Argv[I]);
+        }
     }
-    if (Argc == 4) {
+
+    if (IsAot) {
+        if (SpirvOnly && GlslOnly) {
+            SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Error, "aot",
+                                             "--spirv-only and --glsl-only cannot be used together");
+            return 2;
+        }
+        if (Positional.size() != 2u) {
+            SplatPortEngine::Utils::TraceLog(
+                SplatPortEngine::Utils::LogLevel::Error, "aot",
+                "Usage: SplatPortCachePrepare --aot [--spirv-only | --glsl-only] <rom_or_content_dir> <cache_dir>");
+            return 2;
+        }
+        const AotCacheMode Mode =
+            SpirvOnly ? AotCacheMode::SpirvOnly : (GlslOnly ? AotCacheMode::GlslOnly : AotCacheMode::Both);
+        return SplatPortEngine::Tools::CachePrepare::Detail::RunAot(Positional[0], Positional[1], Mode);
+    }
+
+    if (Argc == 4 && !SpirvOnly && !GlslOnly) {
         return SplatPortEngine::Tools::CachePrepare::Detail::RunLegacyPrepare(Argv[1], Argv[2], Argv[3]);
     }
-    SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Error, "aot",
-                                     "Usage: SplatPortCachePrepare --aot <rom_or_content_dir> <cache_dir>");
+    SplatPortEngine::Utils::TraceLog(
+        SplatPortEngine::Utils::LogLevel::Error, "aot",
+        "Usage: SplatPortCachePrepare --aot [--spirv-only | --glsl-only] <rom_or_content_dir> <cache_dir>");
     return 2;
 }
