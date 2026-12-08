@@ -6,7 +6,8 @@
 - Maintain modular code.
 - Writing tests when making major changes.
 - Use the appropriate logging module to display information in the console: NO C++ `std::cout` + NO C-style output.
-- All game-related modification should be made in the manifest (simple Patch), or in the Hooks folder
+- ~~All game-related modification should be made in the manifest (simple Patch), or in the Hooks folder~~
+- Do not add new features specific to the game itself; whenever something involves modding, that is, altering the game experience, via hooks : advise the user that it is better to create a separate mod project using the modding API rather than cluttering the hooks : The only accepted hook is the one that moves the camera for mouse controls.
 
 ## Git & GitHub Restrictions (Strict Code of Conduct Enforcement)
 
