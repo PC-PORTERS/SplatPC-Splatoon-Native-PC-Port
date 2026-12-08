@@ -1,5 +1,3 @@
-// CameraAutoPitch.hpp - suppresses Splatoon's automatic downward camera tilt
-// while moving when no vertical aim input or Y-button recenter is active.
 #pragma once
 
 #include <atomic>
