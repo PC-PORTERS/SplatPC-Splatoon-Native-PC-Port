@@ -2,6 +2,7 @@
 #include "Gx2/Surface.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -15,6 +16,8 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 bool CopyColorViewSlice(ColorTarget& Src, ::SplatPortEngine::Renderer::Vulkan::Image& Dst, const VkImageCopy& Region) {
     ::SplatPortEngine::Renderer::Vulkan::Image Resized{};
     ::SplatPortEngine::Renderer::Vulkan::Image* Img = &Src.Img;
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(Src.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                          VK_ACCESS_2_TRANSFER_READ_BIT);
     if (Img->Desc.Width != Src.Width || Img->Desc.Height != Src.Height) {
         if (!::SplatPortEngine::Renderer::Vulkan::FormatSupports(Img->Desc.Format, VK_FORMAT_FEATURE_BLIT_SRC_BIT |
                                                                                        VK_FORMAT_FEATURE_BLIT_DST_BIT))
@@ -29,17 +32,21 @@ bool CopyColorViewSlice(ColorTarget& Src, ::SplatPortEngine::Renderer::Vulkan::I
                                                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                                                       VK_IMAGE_USAGE_TRANSFER_DST_BIT};
         if (!::SplatPortEngine::Renderer::Vulkan::CreateImage(Resized, Desc)) return false;
-        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+        ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Resized, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                               VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
         VkImageBlit Blit{};
         Blit.srcSubresource = Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         Blit.srcOffsets[1] = {int32_t(Img->Desc.Width), int32_t(Img->Desc.Height), 1};
         Blit.dstOffsets[1] = {int32_t(Src.Width), int32_t(Src.Height), 1};
         vkCmdBlitImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Img->Handle, VK_IMAGE_LAYOUT_GENERAL,
                        Resized.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Blit, VK_FILTER_NEAREST);
-        ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Resized);
-        ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+        ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Resized);
+        ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(Resized, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                              VK_ACCESS_2_TRANSFER_READ_BIT);
         Img = &Resized;
     }
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Dst, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
     vkCmdCopyImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Img->Handle, VK_IMAGE_LAYOUT_GENERAL,
                    Dst.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
     if (Resized.Handle) ::SplatPortEngine::Renderer::Vulkan::DestroyImage(Resized);

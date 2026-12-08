@@ -60,6 +60,7 @@ uint32_t FormatBlockBytes(VkFormat Format, VkImageAspectFlags Aspect);
 bool CreateImage(Image& Img, const ImageDesc& Desc);
 void DestroyImage(Image& Img);
 void NoteImageGpuWrite(Image& Img);
+void NoteImageTransferWrite(Image& Img);
 uint64_t GetImageWriteGeneration();
 VkImageView GetImageView(Image& Img, const ImageViewDesc& Desc);
 uint64_t GetLiveImageCount();

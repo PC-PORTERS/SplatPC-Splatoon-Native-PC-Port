@@ -150,6 +150,15 @@ void SyncImagesForWrite(Image* const* Images, size_t Count, VkPipelineStageFlags
         Img->SyncedReadAccess = 0u;
     }
 
+    if (S.Dirty && S.DirtyStage != 0u) {
+        SrcStage |= S.DirtyStage;
+        SrcAccess |= S.DirtyAccess;
+        S.Dirty = false;
+        S.DirtyStage = 0u;
+        S.DirtyAccess = 0u;
+        Need = true;
+    }
+
     if (Need) {
         EmitMemoryBarrier(SrcStage, SrcAccess, DstStage, DstAccess);
     } else {

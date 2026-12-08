@@ -47,7 +47,10 @@ static void CopyDepthToColorAlias(DepthTarget& Depth, ColorTarget& Color) {
 
     EndRendering();
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(Depth.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                          VK_ACCESS_2_TRANSFER_READ_BIT);
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Color.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
     VkBufferImageCopy Region{};
     Region.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
     Region.imageExtent = {Depth.Img.Desc.Width, Depth.Img.Desc.Height, 1};
@@ -63,7 +66,7 @@ static void CopyDepthToColorAlias(DepthTarget& Depth, ColorTarget& Color) {
     Region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     vkCmdCopyBufferToImage(Cb, TargetImageDetail::AliasStaging.Handle, Color.Img.Handle, VK_IMAGE_LAYOUT_GENERAL, 1,
                            &Region);
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Color.Img);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Color.Img);
 }
 
 void UploadImageSpan(::SplatPortEngine::Renderer::Vulkan::Image& Image, uint32_t Level, uint32_t FirstLayer,
@@ -72,7 +75,8 @@ void UploadImageSpan(::SplatPortEngine::Renderer::Vulkan::Image& Image, uint32_t
     if (!Image.Handle || !Span.Data || !Span.Size || !Span.BufferHandle) return;
     EndRendering();
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Image, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
     const VkImageAspectFlags Aspect =
         (Image.Aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT) : Image.Aspect;
     const bool Is3d = (Image.Desc.Type == VK_IMAGE_TYPE_3D);
@@ -81,7 +85,7 @@ void UploadImageSpan(::SplatPortEngine::Renderer::Vulkan::Image& Image, uint32_t
     Region.imageSubresource = {Aspect, Level, Is3d ? 0u : FirstLayer, Is3d ? 1u : Layers};
     Region.imageExtent = {Width, Height, Is3d ? std::max(1u, Depth) : 1u};
     vkCmdCopyBufferToImage(Cb, Span.BufferHandle, Image.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Image);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Image);
 }
 
 void UploadImageLevel(::SplatPortEngine::Renderer::Vulkan::Image& Image, uint32_t Level, uint32_t FirstLayer,
@@ -107,7 +111,8 @@ void UploadImageLevel(::SplatPortEngine::Renderer::Vulkan::Image& Image, uint32_
     std::memcpy(Span.Data, Data, Bytes);
     EndRendering();
     VkCommandBuffer Cb = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::BarrierIfDirty();
+    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Image, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
     const VkImageAspectFlags ImgAspect =
         Aspect ? Aspect
                : ((Image.Aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT)
@@ -118,7 +123,7 @@ void UploadImageLevel(::SplatPortEngine::Renderer::Vulkan::Image& Image, uint32_
     Region.imageSubresource = {ImgAspect, Level, Is3d ? 0u : FirstLayer, Is3d ? 1u : Layers};
     Region.imageExtent = {Width, Height, Is3d ? std::max(1u, Depth) : 1u};
     vkCmdCopyBufferToImage(Cb, Span.BufferHandle, Image.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageGpuWrite(Image);
+    ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Image);
 }
 
 void ClearImageColor(::SplatPortEngine::Renderer::Vulkan::Image& Image, const VkClearColorValue& Value) {
