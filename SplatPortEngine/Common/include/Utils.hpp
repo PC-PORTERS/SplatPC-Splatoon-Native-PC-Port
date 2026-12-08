@@ -81,6 +81,7 @@ std::string FormatHex32(uint32_t Value);
 std::string FormatHex64(uint64_t Value);
 std::optional<uint64_t> ParseHexU64(std::string_view Text);
 std::vector<std::string> SplitWhitespace(std::string_view Text);
+void CopyToBuffer(char* Dst, size_t Capacity, std::string_view Src);
 
 // File & environment utilities.
 std::optional<std::string> ReadTextFile(const std::string& Path, std::string* OutError = nullptr);

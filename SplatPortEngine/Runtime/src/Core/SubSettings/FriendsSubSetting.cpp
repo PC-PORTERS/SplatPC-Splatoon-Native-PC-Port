@@ -1,5 +1,6 @@
 #include "Core/SubSettings/FriendsSubSetting.hpp"
 #include "Online/OnlineIdentity.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -11,22 +12,11 @@
 
 namespace SplatPortEngine::Runtime::Detail {
 
-namespace {
-
-double NowSec() {
+static double NowSec() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-bool ReadWholeFile(const std::filesystem::path& Path, std::string& Out) {
-    std::ifstream In(Path);
-    if (!In) return false;
-    std::ostringstream Ss;
-    Ss << In.rdbuf();
-    Out = Ss.str();
-    return true;
-}
-
-void SendFriendCmd(const char* File, const std::string& Value) {
+static void SendFriendCmd(const char* File, const std::string& Value) {
     const auto Dir = Online::GetFriendsDirectory();
     if (Dir.empty() || Value.empty()) return;
     const auto Tmp = Dir / (std::string(File) + ".tmp");
@@ -38,18 +28,17 @@ void SendFriendCmd(const char* File, const std::string& Value) {
     std::filesystem::rename(Tmp, Dir / File, Ec);
 }
 
-void RefreshFriends(FriendsUiState& S) {
+static void RefreshFriends(FriendsUiState& S) {
     const double Now = NowSec();
     const auto Dir = Online::GetFriendsDirectory();
     if (Dir.empty() || Now - S.LastReadSec < 1.0) return;
     S.LastReadSec = Now;
 
-    std::string Text;
-    if (ReadWholeFile(Dir / "state.res", Text)) {
+    if (const auto Text = Utils::ReadTextFile((Dir / "state.res").string())) {
         S.Rows.clear();
         S.Requests.clear();
         S.Message.clear();
-        std::istringstream Lines(Text);
+        std::istringstream Lines(*Text);
         for (std::string Line; std::getline(Lines, Line);) {
             if (!Line.empty() && Line.back() == '\r') Line.pop_back();
             if (Line.rfind("msg|", 0) == 0) {
@@ -72,19 +61,18 @@ void RefreshFriends(FriendsUiState& S) {
         std::erase_if(S.Answered, [&](const auto& E) { return Now - E.second >= 15.0; });
     }
     for (const char* Name : {"add.res", "remove.res", "accept.res", "decline.res"}) {
-        if (!ReadWholeFile(Dir / Name, Text)) continue;
+        const auto Text = Utils::ReadTextFile((Dir / Name).string());
+        if (!Text) continue;
         std::error_code Ec;
         std::filesystem::remove(Dir / Name, Ec);
-        const auto A = Text.find('|');
-        const auto B = (A == std::string::npos) ? A : Text.find('|', A + 1);
+        const auto A = Text->find('|');
+        const auto B = (A == std::string::npos) ? A : Text->find('|', A + 1);
         if (B == std::string::npos) continue;
-        std::string DetailText = Text.substr(B + 1);
+        std::string DetailText = Text->substr(B + 1);
         while (!DetailText.empty() && (DetailText.back() == '\n' || DetailText.back() == '\r')) DetailText.pop_back();
-        S.Result = Text.substr(A + 1, B - A - 1) + ": " + DetailText;
+        S.Result = Text->substr(A + 1, B - A - 1) + ": " + DetailText;
     }
 }
-
-} // namespace
 
 std::string_view FriendsSubSetting::Title() const {
     return "Friends";

@@ -6,9 +6,7 @@
 
 namespace SplatPortEngine::Runtime::Detail {
 
-namespace {
-
-void ListAmiiboDir(AmiiboUiState& B) {
+static void ListAmiiboDir(AmiiboUiState& B) {
     std::error_code Ec;
     std::filesystem::create_directories("amiibo", Ec);
     B.Dir = std::filesystem::absolute(B.Dir, Ec);
@@ -27,7 +25,7 @@ void ListAmiiboDir(AmiiboUiState& B) {
     B.Listed = true;
 }
 
-bool PlaceAmiibo(AmiiboUiState& B, const std::filesystem::path& File) {
+static bool PlaceAmiibo(AmiiboUiState& B, const std::filesystem::path& File) {
     Cafe::NfpTag Tag;
     if (!Cafe::NfpLoadDump(File, Tag, B.Error)) return false;
     B.Error.clear();
@@ -39,8 +37,6 @@ bool PlaceAmiibo(AmiiboUiState& B, const std::filesystem::path& File) {
     }
     return false;
 }
-
-} // namespace
 
 std::string_view AmiiboSubSetting::Title() const {
     return "amiibo";

@@ -10,7 +10,6 @@
 #include "Utils.hpp"
 
 #include <algorithm>
-#include <cctype>
 #include <cstdarg>
 #include <cstdio>
 #include <filesystem>
@@ -42,13 +41,6 @@ static int (*&SceneProvider())() {
     return Fn;
 }
 
-static std::string TrimAscii(std::string S) {
-    auto NotSpace = [](unsigned char C) { return !std::isspace(C); };
-    S.erase(S.begin(), std::find_if(S.begin(), S.end(), NotSpace));
-    S.erase(std::find_if(S.rbegin(), S.rend(), NotSpace).base(), S.end());
-    return S;
-}
-
 static void EnsureModsDirInitializedLocked() {
     if (ModsDirCache().empty()) ModsDirCache() = ResolveModsDirectory().string();
 }
@@ -65,13 +57,12 @@ static void LoadDisabledModsLocked() {
     if (!In.is_open()) return;
     std::string Line;
     while (std::getline(In, Line)) {
-        Line = TrimAscii(Line);
+        Line = Utils::Trim(Line);
         if (Line.empty() || Line[0] == '#' || Line[0] == ';' || Line[0] == '[') continue;
         const size_t Eq = Line.find('=');
         if (Eq == std::string::npos) continue;
-        const std::string Id = TrimAscii(Line.substr(0, Eq));
-        std::string Val = TrimAscii(Line.substr(Eq + 1));
-        for (char& Ch : Val) Ch = char(std::tolower(static_cast<unsigned char>(Ch)));
+        const std::string Id = Utils::Trim(std::string_view(Line).substr(0, Eq));
+        const std::string Val = Utils::ToLower(Utils::Trim(std::string_view(Line).substr(Eq + 1)));
         if (!Id.empty() && (Val == "0" || Val == "false" || Val == "off" || Val == "disabled")) {
             DisabledModIds().insert(Id);
         }

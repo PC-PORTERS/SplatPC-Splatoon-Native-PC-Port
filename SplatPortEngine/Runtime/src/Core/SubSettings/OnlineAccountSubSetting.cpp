@@ -1,22 +1,14 @@
 #include "Core/SubSettings/OnlineAccountSubSetting.hpp"
 #include "Online/OnlineBoot.hpp"
 #include "Online/OnlineIdentity.hpp"
+#include "Utils.hpp"
 
-#include <algorithm>
 #include <cstdio>
-#include <cstring>
 #include <string>
 
 namespace SplatPortEngine::Runtime::Detail {
 
-namespace {
-
-void CopyField(char* Dst, size_t Cap, const std::string& Src) {
-    if (!Cap) return;
-    const size_t N = std::min(Src.size(), Cap - 1u);
-    std::memcpy(Dst, Src.data(), N);
-    Dst[N] = '\0';
-}
+namespace OnlineAccountDetail {
 
 struct LoginFormState {
     bool Loaded{false};
@@ -28,21 +20,23 @@ struct LoginFormState {
     char Nncs2[32]{};
 };
 
-LoginFormState& GetLoginForm() {
-    static LoginFormState State;
+} // namespace OnlineAccountDetail
+
+static OnlineAccountDetail::LoginFormState& GetLoginForm() {
+    static OnlineAccountDetail::LoginFormState State;
     if (!State.Loaded) {
         const auto Form = Online::CurrentLoginForm();
-        CopyField(State.Pseudo, sizeof(State.Pseudo), Form.Pseudo);
-        CopyField(State.Server, sizeof(State.Server), Form.Server);
-        CopyField(State.RegisterUrl, sizeof(State.RegisterUrl), Form.RegisterUrl);
-        CopyField(State.Nncs1, sizeof(State.Nncs1), Form.Nncs1);
-        CopyField(State.Nncs2, sizeof(State.Nncs2), Form.Nncs2);
+        Utils::CopyToBuffer(State.Pseudo, sizeof(State.Pseudo), Form.Pseudo);
+        Utils::CopyToBuffer(State.Server, sizeof(State.Server), Form.Server);
+        Utils::CopyToBuffer(State.RegisterUrl, sizeof(State.RegisterUrl), Form.RegisterUrl);
+        Utils::CopyToBuffer(State.Nncs1, sizeof(State.Nncs1), Form.Nncs1);
+        Utils::CopyToBuffer(State.Nncs2, sizeof(State.Nncs2), Form.Nncs2);
         State.Loaded = true;
     }
     return State;
 }
 
-int DrawOnlineLoginUi(const SplatModUi* Ui, bool StartupMode) {
+static int DrawOnlineLoginUi(const SplatModUi* Ui, bool StartupMode) {
     auto& F = GetLoginForm();
     const auto St = Online::GetLoginStatus();
 
@@ -104,8 +98,6 @@ int DrawOnlineLoginUi(const SplatModUi* Ui, bool StartupMode) {
     }
     return SPLATMOD_MENU_STAY;
 }
-
-} // namespace
 
 int DrawOnlineStartupModal(const SplatModUi* Ui, void*) {
     if (!Ui) return SPLATMOD_MENU_STAY;

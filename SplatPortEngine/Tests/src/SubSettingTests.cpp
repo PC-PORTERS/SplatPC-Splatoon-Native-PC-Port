@@ -17,7 +17,7 @@
 
 namespace SplatPortEngine::Tests {
 
-namespace {
+namespace SubSettingTestsDetail {
 
 struct ProbeCounters {
     int Activations{0};
@@ -68,22 +68,25 @@ const char* CustomTabStatusCb(void*) {
     return "(custom)";
 }
 
-} // namespace
+} // namespace SubSettingTestsDetail
 
 TEST_CASE("SubSettingRegistry maintains SortOrder, handle uniqueness, and unregistration", "[ui][subsetting]") {
     using namespace Renderer::Ui;
 
     SubSettingRegistry Reg;
-    ProbeCounters AlphaCounters;
-    ProbeCounters BetaCounters;
-    ProbeCounters GammaCounters;
+    SubSettingTestsDetail::ProbeCounters AlphaCounters;
+    SubSettingTestsDetail::ProbeCounters BetaCounters;
+    SubSettingTestsDetail::ProbeCounters GammaCounters;
 
     REQUIRE(Reg.Register(std::unique_ptr<SubSetting>{}) == 0u);
 
-    const SplatModHookHandle HGamma = Reg.Register<ProbeSubSetting>("Gamma", 300, true, &GammaCounters);
-    const SplatModHookHandle HAlpha = Reg.Register<ProbeSubSetting>("Alpha", 100, true, &AlphaCounters);
-    const SplatModHookHandle HBeta1 = Reg.Register<ProbeSubSetting>("Beta1", 200, true, &BetaCounters);
-    const SplatModHookHandle HBeta2 = Reg.Register<ProbeSubSetting>("Beta2", 200, true, nullptr);
+    const SplatModHookHandle HGamma =
+        Reg.Register<SubSettingTestsDetail::ProbeSubSetting>("Gamma", 300, true, &GammaCounters);
+    const SplatModHookHandle HAlpha =
+        Reg.Register<SubSettingTestsDetail::ProbeSubSetting>("Alpha", 100, true, &AlphaCounters);
+    const SplatModHookHandle HBeta1 =
+        Reg.Register<SubSettingTestsDetail::ProbeSubSetting>("Beta1", 200, true, &BetaCounters);
+    const SplatModHookHandle HBeta2 = Reg.Register<SubSettingTestsDetail::ProbeSubSetting>("Beta2", 200, true, nullptr);
 
     REQUIRE(HGamma != 0u);
     REQUIRE(HAlpha != 0u);
@@ -125,13 +128,16 @@ TEST_CASE("SubSettingRegistry handles visibility, toggling, and lifecycle callba
     REQUIRE(SubSettingActionFromModResult(99) == SubSettingAction::Stay);
 
     SubSettingRegistry Reg;
-    ProbeCounters HiddenCounters;
-    ProbeCounters FirstCounters;
-    ProbeCounters SecondCounters;
+    SubSettingTestsDetail::ProbeCounters HiddenCounters;
+    SubSettingTestsDetail::ProbeCounters FirstCounters;
+    SubSettingTestsDetail::ProbeCounters SecondCounters;
 
-    const SplatModHookHandle HHidden = Reg.Register<ProbeSubSetting>("Hidden", -10, false, &HiddenCounters);
-    const SplatModHookHandle HFirst = Reg.Register<ProbeSubSetting>("First", -5, true, &FirstCounters);
-    const SplatModHookHandle HSecond = Reg.Register<ProbeSubSetting>("Second", -1, true, &SecondCounters);
+    const SplatModHookHandle HHidden =
+        Reg.Register<SubSettingTestsDetail::ProbeSubSetting>("Hidden", -10, false, &HiddenCounters);
+    const SplatModHookHandle HFirst =
+        Reg.Register<SubSettingTestsDetail::ProbeSubSetting>("First", -5, true, &FirstCounters);
+    const SplatModHookHandle HSecond =
+        Reg.Register<SubSettingTestsDetail::ProbeSubSetting>("Second", -1, true, &SecondCounters);
 
     REQUIRE_FALSE(Reg.SelectByHandle(HHidden));
     REQUIRE_FALSE(Reg.SelectByTitle("Hidden"));
@@ -213,21 +219,22 @@ TEST_CASE("CallbackSubSetting and RegisterSettingsTab bridge through SubSettingR
     SplatModUi FakeUi{};
     FakeUi.separator = [](void*) {};
 
-    Detail::CallbackSubSetting EmptyTitle("", &CustomTabDrawCb, nullptr, &ReturnCode);
+    Detail::CallbackSubSetting EmptyTitle("", &SubSettingTestsDetail::CustomTabDrawCb, nullptr, &ReturnCode);
     REQUIRE(EmptyTitle.Title() == "Settings");
     REQUIRE(EmptyTitle.StatusBadge() == nullptr);
     REQUIRE(EmptyTitle.SortOrder() == 500);
     REQUIRE(EmptyTitle.Draw(SubSettingContext{&FakeUi}) == SubSettingAction::RequestQuit);
 
     ReturnCode = SPLATMOD_MENU_BACK;
-    Detail::CallbackSubSetting Named("Custom", &CustomTabDrawCb, &CustomTabStatusCb, &ReturnCode, 250);
+    Detail::CallbackSubSetting Named("Custom", &SubSettingTestsDetail::CustomTabDrawCb,
+                                     &SubSettingTestsDetail::CustomTabStatusCb, &ReturnCode, 250);
     REQUIRE(Named.Title() == "Custom");
     REQUIRE(std::string_view(Named.StatusBadge()) == "(custom)");
     REQUIRE(Named.SortOrder() == 250);
     REQUIRE(Named.Draw(SubSettingContext{&FakeUi}) == SubSettingAction::Back);
 
-    const SplatModHookHandle Handle =
-        RegisterSettingsTab("TestCustomTab", &CustomTabDrawCb, &CustomTabStatusCb, &ReturnCode);
+    const SplatModHookHandle Handle = RegisterSettingsTab("TestCustomTab", &SubSettingTestsDetail::CustomTabDrawCb,
+                                                          &SubSettingTestsDetail::CustomTabStatusCb, &ReturnCode);
     REQUIRE(Handle != 0u);
 
     auto& GlobalReg = GetSubSettingRegistry();

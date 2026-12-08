@@ -37,6 +37,7 @@ func (m ModEntry) AssetForOS(goos string) (url string, fileName string, ok bool)
 }
 
 // Catalog returns the curated list of downloadable SplatPC mods.
+// TODO: Fetch this from a dedicated SplatPcModCatalog repository once hosted.
 func Catalog() []ModEntry {
 	return []ModEntry{
 		{
@@ -51,6 +52,32 @@ func Catalog() []ModEntry {
 			LinuxAssetURL:   "https://github.com/Idostuffman/SplatPC-Online-Coop/releases/download/v1.0.1/online_coop.so",
 			WindowsFileName: "online_coop.dll",
 			LinuxFileName:   "online_coop.so",
+		},
+		{
+			ID:              "offline_battle",
+			Name:            "Offline Battle (AI 4v4)",
+			Author:          "Idostuffman",
+			Version:         "v1.1.1",
+			Description:     "Local offline 4v4 multiplayer matches against AI bots.",
+			HomepageURL:     "https://github.com/Idostuffman/SplatPC-Offline-Battle/releases/tag/v1.1.1",
+			GitHubRepo:      "Idostuffman/SplatPC-Offline-Battle",
+			WindowsAssetURL: "https://github.com/Idostuffman/SplatPC-Offline-Battle/releases/download/v1.1.1/offline_battle.dll",
+			LinuxAssetURL:   "https://github.com/Idostuffman/SplatPC-Offline-Battle/releases/download/v1.1.1/offline_battle.so",
+			WindowsFileName: "offline_battle.dll",
+			LinuxFileName:   "offline_battle.so",
+		},
+		{
+			ID:              "character_customizer",
+			Name:            "Character Customizer",
+			Author:          "Idostuffman",
+			Version:         "v1.1.1",
+			Description:     "In-game Inkling appearance customizer.",
+			HomepageURL:     "https://github.com/Idostuffman/SplatPC-Character-Customizer/releases/tag/v1.1.1",
+			GitHubRepo:      "Idostuffman/SplatPC-Character-Customizer",
+			WindowsAssetURL: "https://github.com/Idostuffman/SplatPC-Character-Customizer/releases/download/v1.1.1/character_customizer.dll",
+			LinuxAssetURL:   "https://github.com/Idostuffman/SplatPC-Character-Customizer/releases/download/v1.1.1/character_customizer.so",
+			WindowsFileName: "character_customizer.dll",
+			LinuxFileName:   "character_customizer.so",
 		},
 	}
 }

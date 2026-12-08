@@ -34,6 +34,34 @@ func TestCatalogContainsOnlineCoop(t *testing.T) {
 	if coop.WindowsFileName != "online_coop.dll" || coop.LinuxFileName != "online_coop.so" {
 		t.Fatalf("unexpected filenames: win=%q linux=%q", coop.WindowsFileName, coop.LinuxFileName)
 	}
+
+	offline, ok := FindByID("offline_battle")
+	if !ok {
+		t.Fatal("expected offline_battle in Catalog()")
+	}
+	if offline.Version != "v1.1.1" {
+		t.Fatalf("expected Offline Battle version v1.1.1, got %q", offline.Version)
+	}
+	if offline.HomepageURL != "https://github.com/Idostuffman/SplatPC-Offline-Battle/releases/tag/v1.1.1" {
+		t.Fatalf("unexpected Offline Battle homepage URL: %q", offline.HomepageURL)
+	}
+	if offline.WindowsFileName != "offline_battle.dll" || offline.LinuxFileName != "offline_battle.so" {
+		t.Fatalf("unexpected Offline Battle filenames: win=%q linux=%q", offline.WindowsFileName, offline.LinuxFileName)
+	}
+
+	customizer, ok := FindByID("character_customizer")
+	if !ok {
+		t.Fatal("expected character_customizer in Catalog()")
+	}
+	if customizer.Version != "v1.1.1" {
+		t.Fatalf("expected Character Customizer version v1.1.1, got %q", customizer.Version)
+	}
+	if customizer.HomepageURL != "https://github.com/Idostuffman/SplatPC-Character-Customizer/releases/tag/v1.1.1" {
+		t.Fatalf("unexpected Character Customizer homepage URL: %q", customizer.HomepageURL)
+	}
+	if customizer.WindowsFileName != "character_customizer.dll" || customizer.LinuxFileName != "character_customizer.so" {
+		t.Fatalf("unexpected Character Customizer filenames: win=%q linux=%q", customizer.WindowsFileName, customizer.LinuxFileName)
+	}
 }
 
 func TestInstallAndUninstallDirectBinary(t *testing.T) {

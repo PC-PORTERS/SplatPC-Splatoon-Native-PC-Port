@@ -7,16 +7,12 @@
 
 namespace SplatPortEngine::Renderer::Ui::Detail {
 
-namespace {
-
-const ExtensionPage* FindModPage(const std::vector<ExtensionPage>& ModPages, SplatModHookHandle Handle) {
+static const ExtensionPage* FindModPage(const std::vector<ExtensionPage>& ModPages, SplatModHookHandle Handle) {
     for (const auto& P : ModPages) {
         if (P.Handle == Handle) return &P;
     }
     return nullptr;
 }
-
-} // namespace
 
 std::string_view ModsSubSetting::Title() const {
     return "Mods";

@@ -9,10 +9,8 @@ namespace SplatPortEngine::Renderer::Ui {
 
 namespace Detail {
 
-namespace {
-
-bool DrawNavItem(OverlayState& S, const char* Id, std::string_view Label, bool Active, float Width,
-                 const char* Badge = nullptr) {
+static bool DrawNavItem(OverlayState& S, const char* Id, std::string_view Label, bool Active, float Width,
+                        const char* Badge = nullptr) {
     const float H = ImGui::GetFrameHeight() + 4.0f;
     const ImVec2 P0 = ImGui::GetCursorScreenPos();
     const ImVec2 P1(P0.x + Width, P0.y + H);
@@ -65,14 +63,12 @@ bool DrawNavItem(OverlayState& S, const char* Id, std::string_view Label, bool A
     return Clicked;
 }
 
-void ClearDirectModPage(OverlayState& S) {
+static void ClearDirectModPage(OverlayState& S) {
     S.DirectModPage = 0u;
     S.ModPageDirectOpen.store(false, std::memory_order_release);
     S.ModBackPressed.store(false, std::memory_order_release);
     S.FocusDirectCanvas = false;
 }
-
-} // namespace
 
 ScopedPauseStyle::ScopedPauseStyle() {
     const float S = std::max(1.0f, ImGui::GetIO().FontGlobalScale);

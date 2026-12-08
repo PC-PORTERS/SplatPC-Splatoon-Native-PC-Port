@@ -6,9 +6,7 @@
 
 namespace SplatPortEngine::Renderer::Ui::Detail {
 
-namespace {
-
-ImGuiCol MapModCol(int ColId) {
+static ImGuiCol MapModCol(int ColId) {
     switch (ColId) {
     case SPLATMOD_COL_TEXT: return ImGuiCol_Text;
     case SPLATMOD_COL_TEXT_DISABLED: return ImGuiCol_TextDisabled;
@@ -26,7 +24,7 @@ ImGuiCol MapModCol(int ColId) {
     }
 }
 
-ImGuiStyleVar MapModVar(int VarId) {
+static ImGuiStyleVar MapModVar(int VarId) {
     switch (VarId) {
     case SPLATMOD_VAR_WINDOW_PADDING: return ImGuiStyleVar_WindowPadding;
     case SPLATMOD_VAR_WINDOW_ROUNDING: return ImGuiStyleVar_WindowRounding;
@@ -41,20 +39,20 @@ ImGuiStyleVar MapModVar(int VarId) {
     }
 }
 
-ImU32 RgbaU32(float R, float G, float B, float A) {
+static ImU32 RgbaU32(float R, float G, float B, float A) {
     return ImGui::ColorConvertFloat4ToU32(ImVec4(R, G, B, A));
 }
 
-uint64_t ModCreateRgbaTexture(void*, const uint8_t* Rgba, uint32_t W, uint32_t H) {
+static uint64_t ModCreateRgbaTexture(void*, const uint8_t* Rgba, uint32_t W, uint32_t H) {
     return CreateModRgbaTexture(Rgba, W, H);
 }
 
-void ModDestroyTexture(void*, uint64_t TexId) {
+static void ModDestroyTexture(void*, uint64_t TexId) {
     DestroyModTexture(TexId);
 }
 
-bool ModDetileGx2Mip0(void*, uint32_t WElem, uint32_t HElem, uint32_t PitchElem, uint32_t Bpe, uint32_t TileMode,
-                      uint32_t Swizzle, const uint8_t* Tiled, size_t TiledSize, uint8_t* Out) {
+static bool ModDetileGx2Mip0(void*, uint32_t WElem, uint32_t HElem, uint32_t PitchElem, uint32_t Bpe, uint32_t TileMode,
+                             uint32_t Swizzle, const uint8_t* Tiled, size_t TiledSize, uint8_t* Out) {
     Gx2::DetileDesc Desc{};
     Desc.Width = WElem;
     Desc.Height = HElem;
@@ -65,8 +63,8 @@ bool ModDetileGx2Mip0(void*, uint32_t WElem, uint32_t HElem, uint32_t PitchElem,
     return Gx2::DetileMip0(Desc, Tiled, TiledSize, Out);
 }
 
-void ModImageRounded(void*, uint64_t TexId, float W, float H, float Rounding, float BorderR, float BorderG,
-                     float BorderB, float BorderA) {
+static void ModImageRounded(void*, uint64_t TexId, float W, float H, float Rounding, float BorderR, float BorderG,
+                            float BorderB, float BorderA) {
     const ImVec2 P0 = ImGui::GetCursorScreenPos();
     const ImVec2 P1(P0.x + W, P0.y + H);
     ImGui::Dummy(ImVec2(W, H));
@@ -82,8 +80,8 @@ void ModImageRounded(void*, uint64_t TexId, float W, float H, float Rounding, fl
     }
 }
 
-bool ModStageCard(void*, const char* Id, uint64_t TexId, const char* Title, const char* Badge, bool Selected, float W,
-                  float H, float AccentR, float AccentG, float AccentB) {
+static bool ModStageCard(void*, const char* Id, uint64_t TexId, const char* Title, const char* Badge, bool Selected,
+                         float W, float H, float AccentR, float AccentG, float AccentB) {
     const ImVec2 P0 = ImGui::GetCursorScreenPos();
     const ImVec2 P1(P0.x + W, P0.y + H);
     const bool Clicked = ImGui::InvisibleButton(Id ? Id : "##card", ImVec2(W, H), ImGuiButtonFlags_EnableNav);
@@ -142,8 +140,8 @@ bool ModStageCard(void*, const char* Id, uint64_t TexId, const char* Title, cons
     return Clicked;
 }
 
-bool ModOptionCard(void*, const char* Id, const char* Title, const char* Subtitle, const char* Badge, bool Selected,
-                   float W, float H, float AccentR, float AccentG, float AccentB) {
+static bool ModOptionCard(void*, const char* Id, const char* Title, const char* Subtitle, const char* Badge,
+                          bool Selected, float W, float H, float AccentR, float AccentG, float AccentB) {
     const ImVec2 P0 = ImGui::GetCursorScreenPos();
     const ImVec2 P1(P0.x + W, P0.y + H);
     const bool Clicked = ImGui::InvisibleButton(Id ? Id : "##opt", ImVec2(W, H), ImGuiButtonFlags_EnableNav);
@@ -198,7 +196,7 @@ bool ModOptionCard(void*, const char* Id, const char* Title, const char* Subtitl
     return Clicked;
 }
 
-const SplatModUiEx ModUiExInstance = {
+static const SplatModUiEx ModUiExInstance = {
     sizeof(SplatModUiEx),
     [](void*) { return GetOverlayState().TextureEpoch; },
     &ModCreateRgbaTexture,
@@ -255,8 +253,6 @@ const SplatModUiEx ModUiExInstance = {
         ImGui::TextColored(ImVec4(R, G, B, A), "%s", Text);
     },
 };
-
-} // namespace
 
 const SplatModUi& GetModUiAdapter() {
     static const SplatModUi Adapter = {
