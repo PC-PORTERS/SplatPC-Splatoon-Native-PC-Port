@@ -35,7 +35,6 @@ WarningsAsErrors: ''
 HeaderFilterRegex: '.*'
 FormatStyle: file
 CheckOptions:
-  # Rule §1: Universal PascalCase (CamelCase in clang-tidy terms).
   - { key: readability-identifier-naming.ClassCase,                 value: CamelCase }
   - { key: readability-identifier-naming.StructCase,                value: CamelCase }
   - { key: readability-identifier-naming.EnumCase,                  value: CamelCase }
@@ -48,8 +47,6 @@ CheckOptions:
   - { key: readability-identifier-naming.TypeAliasCase,             value: CamelCase }
   - { key: readability-identifier-naming.MacroDefinitionCase,       value: UPPER_CASE }
   - { key: readability-identifier-naming.IgnoredRegexp,             value: '(^[A-Z0-9_]+$|^s_orig$|^s_handle$)' }
-  # Rule §1: scoped enums only -> flag old-style enums via modernize is limited,
-  # so keep readability-enum-initial-value out and rely on prereview R1-enum.
   - { key: modernize-loop-convert.MinConfidence,                    value: reasonable }
   - { key: modernize-use-auto.RemoveStars,                          value: true }
 ...
