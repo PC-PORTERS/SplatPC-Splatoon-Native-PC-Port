@@ -1,4 +1,6 @@
 #include "Runtime/Ui/ImGuiDetail.hpp"
+#include "Runtime/Ui/SubSettings/CallbackSubSetting.hpp"
+#include "Ui/SubSettingRegistry.hpp"
 
 namespace SplatPortEngine::Renderer::Ui {
 
@@ -91,23 +93,11 @@ bool UnregisterMenuPage(SplatModHookHandle Handle) {
 
 SplatModHookHandle RegisterSettingsTab(const char* Title, SplatModMenuPageCallback Draw,
                                        SplatModMenuStatusCallback Status, void* User) {
-    auto& S = Detail::GetOverlayState();
-    const uint64_t Handle = S.NextHandle.fetch_add(1u, std::memory_order_relaxed);
-    std::lock_guard Lock(S.ExtensionsMutex);
-    S.SettingsTabs.push_back({Handle, Title ? Title : "Settings", Draw, Status, User});
-    return Handle;
+    return GetSubSettingRegistry().Register<Detail::CallbackSubSetting>(Title ? Title : "Settings", Draw, Status, User);
 }
 
 bool UnregisterSettingsTab(SplatModHookHandle Handle) {
-    auto& S = Detail::GetOverlayState();
-    std::lock_guard Lock(S.ExtensionsMutex);
-    for (auto It = S.SettingsTabs.begin(); It != S.SettingsTabs.end(); ++It) {
-        if (It->Handle == Handle) {
-            S.SettingsTabs.erase(It);
-            return true;
-        }
-    }
-    return false;
+    return GetSubSettingRegistry().Unregister(Handle);
 }
 
 void OpenSettingsTab(const char* Title) {

@@ -210,9 +210,12 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     const bool ShowSimple = IsSimpleOverlayVisible();
     const bool ShowStartup = S.StartupModalOpen.load(std::memory_order_relaxed);
     if (!ShowMenu && !ShowPerf && !ShowSimple && !ShowStartup && !S.QuitConfirmRequested.load()) {
-        S.PrevMenuOpen = false;
-        S.MenuAnim = 0.0f;
-        S.ModPageDirectOpen.store(false, std::memory_order_release);
+        if (S.PrevMenuOpen) {
+            Detail::ResetMenuSessionState(S);
+        } else {
+            S.MenuAnim = 0.0f;
+            S.ModPageDirectOpen.store(false, std::memory_order_release);
+        }
         return nullptr;
     }
 
@@ -224,30 +227,24 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     ImGui::GetIO().FontGlobalScale = Extent.height >= 1400u ? 2.0f : 1.0f;
 
     if (ShowMenu != S.PrevMenuOpen) {
-        S.PrevMenuOpen = ShowMenu;
-        S.ActiveModPage = 0u;
-        S.ModPageDirect = false;
-        S.ModPageDirectOpen.store(false, std::memory_order_release);
-        S.ModBackPressed.store(false, std::memory_order_release);
-        S.FocusDirectCanvas = false;
-        S.ModToggleError.clear();
-        S.ConfirmDeleteModId.clear();
-        S.MenuAnim = 0.0f;
         if (!ShowMenu) {
-            S.ActiveTab = -1;
-            S.ShowModsView = false;
+            Detail::ResetMenuSessionState(S);
+        } else {
+            S.PrevMenuOpen = true;
+            S.DirectModPage = 0u;
+            S.ModPageDirectOpen.store(false, std::memory_order_release);
+            S.ModBackPressed.store(false, std::memory_order_release);
+            S.FocusDirectCanvas = false;
+            S.MenuAnim = 0.0f;
         }
     }
     if (!ShowMenu) S.MenuAnim = 0.0f;
     if (ShowMenu) {
         if (const SplatModHookHandle ReqPage = S.RequestedModPage.exchange(0u, std::memory_order_acq_rel);
             ReqPage != 0u) {
-            S.ActiveModPage = ReqPage;
-            S.ModPageDirect = true;
+            S.DirectModPage = ReqPage;
             S.ModPageDirectOpen.store(true, std::memory_order_release);
             S.FocusDirectCanvas = true;
-            S.ShowModsView = true;
-            S.ActiveTab = -1;
         }
     }
 
@@ -319,6 +316,7 @@ void ShutdownOverlay() {
     auto& S = Detail::GetOverlayState();
     if (!S.Ready) return;
     Detail::ClearModTextures();
+    Detail::ResetMenuSessionState(S);
     ImGui_ImplVulkan_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
@@ -328,12 +326,7 @@ void ShutdownOverlay() {
     S.SdlWindowId = 0u;
     S.FrameHistory.clear();
     S.MaxFps = 0.0f;
-    S.MenuAnim = 0.0f;
     S.NavHover.clear();
-    S.ActiveModPage = 0u;
-    S.ModPageDirect = false;
-    S.ModPageDirectOpen.store(false, std::memory_order_release);
-    S.ModBackPressed.store(false, std::memory_order_release);
 }
 
 } // namespace SplatPortEngine::Renderer::Ui
