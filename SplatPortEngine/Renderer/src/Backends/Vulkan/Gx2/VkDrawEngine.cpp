@@ -121,6 +121,9 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         uint32_t InputCount = 0;
         Internal::BindVertexInputs(Mem, *Prog, InputCount, InputAttrs.data(), VbBuffers, VbOffsets);
         const bool SamePipe = SameAttachmentMeta && Prev.MatchesVertexLayout(InputCount, InputAttrs.data());
+        if (!SamePipe && (UintMask != 0u || SintMask != 0u) && Prog->PsSource.empty()) {
+            Internal::EnsureProgramPixelGlsl(Mem, *Prog);
+        }
         const VkPipeline Pipe = SamePipe
                                     ? Prev.Pipe
                                     : Internal::GetPipeline(*Prog, Topology, Colors, Blend, DepthFmt, Stencil, UintMask,

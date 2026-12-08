@@ -33,8 +33,13 @@ VkPipeline CreateGraphicsPipeline(Program& P, VkPrimitiveTopology Topology, cons
     AddStage(VK_SHADER_STAGE_VERTEX_BIT, Vs);
     if (P.Rect) AddStage(VK_SHADER_STAGE_GEOMETRY_BIT, Gs);
     if (!Sw.Discard) {
-        const VkShaderModule Ps = ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
-            VK_SHADER_STAGE_FRAGMENT_BIT, TransformVulkanIntegerOutputs(P.PsSource, PsUintMask, PsSintMask));
+        const VkShaderModule Ps =
+            (PsUintMask == 0u && PsSintMask == 0u)
+                ? P.Ps
+                : (!P.PsSource.empty() ? ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(
+                                             VK_SHADER_STAGE_FRAGMENT_BIT,
+                                             TransformVulkanIntegerOutputs(P.PsSource, PsUintMask, PsSintMask))
+                                       : VK_NULL_HANDLE);
         if (!Ps) return VK_NULL_HANDLE;
         AddStage(VK_SHADER_STAGE_FRAGMENT_BIT, Ps);
     }

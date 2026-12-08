@@ -173,8 +173,16 @@ void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem);
 std::array<float, 2> FramebufferCoordinateScale();
 void ShutdownScanImages();
 
+struct TranslationSpirvKeys {
+    bool Valid{false};
+    ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey Vs{};
+    ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey Ps{};
+    ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey Gs{};
+};
+
 std::string TranslationCacheDir();
-bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs, std::array<R700TranslationInfo, 2>& OutInfo);
+bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs, std::array<R700TranslationInfo, 2>& OutInfo,
+                     TranslationSpirvKeys* OutSpirvKeys = nullptr);
 void StoreTranslation(uint64_t Key, const std::string& Vs, const std::string& Ps,
                       const std::array<R700TranslationInfo, 2>& Info, uint64_t CanonKey = 0);
 bool PreloadedTranslationLookup(uint64_t Key, std::array<R700TranslationInfo, 2>& OutInfo, std::string& OutVs,
@@ -182,7 +190,9 @@ bool PreloadedTranslationLookup(uint64_t Key, std::array<R700TranslationInfo, 2>
 
 Program* ResolveActiveProgram(uint8_t* Mem);
 Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R700TranslationInfo, 2>& Info,
-                     uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background = false);
+                     uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background = false,
+                     const TranslationSpirvKeys* SpirvKeys = nullptr);
+void EnsureProgramPixelGlsl(uint8_t* Mem, Program& Prog);
 Program* FindCachedProgram(uint64_t Key);
 void StoreCachedProgram(uint64_t Key, Program* Prog);
 VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::array<VkFormat, 8>& Colors,

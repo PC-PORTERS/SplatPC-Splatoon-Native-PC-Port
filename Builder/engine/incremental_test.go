@@ -296,3 +296,18 @@ func TestAOTCacheFingerprint(t *testing.T) {
 		t.Fatalf("expected cache tool binary change to invalidate AOT cache fingerprint")
 	}
 }
+
+func TestAOTCachePopulatedRequiresTranslatedAndSpirv(t *testing.T) {
+	cacheDir := t.TempDir()
+	if aotCachePopulated(cacheDir) {
+		t.Fatalf("expected empty cache dir not to be populated")
+	}
+	writeDummy(t, filepath.Join(cacheDir, "translated", "v4_c1_0000000000000001.tl"))
+	if aotCachePopulated(cacheDir) {
+		t.Fatalf("expected cache with only translated/ not to be populated")
+	}
+	writeDummy(t, filepath.Join(cacheDir, "spirv", "00000000000000010000000000000002.spv"))
+	if !aotCachePopulated(cacheDir) {
+		t.Fatalf("expected cache with both translated/ and spirv/ to be populated")
+	}
+}
