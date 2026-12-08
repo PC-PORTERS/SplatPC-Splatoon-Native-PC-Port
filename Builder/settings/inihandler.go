@@ -63,6 +63,8 @@ func LoadSettingsIni(filePath string, cfg *Configuration) error {
 			}
 		case "mouse_direct":
 			cfg.MouseDirect = (val != "0")
+		case "disable_auto_pitch":
+			cfg.DisableAutoPitch = (val != "0")
 		case "volume":
 			if n, err := strconv.Atoi(val); err == nil {
 				cfg.Volume = n
@@ -147,9 +149,10 @@ func WriteSettingsIni(cfg Configuration, outFolder string) error {
 		"gyro":              strconv.Itoa(boolToInt(cfg.Gyro)),
 		"gyro_sensitivity":  strconv.Itoa(cfg.GyroSensitivity),
 		"gyro_invert_pitch": strconv.Itoa(boolToInt(cfg.GyroInvertPitch)),
-		"mouse_sensitivity": strconv.Itoa(cfg.MouseSensitivity),
-		"mouse_direct":      strconv.Itoa(boolToInt(cfg.MouseDirect)),
-		"hd_textures":       strconv.Itoa(boolToInt(cfg.UpscaleTextures)),
+		"mouse_sensitivity":  strconv.Itoa(cfg.MouseSensitivity),
+		"mouse_direct":       strconv.Itoa(boolToInt(cfg.MouseDirect)),
+		"disable_auto_pitch": strconv.Itoa(boolToInt(cfg.DisableAutoPitch)),
+		"hd_textures":        strconv.Itoa(boolToInt(cfg.UpscaleTextures)),
 		"volume":            strconv.Itoa(cfg.Volume),
 		"shader_quality":    strconv.Itoa(cfg.ShaderQuality),
 		"day_cycle":         strconv.Itoa(boolToInt(cfg.DayCycle)),
@@ -243,6 +246,7 @@ sway_strength=100
 cloud_speed=100
 wind_direction=0
 mouse_direct=%d
+disable_auto_pitch=%d
 hd_textures=%d
 camera_distance=100
 camera_height=0
@@ -286,6 +290,7 @@ bindings=2
 		cfg.Bloom,
 		cfg.CameraFOV,
 		boolToInt(cfg.MouseDirect),
+		boolToInt(cfg.DisableAutoPitch),
 		boolToInt(cfg.UpscaleTextures),
 	)
 

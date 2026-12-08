@@ -98,6 +98,7 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | `SPLATPORT_STICK_GYRO_YAW` | off | `1`/`true`/`on`/`yes`: right stick yaw drives gyro yaw. |
 | `SPLATPORT_STICK_GYRO_PITCH` | off | `1`/`true`/`on`/`yes`: right stick pitch drives gyro pitch even with physical gyro. |
 | `SPLATPORT_GYRO_INVERT_YAW` | off | `1`/`true`/`on`/`yes`: inverts gyro yaw. |
+| `SPLATPORT_DISABLE_AUTO_PITCH` | from `settings.ini` | `1`/`true`/`on`/`yes` disables automatic downward camera pitch pull while moving. |
 | `SPLATPORT_RUMBLE` | from `settings.ini` | `0`/`1` forces rumble off/on. |
 | `SPLATPORT_AUTO_INPUT` | off | Any non-empty value plays a scripted demo input sequence (diagnostics). |
 | `SPLATPORT_BENCHMARK_ACTIONS` | off | Any non-empty value replaces scripted input with benchmark actions in scene type 6. |

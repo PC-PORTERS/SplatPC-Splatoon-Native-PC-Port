@@ -56,6 +56,7 @@ struct Values {
     bool GyroInvertPitch{false};
     int MouseSensitivity{100};
     bool MouseDirect{true};
+    bool DisableAutoPitch{false};
     int Volume{100};
     int CameraFov{55};
     int CameraDistance{100};
@@ -83,6 +84,7 @@ inline std::atomic<bool> GGyroInvertPitch{false};
 inline std::atomic<float> GGyroScale{1.0f};
 inline std::atomic<float> GMouseScale{1.0f};
 inline std::atomic<bool> GMouseDirect{true};
+inline std::atomic<bool> GDisableAutoPitch{false};
 inline std::atomic<float> GVolume{1.0f};
 inline std::atomic<bool> GConfirmQuit{true};
 inline std::atomic<int> GCameraFov{55};

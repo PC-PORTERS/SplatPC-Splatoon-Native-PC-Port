@@ -31,12 +31,27 @@ int& StoredActiveResolution() {
 }
 
 static bool IsOwnedKey(const std::string& Key) {
-    static constexpr const char* Owned[] = {
-        "resolution",        "frame_rate",        "fps120",        "gsync",
-        "fullscreen",        "borderless",        "rumble",        "fps_overlay",
-        "confirm_quit",      "simple_overlay",    "gyro",          "gyro_sensitivity",
-        "gyro_invert_pitch", "mouse_sensitivity", "mouse_direct",  "volume",
-        "camera_fov",        "camera_distance",   "camera_height", "bindings"};
+    static constexpr const char* Owned[] = {"resolution",
+                                            "frame_rate",
+                                            "fps120",
+                                            "gsync",
+                                            "fullscreen",
+                                            "borderless",
+                                            "rumble",
+                                            "fps_overlay",
+                                            "confirm_quit",
+                                            "simple_overlay",
+                                            "gyro",
+                                            "gyro_sensitivity",
+                                            "gyro_invert_pitch",
+                                            "mouse_sensitivity",
+                                            "mouse_direct",
+                                            "disable_auto_pitch",
+                                            "volume",
+                                            "camera_fov",
+                                            "camera_distance",
+                                            "camera_height",
+                                            "bindings"};
     for (const char* Name : Owned) {
         if (Key == Name) return true;
     }
@@ -77,6 +92,7 @@ void WriteIni(const Values& V) {
         << "gyro_invert_pitch=" << V.GyroInvertPitch << "\n"
         << "mouse_sensitivity=" << V.MouseSensitivity << "\n"
         << "mouse_direct=" << V.MouseDirect << "\n"
+        << "disable_auto_pitch=" << V.DisableAutoPitch << "\n"
         << "volume=" << V.Volume << "\n"
         << "camera_fov=" << V.CameraFov << "\n"
         << "camera_distance=" << V.CameraDistance << "\n"
@@ -130,6 +146,8 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
             V.MouseSensitivity = Num;
         else if (Key == "mouse_direct")
             V.MouseDirect = Num != 0;
+        else if (Key == "disable_auto_pitch")
+            V.DisableAutoPitch = Num != 0;
         else if (Key == "volume")
             V.Volume = Num;
         else if (Key == "camera_fov")
@@ -155,6 +173,11 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
     if (const std::string SimpleOverlay = Utils::GetEnv("SPLATPORT_SIMPLE_OVERLAY"); !SimpleOverlay.empty())
         V.SimpleOverlay = SimpleOverlay[0] != '0';
     if (const std::string Gyro = Utils::GetEnv("SPLATPORT_GYRO"); !Gyro.empty()) V.Gyro = Gyro[0] != '0';
+    if (const std::string AutoPitchEnv = Utils::GetEnv({"SPLATPORT_DISABLE_AUTO_PITCH", "RBREW_DISABLE_AUTO_PITCH"});
+        !AutoPitchEnv.empty()) {
+        const std::string Lower = Utils::ToLower(AutoPitchEnv);
+        V.DisableAutoPitch = (Lower == "1" || Lower == "true" || Lower == "on" || Lower == "yes");
+    }
 }
 
 } // namespace SplatPortEngine::Runtime::Settings::Detail
