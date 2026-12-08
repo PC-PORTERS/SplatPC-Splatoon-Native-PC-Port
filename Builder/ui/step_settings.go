@@ -40,9 +40,10 @@ type StepSettingsView struct {
 	shaderSelect     *widget.Select
 	fullscreenCheck  *widget.Check
 	gsyncCheck       *widget.Check
-	gyroCheck        *widget.Check
-	mouseDirectCheck *widget.Check
-	fovSlider        *widget.Slider
+	gyroCheck             *widget.Check
+	mouseDirectCheck      *widget.Check
+	disableAutoPitchCheck *widget.Check
+	fovSlider             *widget.Slider
 	fovLabel         *widget.Label
 	volumeSlider     *widget.Slider
 	volumeLabel      *widget.Label
@@ -321,6 +322,11 @@ func (v *StepSettingsView) initUI() {
 	})
 	v.mouseDirectCheck.SetChecked(cfg.MouseDirect)
 
+	v.disableAutoPitchCheck = widget.NewCheck("Disable Auto Downward Camera Tilt (stops camera pulling down while moving)", func(b bool) {
+		cfg.DisableAutoPitch = b
+	})
+	v.disableAutoPitchCheck.SetChecked(cfg.DisableAutoPitch)
+
 	v.fovLabel = widget.NewLabel(fmt.Sprintf("%d° (Default: 55°)", cfg.CameraFOV))
 	v.fovSlider = widget.NewSlider(40, 90)
 	v.fovSlider.Value = float64(cfg.CameraFOV)
@@ -343,6 +349,7 @@ func (v *StepSettingsView) initUI() {
 				v.gyroCheck,
 				v.mouseDirectCheck,
 			),
+			v.disableAutoPitchCheck,
 			widget.NewSeparator(),
 			container.NewGridWithColumns(2,
 				container.NewVBox(
@@ -466,6 +473,7 @@ func (v *StepSettingsView) SyncUIFromConfig() {
 	}
 	v.gyroCheck.SetChecked(cfg.Gyro)
 	v.mouseDirectCheck.SetChecked(cfg.MouseDirect)
+	v.disableAutoPitchCheck.SetChecked(cfg.DisableAutoPitch)
 	v.fovSlider.SetValue(float64(cfg.CameraFOV))
 	v.fovLabel.SetText(fmt.Sprintf("%d°", cfg.CameraFOV))
 	v.volumeSlider.SetValue(float64(cfg.Volume))

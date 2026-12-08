@@ -58,6 +58,7 @@ type Configuration struct {
 	GyroInvertPitch  bool
 	MouseSensitivity int
 	MouseDirect      bool
+	DisableAutoPitch bool
 	Volume           int
 	CameraFOV        int
 	DayCycle         bool
@@ -125,6 +126,7 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		GyroInvertPitch:  false,
 		MouseSensitivity: 100,
 		MouseDirect:      true,
+		DisableAutoPitch: false,
 		Volume:           100,
 		CameraFOV:        55,
 		DayCycle:         false,

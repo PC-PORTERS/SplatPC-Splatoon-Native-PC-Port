@@ -300,3 +300,32 @@ func TestCalculateDefaultJobsRespectsMemoryAndCPU(t *testing.T) {
 		t.Errorf("CalculateDefaultJobs() = %d, expected between 1 and %d", jobs, runtime.NumCPU())
 	}
 }
+
+func TestDisableAutoPitchRoundTrip(t *testing.T) {
+	tempDir := t.TempDir()
+	cfg := DefaultConfiguration(tempDir)
+	if cfg.DisableAutoPitch {
+		t.Fatal("expected DisableAutoPitch to default to false")
+	}
+	cfg.DisableAutoPitch = true
+	if err := WriteSettingsIni(cfg, tempDir); err != nil {
+		t.Fatalf("WriteSettingsIni failed: %v", err)
+	}
+
+	iniPath := filepath.Join(tempDir, "settings.ini")
+	data, err := os.ReadFile(iniPath)
+	if err != nil {
+		t.Fatalf("Failed to read settings.ini: %v", err)
+	}
+	if !strings.Contains(string(data), "disable_auto_pitch=1") {
+		t.Fatalf("expected disable_auto_pitch=1 in settings.ini, got:\n%s", string(data))
+	}
+
+	loaded := DefaultConfiguration(tempDir)
+	if err := LoadSettingsIni(iniPath, &loaded); err != nil {
+		t.Fatalf("LoadSettingsIni failed: %v", err)
+	}
+	if !loaded.DisableAutoPitch {
+		t.Fatal("expected DisableAutoPitch to reload as true")
+	}
+}

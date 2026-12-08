@@ -1,5 +1,6 @@
 #include "Cafe/Vpad/VpadDetail.hpp"
 #include "Core/ScreenMode.hpp"
+#include "Hooks/CameraAutoPitch.hpp"
 #include "Hooks/MouseCamera.hpp"
 #include "Mods/ModLoader.hpp"
 #include "Ui/ImGuiOverlay.hpp"
@@ -210,7 +211,9 @@ void VPADRead(CPUState* Cpu) {
     WriteF32(Cpu->mem, Buf + 0x14u, Rx);
     WriteF32(Cpu->mem, Buf + 0x18u, Ry);
 
-    Hooks::SetCameraFollowRate(Cpu->mem, MouseAims);
+    if (Buttons & VpadButtonY) Hooks::CameraAutoPitch::NoteReset();
+    if (std::fabs(Ry) > 0.05f) Hooks::CameraAutoPitch::NoteVerticalInput();
+    Hooks::SetCameraFollowRate(Cpu->mem, MouseAims || Settings::GDisableAutoPitch.load(std::memory_order_relaxed));
     UpdateVpadMotion(Cpu->mem, Buf, Rx, Ry, MeasureMotionSeconds(), HasPhysGyro ? PhysGyro : nullptr,
                      HasPhysAccel ? PhysAccel : nullptr);
     Write8(Cpu->mem, Buf + VpadSlideVolumeOffset, 0xFFu);

@@ -103,6 +103,7 @@ static void PublishValues(const Values& V) {
     GGyroScale.store(V.GyroSensitivity / 100.0f, std::memory_order_relaxed);
     GMouseScale.store(V.MouseSensitivity / 100.0f, std::memory_order_relaxed);
     GMouseDirect.store(V.MouseDirect, std::memory_order_relaxed);
+    GDisableAutoPitch.store(V.DisableAutoPitch, std::memory_order_relaxed);
     GVolume.store(V.Volume / 100.0f, std::memory_order_relaxed);
     GConfirmQuit.store(V.ConfirmQuit, std::memory_order_relaxed);
     GCameraFov.store(V.CameraFov, std::memory_order_relaxed);

@@ -4,17 +4,23 @@
 #include "Core/Dispatch.hpp"
 #include "Core/KeybindMenu.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Core/Paths.hpp"
 #include "Core/PpcMath.hpp"
 #include "Core/Reservations.hpp"
 #include "Core/Settings.hpp"
+#include "Hooks/CameraAutoPitch.hpp"
 #include "Mods/ModLoader.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 
 #include <SDL3/SDL.h>
 #include <array>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace SplatPortEngine::Tests {
@@ -351,6 +357,77 @@ TEST_CASE("Menu and startup modal block mouse, wheel, keyboard, and gamepad even
     REQUIRE(DoesMenuBlockInput(true));
     REQUIRE_FALSE(DoesMenuBlockInput(false));
     REQUIRE_FALSE(HandleMenuSdlEvent(Motion));
+}
+
+TEST_CASE("Camera auto-pitch guard suppresses gradual downward pull while preserving input and snaps",
+          "[runtime][camera]") {
+    using namespace Runtime::Hooks::CameraAutoPitch;
+    using Catch::Approx;
+
+    REQUIRE(FilterGyroTarget(0.25f, 0.0f, false, false) == Approx(0.0f));
+    REQUIRE(FilterGyroTarget(0.25f, 0.0f, true, false) == Approx(0.25f));
+    REQUIRE(FilterGyroTarget(0.25f, 0.45f, true, false) == Approx(0.45f));
+    REQUIRE(FilterGyroTarget(0.25f, 0.0f, true, true) == Approx(0.0f));
+
+    AutoPitchGuard Guard;
+    // First observation latches camera address without restoring.
+    const auto R0 = Guard.PostUpdate(0x12340000u, 0.30f, 0.20f, 10.0f, 8.0f, true, false);
+    REQUIRE_FALSE(R0.RestoreAim);
+    REQUIRE_FALSE(R0.RestoreStick);
+
+    // Gradual downward auto-tilt while moving without input -> restored.
+    const auto R1 = Guard.PostUpdate(0x12340000u, 0.30f, 0.27f, 10.0f, 9.2f, true, false);
+    REQUIRE(R1.RestoreAim);
+    REQUIRE(R1.Aim == Approx(0.30f));
+    REQUIRE(R1.RestoreStick);
+    REQUIRE(R1.Stick == Approx(10.0f));
+
+    // Disabled -> never restores.
+    const auto R2 = Guard.PostUpdate(0x12340000u, 0.30f, 0.27f, 10.0f, 9.2f, false, false);
+    REQUIRE_FALSE(R2.RestoreAim);
+    REQUIRE_FALSE(R2.RestoreStick);
+
+    // Manual input or Y reset active -> allows downward movement.
+    const auto R3 = Guard.PostUpdate(0x12340000u, 0.30f, 0.27f, 10.0f, 9.2f, true, true);
+    REQUIRE_FALSE(R3.RestoreAim);
+    REQUIRE_FALSE(R3.RestoreStick);
+
+    // Instantaneous big jump (cutscene/respawn) -> allowed.
+    const auto R4 = Guard.PostUpdate(0x12340000u, 0.40f, -0.20f, 20.0f, 0.0f, true, false);
+    REQUIRE_FALSE(R4.RestoreAim);
+    REQUIRE_FALSE(R4.RestoreStick);
+}
+
+TEST_CASE("DisableAutoPitch setting persists and round-trips through settings.ini", "[runtime][settings][camera]") {
+    using namespace Runtime;
+
+    const std::filesystem::path SettingsFile = ResolveSettingsPath();
+    const std::optional<std::string> OriginalContents = [&]() -> std::optional<std::string> {
+        std::ifstream In(SettingsFile, std::ios::binary);
+        if (!In) return std::nullopt;
+        return std::string(std::istreambuf_iterator<char>(In), std::istreambuf_iterator<char>());
+    }();
+    struct FileRestore {
+        std::filesystem::path Path;
+        std::optional<std::string> Contents;
+        ~FileRestore() {
+            std::error_code Ec;
+            if (Contents) {
+                std::ofstream Out(Path, std::ios::binary | std::ios::trunc);
+                Out.write(Contents->data(), static_cast<std::streamsize>(Contents->size()));
+            } else {
+                std::filesystem::remove(Path, Ec);
+            }
+        }
+    } Guard{SettingsFile, OriginalContents};
+
+    Settings::Values V;
+    REQUIRE_FALSE(V.DisableAutoPitch);
+    V.DisableAutoPitch = true;
+    Settings::Set(V);
+    Settings::Load();
+    REQUIRE(Settings::Get().DisableAutoPitch);
+    REQUIRE(Settings::GDisableAutoPitch.load(std::memory_order_relaxed));
 }
 
 } // namespace SplatPortEngine::Tests
