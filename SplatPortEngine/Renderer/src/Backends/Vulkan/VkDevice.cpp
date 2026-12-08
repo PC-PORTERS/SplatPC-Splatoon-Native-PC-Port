@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/VkInternal.hpp"
+#include "Backends/Vulkan/PresentFx.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
 #include "Utils.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
@@ -151,6 +152,7 @@ void ShutdownDevice() {
         vkDeviceWaitIdle(S.Device);
     }
     Ui::ShutdownOverlay();
+    PresentFx::Shutdown();
     ShutdownShaderCache();
     Detail::PollCompletedSubmissions();
     Detail::ShutdownSamplerAndImageCounters(S.Device);

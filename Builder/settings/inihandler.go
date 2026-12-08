@@ -71,6 +71,46 @@ func LoadSettingsIni(filePath string, cfg *Configuration) error {
 			if n, err := strconv.Atoi(val); err == nil {
 				cfg.ShaderQuality = n
 			}
+		case "anisotropic_filtering":
+			if n, err := strconv.Atoi(val); err == nil {
+				cfg.AnisotropicFiltering = n
+			}
+		case "depth_of_field":
+			cfg.DepthOfField = (val != "0")
+		case "antialiasing":
+			cfg.AntiAliasing = (val != "0")
+			if !cfg.AntiAliasing {
+				cfg.AAMode = "off"
+			} else if cfg.AAMode == "off" || cfg.AAMode == "" {
+				cfg.AAMode = "fxaa"
+			}
+		case "aa_mode":
+			switch strings.ToLower(val) {
+			case "0", "off":
+				cfg.AAMode = "off"
+				cfg.AntiAliasing = false
+			case "2", "smaa":
+				cfg.AAMode = "smaa"
+				cfg.AntiAliasing = true
+			case "1", "fxaa":
+				cfg.AAMode = "fxaa"
+				cfg.AntiAliasing = true
+			}
+		case "upscaler":
+			switch strings.ToLower(val) {
+			case "1", "fsr", "fsr1":
+				cfg.Upscaler = "fsr"
+			case "2", "anime4k":
+				cfg.Upscaler = "anime4k"
+			default:
+				cfg.Upscaler = "off"
+			}
+		case "upscaler_sharpness":
+			if n, err := strconv.Atoi(val); err == nil {
+				cfg.UpscalerSharpness = n
+			}
+		case "motion_blur":
+			cfg.MotionBlur = (val != "0")
 		case "camera_fov":
 			if n, err := strconv.Atoi(val); err == nil {
 				cfg.CameraFOV = n
@@ -117,94 +157,129 @@ func LoadSettingsIni(filePath string, cfg *Configuration) error {
 	return nil
 }
 
+func buildOnlineSettings(cfg Configuration) (string, map[string]string) {
+	online := map[string]string{
+		"online_register": "",
+		"online_account":  "",
+		"online_boss":     "",
+		"online_nncs1":    "",
+		"online_nncs2":    "",
+	}
+	if !cfg.EnableOnline {
+		return "", online
+	}
+	online["online_register"] = strings.TrimSpace(cfg.OnlineRegister)
+	online["online_account"] = strings.TrimSpace(cfg.OnlineAccount)
+	online["online_boss"] = strings.TrimSpace(cfg.OnlineBoss)
+	online["online_nncs1"] = strings.TrimSpace(cfg.OnlineNncs1)
+	online["online_nncs2"] = strings.TrimSpace(cfg.OnlineNncs2)
+	return strings.TrimSpace(cfg.OnlineServer), online
+}
+
+func normalizeGraphicsModes(cfg Configuration) (aaMode string, upscaler string) {
+	aaMode = strings.ToLower(strings.TrimSpace(cfg.AAMode))
+	if aaMode != "off" && aaMode != "fxaa" && aaMode != "smaa" {
+		if cfg.AntiAliasing {
+			aaMode = "fxaa"
+		} else {
+			aaMode = "off"
+		}
+	}
+	upscaler = strings.ToLower(strings.TrimSpace(cfg.Upscaler))
+	if upscaler != "fsr" && upscaler != "anime4k" {
+		upscaler = "off"
+	}
+	return aaMode, upscaler
+}
+
+func updateExistingSettingsIni(filePath string, data []byte, managedValues map[string]string) error {
+	existingLines := strings.Split(string(data), "\n")
+	updatedLines := make([]string, 0, len(existingLines)+len(managedValues))
+	seenKeys := make(map[string]bool)
+
+	for _, rawLine := range existingLines {
+		line := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			updatedLines = append(updatedLines, line)
+			continue
+		}
+
+		eqIdx := strings.Index(line, "=")
+		if eqIdx < 0 {
+			updatedLines = append(updatedLines, line)
+			continue
+		}
+
+		key := strings.TrimSpace(line[:eqIdx])
+		if newVal, ok := managedValues[key]; ok {
+			updatedLines = append(updatedLines, fmt.Sprintf("%s=%s", key, newVal))
+			seenKeys[key] = true
+		} else {
+			// Preserve existing non-default and custom entries (keybindings, pad bindings, look presets, etc.)
+			updatedLines = append(updatedLines, line)
+		}
+	}
+
+	// Append any managed keys that were not originally present in the existing file
+	for key, val := range managedValues {
+		if !seenKeys[key] {
+			updatedLines = append(updatedLines, fmt.Sprintf("%s=%s", key, val))
+		}
+	}
+
+	outputContent := strings.Join(updatedLines, "\n")
+	if !strings.HasSuffix(outputContent, "\n") {
+		outputContent += "\n"
+	}
+	return os.WriteFile(filePath, []byte(outputContent), 0644)
+}
+
 // WriteSettingsIni writes configuration to settings.ini.
 // If an existing file is present, it preserves comments, custom keybindings, looks,
 // and all other non-default/unmanaged settings while updating only the managed keys.
 func WriteSettingsIni(cfg Configuration, outFolder string) error {
 	filePath := filepath.Join(outFolder, "settings.ini")
-
-	onlineServerVal := ""
-	online := map[string]string{"online_register": "", "online_account": "", "online_boss": "", "online_nncs1": "", "online_nncs2": ""}
-	if cfg.EnableOnline {
-		onlineServerVal = strings.TrimSpace(cfg.OnlineServer)
-		online["online_register"] = strings.TrimSpace(cfg.OnlineRegister)
-		online["online_account"] = strings.TrimSpace(cfg.OnlineAccount)
-		online["online_boss"] = strings.TrimSpace(cfg.OnlineBoss)
-		online["online_nncs1"] = strings.TrimSpace(cfg.OnlineNncs1)
-		online["online_nncs2"] = strings.TrimSpace(cfg.OnlineNncs2)
-	}
+	onlineServerVal, online := buildOnlineSettings(cfg)
+	aaMode, upscaler := normalizeGraphicsModes(cfg)
 
 	managedValues := map[string]string{
-		"player_name":       cfg.PlayerName,
-		"pseudo":            cfg.PlayerName,
-		"online_server":     onlineServerVal,
-		"resolution":        cfg.Resolution,
-		"plaza_60fps":       strconv.Itoa(boolToInt(cfg.Plaza60FPS)),
-		"frame_rate":        strconv.Itoa(cfg.FrameRate),
-		"gsync":             strconv.Itoa(boolToInt(cfg.GSync)),
-		"fullscreen":        strconv.Itoa(boolToInt(cfg.Fullscreen)),
-		"fps_overlay":       strconv.Itoa(boolToInt(cfg.FPSOverlay)),
-		"gyro":              strconv.Itoa(boolToInt(cfg.Gyro)),
-		"gyro_sensitivity":  strconv.Itoa(cfg.GyroSensitivity),
-		"gyro_invert_pitch": strconv.Itoa(boolToInt(cfg.GyroInvertPitch)),
-		"mouse_sensitivity": strconv.Itoa(cfg.MouseSensitivity),
-		"mouse_direct":      strconv.Itoa(boolToInt(cfg.MouseDirect)),
-		"hd_textures":       strconv.Itoa(boolToInt(cfg.UpscaleTextures)),
-		"volume":            strconv.Itoa(cfg.Volume),
-		"shader_quality":    strconv.Itoa(cfg.ShaderQuality),
-		"day_cycle":         strconv.Itoa(boolToInt(cfg.DayCycle)),
-		"clouds":            strconv.Itoa(boolToInt(cfg.Clouds)),
-		"sun_rays":          strconv.Itoa(boolToInt(cfg.SunRays)),
-		"bloom":             strconv.Itoa(cfg.Bloom),
-		"camera_fov":        strconv.Itoa(cfg.CameraFOV),
+		"player_name":           cfg.PlayerName,
+		"pseudo":                cfg.PlayerName,
+		"online_server":         onlineServerVal,
+		"resolution":            cfg.Resolution,
+		"plaza_60fps":           strconv.Itoa(boolToInt(cfg.Plaza60FPS)),
+		"frame_rate":            strconv.Itoa(cfg.FrameRate),
+		"gsync":                 strconv.Itoa(boolToInt(cfg.GSync)),
+		"fullscreen":            strconv.Itoa(boolToInt(cfg.Fullscreen)),
+		"fps_overlay":           strconv.Itoa(boolToInt(cfg.FPSOverlay)),
+		"gyro":                  strconv.Itoa(boolToInt(cfg.Gyro)),
+		"gyro_sensitivity":      strconv.Itoa(cfg.GyroSensitivity),
+		"gyro_invert_pitch":     strconv.Itoa(boolToInt(cfg.GyroInvertPitch)),
+		"mouse_sensitivity":     strconv.Itoa(cfg.MouseSensitivity),
+		"mouse_direct":          strconv.Itoa(boolToInt(cfg.MouseDirect)),
+		"hd_textures":           strconv.Itoa(boolToInt(cfg.UpscaleTextures)),
+		"volume":                strconv.Itoa(cfg.Volume),
+		"shader_quality":        strconv.Itoa(cfg.ShaderQuality),
+		"anisotropic_filtering": strconv.Itoa(cfg.AnisotropicFiltering),
+		"depth_of_field":        strconv.Itoa(boolToInt(cfg.DepthOfField)),
+		"antialiasing":          strconv.Itoa(boolToInt(aaMode != "off")),
+		"aa_mode":               aaMode,
+		"upscaler":              upscaler,
+		"upscaler_sharpness":    strconv.Itoa(cfg.UpscalerSharpness),
+		"motion_blur":           strconv.Itoa(boolToInt(cfg.MotionBlur)),
+		"day_cycle":             strconv.Itoa(boolToInt(cfg.DayCycle)),
+		"clouds":                strconv.Itoa(boolToInt(cfg.Clouds)),
+		"sun_rays":              strconv.Itoa(boolToInt(cfg.SunRays)),
+		"bloom":                 strconv.Itoa(cfg.Bloom),
+		"camera_fov":            strconv.Itoa(cfg.CameraFOV),
 	}
 	for key, val := range online {
 		managedValues[key] = val
 	}
 
-	data, err := os.ReadFile(filePath)
-	if err == nil {
-		// Non-destructive update of existing file
-		existingLines := strings.Split(string(data), "\n")
-		updatedLines := make([]string, 0, len(existingLines)+len(managedValues))
-		seenKeys := make(map[string]bool)
-
-		for _, rawLine := range existingLines {
-			line := strings.TrimRight(rawLine, "\r")
-			trimmed := strings.TrimSpace(line)
-			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-				updatedLines = append(updatedLines, line)
-				continue
-			}
-
-			eqIdx := strings.Index(line, "=")
-			if eqIdx < 0 {
-				updatedLines = append(updatedLines, line)
-				continue
-			}
-
-			key := strings.TrimSpace(line[:eqIdx])
-			if newVal, ok := managedValues[key]; ok {
-				updatedLines = append(updatedLines, fmt.Sprintf("%s=%s", key, newVal))
-				seenKeys[key] = true
-			} else {
-				// Preserve existing non-default and custom entries (keybindings, pad bindings, look presets, etc.)
-				updatedLines = append(updatedLines, line)
-			}
-		}
-
-		// Append any managed keys that were not originally present in the existing file
-		for key, val := range managedValues {
-			if !seenKeys[key] {
-				updatedLines = append(updatedLines, fmt.Sprintf("%s=%s", key, val))
-			}
-		}
-
-		outputContent := strings.Join(updatedLines, "\n")
-		if !strings.HasSuffix(outputContent, "\n") {
-			outputContent += "\n"
-		}
-		return os.WriteFile(filePath, []byte(outputContent), 0644)
+	if data, err := os.ReadFile(filePath); err == nil {
+		return updateExistingSettingsIni(filePath, data, managedValues)
 	}
 
 	// No existing file: create standard default configuration
@@ -233,8 +308,13 @@ day_length=24
 clouds=%d
 sun_rays=%d
 bloom=%d
-antialiasing=1
-motion_blur=1
+antialiasing=%d
+aa_mode=%s
+upscaler=%s
+upscaler_sharpness=%d
+motion_blur=%d
+depth_of_field=%d
+anisotropic_filtering=%d
 camera_fov=%d
 focus_blur=0
 vignette=0
@@ -284,6 +364,13 @@ bindings=2
 		boolToInt(cfg.Clouds),
 		boolToInt(cfg.SunRays),
 		cfg.Bloom,
+		boolToInt(aaMode != "off"),
+		aaMode,
+		upscaler,
+		cfg.UpscalerSharpness,
+		boolToInt(cfg.MotionBlur),
+		boolToInt(cfg.DepthOfField),
+		cfg.AnisotropicFiltering,
 		cfg.CameraFOV,
 		boolToInt(cfg.MouseDirect),
 		boolToInt(cfg.UpscaleTextures),

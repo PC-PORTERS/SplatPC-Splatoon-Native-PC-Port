@@ -2,12 +2,15 @@
 #include "Core/MemoryAccess.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkStageDescriptorCache.hpp"
+#include "Backends/Vulkan/PresentFx.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/Surface.hpp"
+#include "Ui/DisplaySettings.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
@@ -237,6 +240,113 @@ TEST_CASE("Non-push StageDescriptors safely bind dynamic UBO and image sets unde
     ShutdownDescriptorPools();
     vkDestroyPipelineLayout(Dev, PipeLayout, nullptr);
     vkDestroyDescriptorSetLayout(Dev, DsLayout, nullptr);
+}
+
+TEST_CASE("Vulkan 8K display limit checks and PresentFx compute passes run without validation errors",
+          "[renderer][vulkan][present_fx]") {
+    using namespace Renderer::Backends::Gx2;
+    using namespace Renderer::Backends::Gx2::Internal;
+    namespace Vk = Renderer::Vulkan;
+    namespace Ui = Renderer::Ui;
+
+    if (!Vk::IsDeviceReady() && !Vk::InitDevice(nullptr, true)) SKIP("No Vulkan ICD available");
+    InitRenderer();
+
+    const auto& Lim = Vk::GetCaps().Limits;
+    const bool Ok8k = SetDisplayResolution(7680u, 4320u);
+    const bool Supported8k = 7680u <= Lim.maxImageDimension2D && 4320u <= Lim.maxImageDimension2D &&
+                             7680u <= Lim.maxFramebufferWidth && 4320u <= Lim.maxFramebufferHeight;
+    REQUIRE(Ok8k == Supported8k);
+    REQUIRE_FALSE(SetDisplayResolution(Lim.maxImageDimension2D + 1u, 720u));
+
+    constexpr uint32_t kW = 128u, kH = 72u;
+    Vk::Image Src{};
+    Vk::ImageDesc Desc{};
+    Desc.Format = VK_FORMAT_R8G8B8A8_UNORM;
+    Desc.Width = kW;
+    Desc.Height = kH;
+    Desc.Usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    REQUIRE(Vk::CreateImage(Src, Desc));
+
+    const Vk::UploadSpan Span = Vk::AllocateUpload(size_t(kW) * kH * 4u, 16u);
+    REQUIRE(Span.Data != nullptr);
+    for (uint32_t Y = 0u; Y < kH; ++Y) {
+        for (uint32_t X = 0u; X < kW; ++X) {
+            const bool Hi = (int(X) - int(Y) * 2) > 0;
+            uint8_t* P = Span.Data + (size_t(Y) * kW + X) * 4u;
+            P[0] = Hi ? 240u : 20u;
+            P[1] = Hi ? 240u : 20u;
+            P[2] = Hi ? 240u : 20u;
+            P[3] = 255u;
+        }
+    }
+    VkBufferImageCopy Region{};
+    Region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+    Region.imageExtent = {kW, kH, 1u};
+    Vk::SyncImageForWrite(Src, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
+    vkCmdCopyBufferToImage(Vk::GetCommandBuffer(), Span.BufferHandle, Src.Handle, VK_IMAGE_LAYOUT_GENERAL, 1u, &Region);
+    Vk::NoteImageWriteStage(Src, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+
+    const int OffAa = static_cast<int>(Ui::AntiAliasingMode::Off);
+    const int FxaaAa = static_cast<int>(Ui::AntiAliasingMode::Fxaa);
+    const int SmaaAa = static_cast<int>(Ui::AntiAliasingMode::Smaa);
+    const int OffUp = static_cast<int>(Ui::UpscalerMode::Off);
+    const int FsrUp = static_cast<int>(Ui::UpscalerMode::Fsr);
+    const int AnimeUp = static_cast<int>(Ui::UpscalerMode::Anime4K);
+
+    // 1. Off + Off fast path.
+    const auto Off = Vk::PresentFx::ApplyExplicit(Src, kW, kH, 256u, 144u, OffAa, OffUp, 70);
+    REQUIRE(Off.Img == nullptr);
+
+    // 2. FXAA + Off (same resolution).
+    const auto Fxaa = Vk::PresentFx::ApplyExplicit(Src, kW, kH, kW, kH, FxaaAa, OffUp, 70);
+    REQUIRE(Fxaa.Img != nullptr);
+    REQUIRE(Fxaa.Width == kW);
+    REQUIRE(Fxaa.Height == kH);
+    std::vector<uint8_t> Pixels;
+    REQUIRE(
+        Vk::ReadImageSubresource(*const_cast<Vk::Image*>(Fxaa.Img), VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, kW, kH, Pixels));
+    REQUIRE(Pixels[(2u * kW + 100u) * 4u] >= 230u);
+    REQUIRE(Pixels[(50u * kW + 4u) * 4u] <= 30u);
+
+    // 3. SMAA + Off (same resolution, 3-pass).
+    const auto Smaa = Vk::PresentFx::ApplyExplicit(Src, kW, kH, kW, kH, SmaaAa, OffUp, 70);
+    REQUIRE(Smaa.Img != nullptr);
+    REQUIRE(Smaa.Width == kW);
+    REQUIRE(Smaa.Height == kH);
+    REQUIRE(
+        Vk::ReadImageSubresource(*const_cast<Vk::Image*>(Smaa.Img), VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, kW, kH, Pixels));
+    REQUIRE(Pixels[(2u * kW + 100u) * 4u] >= 230u);
+    REQUIRE(Pixels[(50u * kW + 4u) * 4u] <= 30u);
+
+    // 4. FSR 1.0 (EASU + RCAS 2x upscale, and RCAS-only 1x).
+    const auto Fsr2x = Vk::PresentFx::ApplyExplicit(Src, kW, kH, kW * 2u, kH * 2u, OffAa, FsrUp, 80);
+    REQUIRE(Fsr2x.Img != nullptr);
+    REQUIRE(Fsr2x.Width == kW * 2u);
+    REQUIRE(Fsr2x.Height == kH * 2u);
+    REQUIRE(Vk::ReadImageSubresource(*const_cast<Vk::Image*>(Fsr2x.Img), VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, kW * 2u,
+                                     kH * 2u, Pixels));
+    REQUIRE(Pixels[(4u * (kW * 2u) + 200u) * 4u] >= 230u);
+    REQUIRE(Pixels[(100u * (kW * 2u) + 8u) * 4u] <= 30u);
+
+    const auto Fsr1x = Vk::PresentFx::ApplyExplicit(Src, kW, kH, kW, kH, OffAa, FsrUp, 80);
+    REQUIRE(Fsr1x.Img != nullptr);
+    REQUIRE(Fsr1x.Width == kW);
+    REQUIRE(Fsr1x.Height == kH);
+
+    // 5. SMAA + Anime4K 2x upscale.
+    const auto A4k = Vk::PresentFx::ApplyExplicit(Src, kW, kH, kW * 2u, kH * 2u, SmaaAa, AnimeUp, 75);
+    REQUIRE(A4k.Img != nullptr);
+    REQUIRE(A4k.Width == kW * 2u);
+    REQUIRE(A4k.Height == kH * 2u);
+    REQUIRE(Vk::ReadImageSubresource(*const_cast<Vk::Image*>(A4k.Img), VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, kW * 2u,
+                                     kH * 2u, Pixels));
+    REQUIRE(Pixels[(4u * (kW * 2u) + 200u) * 4u] >= 230u);
+    REQUIRE(Pixels[(100u * (kW * 2u) + 8u) * 4u] <= 30u);
+
+    REQUIRE(Vk::GetValidationErrorCount() == 0u);
+    Vk::PresentFx::Shutdown();
+    Vk::DestroyImage(Src);
 }
 
 } // namespace SplatPortEngine::Tests
