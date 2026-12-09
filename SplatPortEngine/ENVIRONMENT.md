@@ -52,7 +52,8 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 
 | Variable | Values / Default | Description |
 | --- | --- | --- |
-| `SPLATPORT_LOG_LEVEL` | `debug`, `info` (default), `warning`, `error`, `fatal`, `off` | Minimum level written to stderr. |
+| `SPLATPORT_LOG_LEVEL` | `debug`, `info` (default), `warning`, `error`, `fatal`, `off` | Minimum level written to stderr and the log file. |
+| `SPLATPORT_LOG_FILE` | `latest.log` (default), `<file>`, `0`/`off`/`none` | Path of the log file (overwritten each run); `0`/`off`/`none` disables file logging. |
 | `SPLATPORT_COLOR` | `0` disables, anything else enables | Forces ANSI colours on or off. |
 | `NO_COLOR` | unset | Standard convention: set to disable colours. |
 | `SPLATPORT_MEM_TRACE` | off | Logs every guest heap allocation/free with the caller `lr`. |

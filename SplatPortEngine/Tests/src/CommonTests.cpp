@@ -94,4 +94,35 @@ TEST_CASE("Common file write-if-changed and layout invariants", "[common][file][
     std::filesystem::remove(Tmp, Ec);
 }
 
+TEST_CASE("Logger writes plain-text entries to log file", "[common][logger]") {
+    const auto TmpLog = std::filesystem::temp_directory_path() / "splatport_latest_test.log";
+    std::error_code Ec;
+    std::filesystem::remove(TmpLog, Ec);
+
+    const bool PrevColor = Utils::Logger::IsColorEnabled();
+    const Utils::LogLevel PrevLevel = Utils::Logger::GetLevel();
+
+    Utils::Logger::SetLevel(Utils::LogLevel::Info);
+    Utils::Logger::SetColorEnabled(true);
+    Utils::Logger::SetLogFile(TmpLog.string());
+    REQUIRE(Utils::Logger::GetLogFile() == TmpLog.string());
+
+    Utils::Logger::WriteLine(Utils::LogLevel::Info, "TEST", "hello log file");
+    Utils::TraceLog(Utils::LogLevel::Warning, "TAG2", "value=%d", 42);
+
+    // Disable file logging to flush/close the handle before reading.
+    Utils::Logger::SetLogFile("");
+    REQUIRE(Utils::Logger::GetLogFile().empty());
+
+    const auto Content = Utils::ReadTextFile(TmpLog.string());
+    REQUIRE(Content.has_value());
+    REQUIRE(Content->find("[INFO] [TEST] hello log file\n") != std::string::npos);
+    REQUIRE(Content->find("[WARN] [TAG2] value=42\n") != std::string::npos);
+    REQUIRE(Content->find("\033[") == std::string::npos);
+
+    Utils::Logger::SetColorEnabled(PrevColor);
+    Utils::Logger::SetLevel(PrevLevel);
+    std::filesystem::remove(TmpLog, Ec);
+}
+
 } // namespace SplatPortEngine::Tests

@@ -20,6 +20,8 @@ public:
     static LogLevel GetLevel();
     static void SetColorEnabled(bool Enabled);
     static bool IsColorEnabled();
+    static void SetLogFile(std::string_view Path);
+    static std::string GetLogFile();
 
 #if defined(__GNUC__) || defined(__clang__)
     __attribute__((format(printf, 3, 4)))

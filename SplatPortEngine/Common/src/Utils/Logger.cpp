@@ -80,6 +80,59 @@ std::mutex& OutputMutex() {
     return Mutex;
 }
 
+struct LogFileState {
+    std::FILE* Handle{nullptr};
+    std::string Path;
+    bool Initialized{false};
+    bool Destroyed{false};
+
+    ~LogFileState() {
+        Destroyed = true;
+        if (Handle) {
+            std::fclose(Handle);
+            Handle = nullptr;
+        }
+    }
+};
+
+LogFileState& LogFile() {
+    static LogFileState State;
+    return State;
+}
+
+bool IsDisabledLogPath(std::string_view Path) {
+    return Path == "0" || Path == "off" || Path == "none";
+}
+
+void OpenLogFileLocked(std::string_view Path) {
+    LogFileState& State = LogFile();
+    if (State.Destroyed) return;
+    if (State.Handle) {
+        std::fclose(State.Handle);
+        State.Handle = nullptr;
+    }
+    State.Initialized = true;
+    if (Path.empty() || IsDisabledLogPath(Path)) {
+        State.Path.clear();
+        return;
+    }
+    State.Path.assign(Path);
+    State.Handle = std::fopen(State.Path.c_str(), "w");
+    if (!State.Handle) {
+        State.Path.clear();
+    }
+}
+
+std::FILE* EnsureLogFileLocked() {
+    LogFileState& State = LogFile();
+    if (State.Destroyed) return nullptr;
+    if (!State.Initialized) {
+        const std::string EnvPath = GetEnv("SPLATPORT_LOG_FILE");
+        OpenLogFileLocked(EnvPath.empty() ? std::string_view("latest.log") : std::string_view(EnvPath));
+    }
+    return State.Handle;
+}
+
 const char* LevelName(LogLevel Level) {
     switch (Level) {
     case LogLevel::Debug: return "DEBUG";
@@ -115,6 +168,15 @@ void EmitFormatted(LogLevel Level, const char* Tag, std::string_view Message) {
     std::fwrite(Message.data(), 1, Message.size(), stderr);
     if (Message.empty() || Message.back() != '\n') std::fputc('\n', stderr);
     std::fflush(stderr);
+
+    if (std::FILE* File = EnsureLogFileLocked()) {
+        std::fprintf(File, "[%s]", LevelName(Level));
+        if (Tag && *Tag) std::fprintf(File, " [%s]", Tag);
+        std::fputc(' ', File);
+        std::fwrite(Message.data(), 1, Message.size(), File);
+        if (Message.empty() || Message.back() != '\n') std::fputc('\n', File);
+        std::fflush(File);
+    }
 }
 
 } // namespace SplatPortEngine::Utils::Detail
@@ -132,6 +194,15 @@ void Logger::SetColorEnabled(bool Enabled) {
 }
 bool Logger::IsColorEnabled() {
     return Detail::ColorFlag();
+}
+void Logger::SetLogFile(std::string_view Path) {
+    std::lock_guard<std::mutex> Lock(Detail::OutputMutex());
+    Detail::OpenLogFileLocked(Path);
+}
+std::string Logger::GetLogFile() {
+    std::lock_guard<std::mutex> Lock(Detail::OutputMutex());
+    Detail::EnsureLogFileLocked();
+    return Detail::LogFile().Path;
 }
 
 void Logger::WriteLine(LogLevel Level, const char* Tag, std::string_view Message) {
