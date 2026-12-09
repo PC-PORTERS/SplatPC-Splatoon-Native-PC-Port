@@ -156,4 +156,4 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | Variable | Values / Default | Description |
 | --- | --- | --- |
 | `SPLATPORT_PLAZA_60FPS` | `0`, `1`, anything else = adaptive | Plaza frame rate mode: console 30 FPS, locked 60 FPS, or adaptive. |
-| `SPLATPORT_DISCORD_APP_ID` | `discord_app_id.txt` | Discord application ID for Rich Presence. |
+| `SPLATPORT_DISCORD_APP_ID` | `1579974725302751455` | Discord application ID override for Rich Presence. |

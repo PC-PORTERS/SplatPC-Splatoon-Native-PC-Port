@@ -26,4 +26,11 @@ target_compile_definitions(SplatPortTests PRIVATE
 )
 
 add_dependencies(SplatPortTests SplatPortTestMod)
+if(TARGET SplatPortDiscordRpcMod)
+    target_include_directories(SplatPortTests PRIVATE "${CMAKE_SOURCE_DIR}/Mods/DiscordRpcMod/include")
+    target_compile_definitions(SplatPortTests PRIVATE
+        SPLATPORT_DISCORD_RPC_MOD_PATH="$<TARGET_FILE:SplatPortDiscordRpcMod>"
+    )
+    add_dependencies(SplatPortTests SplatPortDiscordRpcMod)
+endif()
 catch_discover_tests(SplatPortTests)
