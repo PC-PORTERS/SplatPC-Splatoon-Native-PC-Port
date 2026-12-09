@@ -117,7 +117,7 @@ void OpenLogFileLocked(std::string_view Path) {
         return;
     }
     State.Path.assign(Path);
-    State.Handle = std::fopen(State.Path.c_str(), "w");
+    State.Handle = std::fopen(State.Path.c_str(), "wb");
     if (!State.Handle) {
         State.Path.clear();
     }
