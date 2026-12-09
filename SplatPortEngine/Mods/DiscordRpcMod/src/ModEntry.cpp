@@ -10,11 +10,8 @@ static const SplatModHost* ActiveHost = nullptr;
 static SplatModHookHandle FrameSwapHook = 0;
 static int LastSceneType = -999;
 static bool LastBootingState = true;
-
-static PresenceClient& GetClient() {
-    static PresenceClient Instance;
-    return Instance;
-}
+// Managed explicitly in splatmod_init/splatmod_shutdown so dlclose never leaves a __cxa_atexit entry behind.
+static PresenceClient* ClientInstance = nullptr;
 
 static SplatModLogLevel ToSdkLogLevel(RpcLogLevel Level) {
     switch (Level) {
@@ -34,7 +31,7 @@ static void ForwardLog(RpcLogLevel Level, const char* Message) {
 
 static void OnFrameSwap(uint8_t* Mem, uint64_t SwapCount, void* User) {
     (void)User;
-    if (!ActiveHost || !GetClient().IsRunning()) {
+    if (!ActiveHost || !ClientInstance || !ClientInstance->IsRunning()) {
         return;
     }
 
@@ -43,7 +40,7 @@ static void OnFrameSwap(uint8_t* Mem, uint64_t SwapCount, void* User) {
         return;
     }
 
-    GetClient().PollCallbacks();
+    ClientInstance->PollCallbacks();
 
     if (!ActiveHost->active_scene_type) {
         return;
@@ -60,7 +57,7 @@ static void OnFrameSwap(uint8_t* Mem, uint64_t SwapCount, void* User) {
     LastBootingState = IsBooting;
 
     const SceneActivity Mapped = MapSceneActivity(SceneType, SwapCount);
-    GetClient().UpdateActivity({Mapped.State, Mapped.Details, Mapped.LargeImage, Mapped.LargeText});
+    ClientInstance->UpdateActivity({Mapped.State, Mapped.Details, Mapped.LargeImage, Mapped.LargeText});
 }
 
 static const SplatModInfo ModMetadata = {
@@ -84,7 +81,12 @@ SPLATMOD_EXPORT bool splatmod_init(const SplatModHost* Host) {
     LastSceneType = -999;
     LastBootingState = true;
 
-    if (!GetClient().Start(&ForwardLog)) {
+    if (!ClientInstance) {
+        ClientInstance = new PresenceClient();
+    }
+    if (!ClientInstance->Start(&ForwardLog)) {
+        delete ClientInstance;
+        ClientInstance = nullptr;
         return true;
     }
 
@@ -103,6 +105,10 @@ SPLATMOD_EXPORT void splatmod_shutdown(void) {
         FrameSwapHook = 0;
     }
 
-    GetClient().Shutdown();
+    if (ClientInstance) {
+        ClientInstance->Shutdown();
+        delete ClientInstance;
+        ClientInstance = nullptr;
+    }
     ActiveHost = nullptr;
 }
