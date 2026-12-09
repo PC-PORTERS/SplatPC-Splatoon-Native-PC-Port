@@ -13,7 +13,7 @@
 #include "Gx2/FrameInterp.hpp"
 #include "Gx2/Surface.hpp"
 #include "Mods/ModLoader.hpp"
-#include "Online/OnlineBoot.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 #include "Utils.hpp"
 
@@ -78,7 +78,7 @@ static void GX2SwapScanBuffers(CPUState* Cpu) {
     if (SwapNum == 1u) {
         Utils::TraceLog(Utils::LogLevel::Info, "gx2", "GX2SwapScanBuffers called for the first time\n");
 #if defined(SPLATPORT_HAVE_SDL3) || defined(HAVE_SDL3)
-        if (GameManager::SdlWindowHandle() && Online::NeedsStartupLogin()) {
+        if (GameManager::SdlWindowHandle() && Online::OnlineManager::NeedsStartupPrompt()) {
             SyncStartupLoginModal();
             SDL_SetWindowRelativeMouseMode(static_cast<SDL_Window*>(GameManager::SdlWindowHandle()), false);
             SDL_ShowCursor();

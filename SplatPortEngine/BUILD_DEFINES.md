@@ -65,8 +65,7 @@ Pass these explicitly, for example with `-DCMAKE_CXX_FLAGS="-DSPLATPORT_APP_VERS
 | Macro | Effect when defined |
 | --- | --- |
 | `SPLATPORT_HYPER_OPTIMIZE` | Assumes arena accesses are valid (`ArenaAccess` skips the bounds check) and takes the fast write path in `StoreBytes` instead of the observed/reservation path. The CMake option of the same name exists but is not forwarded to the compiler in the current tree, so the macro has to be passed manually until that is wired. |
-| `SPLATPORT_APP_VERSION` | Default application version string sent with the online install attestation. |
-| `SPLATPORT_DEFAULT_INTEGRITY_ROOT` | Default root directory searched for `scripts/integrity-manifest.txt`. |
+| `SPLATPORT_APP_VERSION` | Optional application version string injected into `SplatPortRuntime` from the release tag. |
 | `SPLAT_DEFAULT_GUEST_MEMORY_SIZE` | Guest memory arena size; defaults to `0xFA000000`. |
 
 ## Internal macros (not build switches)

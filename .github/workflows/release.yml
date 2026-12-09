@@ -61,12 +61,11 @@ jobs:
           sudo mv squashfs-root /opt/appimagetool
           sudo ln -s /opt/appimagetool/AppRun /usr/local/bin/appimagetool
 
-      - name: Generate Integrity Manifest
+      - name: Determine Version Tag
         id: version
         run: |
           TAG="${{ github.event.release.tag_name || github.event.inputs.tag || github.ref_name }}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          python3 scripts/integrity.py --make "$TAG"
 
       - name: Bundle Builder Assets
         run: |
@@ -141,13 +140,12 @@ jobs:
         run: |
           "C:\msys64\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Generate Integrity Manifest
+      - name: Determine Version Tag
         id: win_version
         shell: pwsh
         run: |
           $tag = "${{ github.event.release.tag_name || github.event.inputs.tag || github.ref_name }}"
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          python scripts/integrity.py --make "$tag"
 
       - name: Bundle Builder Assets
         shell: pwsh
@@ -215,11 +213,6 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Generate Integrity Manifest
-        run: |
-          python3 scripts/integrity.py --make "${{ steps.tag.outputs.tag }}"
-          cp scripts/integrity-manifest.txt release-assets/integrity-manifest.txt
-
       - name: Generate Checksums
         run: |
           cd release-assets
@@ -251,5 +244,4 @@ jobs:
             release-assets/SplatPC-Builder-Windows-x64.zip
             release-assets/SHA256SUMS.txt
             release-assets/SHA256SUMS-BUILDER.txt
-            release-assets/integrity-manifest.txt
             recomplauncher.json

@@ -39,7 +39,7 @@ An unofficial native PC port of **Splatoon (Wii U)** for **Windows and Linux**, 
 
 ---
 
-**Online server:** pick the SplatPC community server, [Protarium Network](https://protarium.online) or your own in the builder settings.
+**Online:** Multiples backends for online servers
 
 ## Requirements
 

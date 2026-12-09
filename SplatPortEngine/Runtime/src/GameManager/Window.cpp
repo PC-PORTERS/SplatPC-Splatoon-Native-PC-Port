@@ -6,7 +6,7 @@
 #include "Gx2/AsyncContext.hpp"
 #include "Gx2/RenderApi.hpp"
 #include "Mods/ModLoader.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 #include "Utils.hpp"
 
@@ -84,7 +84,7 @@ void UpdateWindowTitle() {
     }
 
     const char* ModeStr = CurrentScreenMode.load(std::memory_order_relaxed) == ScreenMode::Tv ? "TV" : "Gamepad";
-    const char* ExtraHint = Online::GetOnlineConfig().Online ? "F4=social" : "F11=window";
+    const char* ExtraHint = Online::OnlineManager::IsOnline() ? "F4=social" : "F11=window";
 
     char Title[256]{};
     std::snprintf(Title, sizeof(Title), "Splatoon | %s | Vulkan [F3=overlay | Tab=view | %s]", ModeStr, ExtraHint);
