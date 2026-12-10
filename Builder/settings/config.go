@@ -51,12 +51,6 @@ type Configuration struct {
 	Plaza60FPS           bool
 	ShaderQuality        int    // 0: Off, 1: Low, 2: Balanced, 3: High
 	AnisotropicFiltering int    // 0: Auto, 2, 4, 8, 16
-	DepthOfField         bool   // Background DOF blur
-	AntiAliasing         bool   // FXAA + TAA edge smoothing
-	AAMode               string // "off", "fxaa", "smaa"
-	Upscaler             string // "off", "fsr", "anime4k"
-	UpscalerSharpness    int    // 0..100
-	MotionBlur           bool   // Camera motion blur
 	Fullscreen           bool   // default false
 	GSync                bool   // default false
 	FPSOverlay           bool
@@ -124,13 +118,7 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		FrameRate:            60,
 		Plaza60FPS:           true,
 		ShaderQuality:        0, // Original clean game at 60 fps
-		AnisotropicFiltering: 0, // Auto (game default)
-		DepthOfField:         true,
-		AntiAliasing:         true,
-		AAMode:               "fxaa",
-		Upscaler:             "off",
-		UpscalerSharpness:    70,
-		MotionBlur:           true,
+		AnisotropicFiltering: 0,
 		Fullscreen:           false,
 		GSync:                false,
 		FPSOverlay:           false,

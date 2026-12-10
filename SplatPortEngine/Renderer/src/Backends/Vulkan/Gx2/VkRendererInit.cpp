@@ -6,7 +6,6 @@
 #include "MemoryLayout.hpp"
 #include "ModRenderBridge.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
-#include "Backends/Vulkan/PresentFx.hpp"
 #include "Ui/DisplaySettings.hpp"
 #include "Utils.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
@@ -253,7 +252,6 @@ void ShutdownRenderer() {
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return;
     Internal::EndRendering();
     ::SplatPortEngine::Renderer::Vulkan::FinishCommands();
-    ::SplatPortEngine::Renderer::Vulkan::PresentFx::Shutdown();
     ModRenderBridge::NotifyShutdown();
     Internal::ShutdownQueries();
     Internal::ShutdownDrawEngine();

@@ -75,42 +75,6 @@ func LoadSettingsIni(filePath string, cfg *Configuration) error {
 			if n, err := strconv.Atoi(val); err == nil {
 				cfg.AnisotropicFiltering = n
 			}
-		case "depth_of_field":
-			cfg.DepthOfField = (val != "0")
-		case "antialiasing":
-			cfg.AntiAliasing = (val != "0")
-			if !cfg.AntiAliasing {
-				cfg.AAMode = "off"
-			} else if cfg.AAMode == "off" || cfg.AAMode == "" {
-				cfg.AAMode = "fxaa"
-			}
-		case "aa_mode":
-			switch strings.ToLower(val) {
-			case "0", "off":
-				cfg.AAMode = "off"
-				cfg.AntiAliasing = false
-			case "2", "smaa":
-				cfg.AAMode = "smaa"
-				cfg.AntiAliasing = true
-			case "1", "fxaa":
-				cfg.AAMode = "fxaa"
-				cfg.AntiAliasing = true
-			}
-		case "upscaler":
-			switch strings.ToLower(val) {
-			case "1", "fsr", "fsr1":
-				cfg.Upscaler = "fsr"
-			case "2", "anime4k":
-				cfg.Upscaler = "anime4k"
-			default:
-				cfg.Upscaler = "off"
-			}
-		case "upscaler_sharpness":
-			if n, err := strconv.Atoi(val); err == nil {
-				cfg.UpscalerSharpness = n
-			}
-		case "motion_blur":
-			cfg.MotionBlur = (val != "0")
 		case "camera_fov":
 			if n, err := strconv.Atoi(val); err == nil {
 				cfg.CameraFOV = n
@@ -176,22 +140,6 @@ func buildOnlineSettings(cfg Configuration) (string, map[string]string) {
 	return strings.TrimSpace(cfg.OnlineServer), online
 }
 
-func normalizeGraphicsModes(cfg Configuration) (aaMode string, upscaler string) {
-	aaMode = strings.ToLower(strings.TrimSpace(cfg.AAMode))
-	if aaMode != "off" && aaMode != "fxaa" && aaMode != "smaa" {
-		if cfg.AntiAliasing {
-			aaMode = "fxaa"
-		} else {
-			aaMode = "off"
-		}
-	}
-	upscaler = strings.ToLower(strings.TrimSpace(cfg.Upscaler))
-	if upscaler != "fsr" && upscaler != "anime4k" {
-		upscaler = "off"
-	}
-	return aaMode, upscaler
-}
-
 func updateExistingSettingsIni(filePath string, data []byte, managedValues map[string]string) error {
 	existingLines := strings.Split(string(data), "\n")
 	updatedLines := make([]string, 0, len(existingLines)+len(managedValues))
@@ -241,7 +189,6 @@ func updateExistingSettingsIni(filePath string, data []byte, managedValues map[s
 func WriteSettingsIni(cfg Configuration, outFolder string) error {
 	filePath := filepath.Join(outFolder, "settings.ini")
 	onlineServerVal, online := buildOnlineSettings(cfg)
-	aaMode, upscaler := normalizeGraphicsModes(cfg)
 
 	managedValues := map[string]string{
 		"player_name":           cfg.PlayerName,
@@ -262,12 +209,6 @@ func WriteSettingsIni(cfg Configuration, outFolder string) error {
 		"volume":                strconv.Itoa(cfg.Volume),
 		"shader_quality":        strconv.Itoa(cfg.ShaderQuality),
 		"anisotropic_filtering": strconv.Itoa(cfg.AnisotropicFiltering),
-		"depth_of_field":        strconv.Itoa(boolToInt(cfg.DepthOfField)),
-		"antialiasing":          strconv.Itoa(boolToInt(aaMode != "off")),
-		"aa_mode":               aaMode,
-		"upscaler":              upscaler,
-		"upscaler_sharpness":    strconv.Itoa(cfg.UpscalerSharpness),
-		"motion_blur":           strconv.Itoa(boolToInt(cfg.MotionBlur)),
 		"day_cycle":             strconv.Itoa(boolToInt(cfg.DayCycle)),
 		"clouds":                strconv.Itoa(boolToInt(cfg.Clouds)),
 		"sun_rays":              strconv.Itoa(boolToInt(cfg.SunRays)),
@@ -308,12 +249,8 @@ day_length=24
 clouds=%d
 sun_rays=%d
 bloom=%d
-antialiasing=%d
-aa_mode=%s
-upscaler=%s
-upscaler_sharpness=%d
-motion_blur=%d
-depth_of_field=%d
+antialiasing=1
+motion_blur=1
 anisotropic_filtering=%d
 camera_fov=%d
 focus_blur=0
@@ -364,12 +301,6 @@ bindings=2
 		boolToInt(cfg.Clouds),
 		boolToInt(cfg.SunRays),
 		cfg.Bloom,
-		boolToInt(aaMode != "off"),
-		aaMode,
-		upscaler,
-		cfg.UpscalerSharpness,
-		boolToInt(cfg.MotionBlur),
-		boolToInt(cfg.DepthOfField),
 		cfg.AnisotropicFiltering,
 		cfg.CameraFOV,
 		boolToInt(cfg.MouseDirect),

@@ -75,10 +75,6 @@ void DefaultBindings(std::array<int, ActionCount>& Keys, std::array<int, ActionC
 void Normalize(Values& V) {
     V.ResolutionIndex = std::clamp(V.ResolutionIndex, 0, static_cast<int>(Resolution::Count) - 1);
     V.AnisotropicFiltering = Renderer::Ui::SanitizeAnisotropy(V.AnisotropicFiltering);
-    V.AaMode = std::clamp(V.AaMode, 0, static_cast<int>(Renderer::Ui::AntiAliasingMode::Count) - 1);
-    V.AntiAliasing = (V.AaMode != static_cast<int>(Renderer::Ui::AntiAliasingMode::Off));
-    V.Upscaler = std::clamp(V.Upscaler, 0, static_cast<int>(Renderer::Ui::UpscalerMode::Count) - 1);
-    V.UpscalerSharpness = std::clamp(V.UpscalerSharpness, 0, 100);
     V.GyroSensitivity = std::clamp(V.GyroSensitivity, 25, 300);
     V.MouseSensitivity = std::clamp(V.MouseSensitivity, 25, 400);
     V.Volume = std::clamp(V.Volume, 0, 100);
@@ -124,9 +120,6 @@ static void PublishValues(const Values& V) {
     Disp.Fps120.store(V.FrameRate >= 120, std::memory_order_relaxed);
     Disp.Fps180.store(V.FrameRate == 180, std::memory_order_relaxed);
     Disp.AnisotropicFiltering.store(V.AnisotropicFiltering, std::memory_order_relaxed);
-    Disp.AaMode.store(V.AaMode, std::memory_order_relaxed);
-    Disp.Upscaler.store(V.Upscaler, std::memory_order_relaxed);
-    Disp.UpscalerSharpness.store(V.UpscalerSharpness, std::memory_order_relaxed);
     Disp.ShowPerfOverlay.store(V.FpsOverlay, std::memory_order_relaxed);
     Disp.ShowSimpleOverlay.store(V.SimpleOverlay, std::memory_order_relaxed);
     if (!Disp.HasExplicitTargetSize.load(std::memory_order_relaxed)) {

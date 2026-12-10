@@ -9,7 +9,6 @@
 #include "Core/Reservations.hpp"
 #include "Core/Settings.hpp"
 #include "Mods/ModLoader.hpp"
-#include "Ui/DisplaySettings.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 
 #include <SDL3/SDL.h>
@@ -208,7 +207,8 @@ TEST_CASE("Overlay input capture intercepts Escape and trigger edges without clo
     REQUIRE_FALSE(IsInputCaptureActive());
 }
 
-TEST_CASE("Graphics QoL settings normalize and round-trip through settings.ini", "[runtime][settings]") {
+TEST_CASE("Resolution and anisotropic filtering settings normalize and round-trip through settings.ini",
+          "[runtime][settings]") {
     using namespace Runtime;
 
     const std::filesystem::path SettingsFile = ResolveSettingsPath();
@@ -242,22 +242,11 @@ TEST_CASE("Graphics QoL settings normalize and round-trip through settings.ini",
     Settings::Normalize(V);
     REQUIRE(V.AnisotropicFiltering == 0);
 
-    V.AaMode = static_cast<int>(Renderer::Ui::AntiAliasingMode::Smaa);
-    V.Upscaler = static_cast<int>(Renderer::Ui::UpscalerMode::Fsr);
-    V.UpscalerSharpness = 150;
-    Settings::Normalize(V);
-    REQUIRE(V.UpscalerSharpness == 100);
-    REQUIRE(V.AntiAliasing);
-
     Settings::Set(V);
     Settings::Load();
     const Settings::Values Reloaded = Settings::Get();
     REQUIRE(Reloaded.ResolutionIndex == static_cast<int>(Settings::Resolution::P8K));
     REQUIRE(Reloaded.AnisotropicFiltering == 0);
-    REQUIRE(Reloaded.AntiAliasing);
-    REQUIRE(Reloaded.AaMode == static_cast<int>(Renderer::Ui::AntiAliasingMode::Smaa));
-    REQUIRE(Reloaded.Upscaler == static_cast<int>(Renderer::Ui::UpscalerMode::Fsr));
-    REQUIRE(Reloaded.UpscalerSharpness == 100);
 }
 
 TEST_CASE("Mod live enable/disable, persistence, delete, rescan, and menu requests", "[runtime][mods][lifecycle]") {

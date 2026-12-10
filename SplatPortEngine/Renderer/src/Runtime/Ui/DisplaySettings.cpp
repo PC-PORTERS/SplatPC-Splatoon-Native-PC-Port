@@ -2,7 +2,6 @@
 #include "Ui/ImGuiOverlay.hpp"
 #include "Utils.hpp"
 
-#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -32,8 +31,6 @@ void LoadDisplayConfig(const std::string& Path) {
     std::string Line;
     bool SawTargetW = false;
     bool SawTargetH = false;
-    bool SawAaMode = false;
-    bool LegacyAa = true;
     while (std::getline(Stream, Line)) {
         const auto Eq = Line.find('=');
         if (Eq == std::string::npos) continue;
@@ -56,19 +53,6 @@ void LoadDisplayConfig(const std::string& Path) {
             Cfg.MaxAnisotropy.store(std::atoi(Val.c_str()), std::memory_order_relaxed);
         else if (Key == "anisotropic_filtering")
             Cfg.AnisotropicFiltering.store(SanitizeAnisotropy(std::atoi(Val.c_str())), std::memory_order_relaxed);
-        else if (Key == "antialiasing")
-            LegacyAa = BoolVal;
-        else if (Key == "aa_mode") {
-            if (const int Parsed = ParseAaMode(Utils::ToLower(Val)); Parsed >= 0) {
-                Cfg.AaMode.store(Parsed, std::memory_order_relaxed);
-                SawAaMode = true;
-            }
-        } else if (Key == "upscaler") {
-            if (const int Parsed = ParseUpscalerMode(Utils::ToLower(Val)); Parsed >= 0) {
-                Cfg.Upscaler.store(Parsed, std::memory_order_relaxed);
-            }
-        } else if (Key == "upscaler_sharpness")
-            Cfg.UpscalerSharpness.store(std::clamp(std::atoi(Val.c_str()), 0, 100), std::memory_order_relaxed);
         else if (Key == "target_width") {
             Cfg.TargetWidth.store(static_cast<uint32_t>(std::strtoul(Val.c_str(), nullptr, 10)),
                                   std::memory_order_relaxed);
@@ -85,10 +69,6 @@ void LoadDisplayConfig(const std::string& Path) {
             SetPerfOverlayVisible(BoolVal);
         }
     }
-    if (!SawAaMode) {
-        Cfg.AaMode.store(static_cast<int>(LegacyAa ? AntiAliasingMode::Fxaa : AntiAliasingMode::Off),
-                         std::memory_order_relaxed);
-    }
     if (SawTargetW && SawTargetH) {
         Cfg.HasExplicitTargetSize.store(true, std::memory_order_relaxed);
     }
@@ -98,12 +78,6 @@ void SaveDisplayConfig(const std::string& Path) {
     if (Path.empty()) return;
     std::lock_guard Lock(Detail::ConfigFileMutex);
     const auto& Cfg = GetDisplayConfig();
-    static constexpr const char* AaNames[static_cast<int>(AntiAliasingMode::Count)] = {"off", "fxaa", "smaa"};
-    static constexpr const char* UpNames[static_cast<int>(UpscalerMode::Count)] = {"off", "fsr", "anime4k"};
-    const int AaIdx =
-        std::clamp(Cfg.AaMode.load(std::memory_order_relaxed), 0, static_cast<int>(AntiAliasingMode::Count) - 1);
-    const int UpIdx =
-        std::clamp(Cfg.Upscaler.load(std::memory_order_relaxed), 0, static_cast<int>(UpscalerMode::Count) - 1);
     std::ostringstream Out;
     Out << "fullscreen=" << (Cfg.Fullscreen.load(std::memory_order_relaxed) ? 1 : 0) << '\n';
     Out << "borderless=" << (Cfg.Borderless.load(std::memory_order_relaxed) ? 1 : 0) << '\n';
@@ -113,10 +87,6 @@ void SaveDisplayConfig(const std::string& Path) {
     Out << "force_native_aspect=" << (Cfg.ForceNativeAspect.load(std::memory_order_relaxed) ? 1 : 0) << '\n';
     Out << "max_anisotropy=" << Cfg.MaxAnisotropy.load(std::memory_order_relaxed) << '\n';
     Out << "anisotropic_filtering=" << Cfg.AnisotropicFiltering.load(std::memory_order_relaxed) << '\n';
-    Out << "antialiasing=" << (AaIdx != static_cast<int>(AntiAliasingMode::Off) ? 1 : 0) << '\n';
-    Out << "aa_mode=" << AaNames[AaIdx] << '\n';
-    Out << "upscaler=" << UpNames[UpIdx] << '\n';
-    Out << "upscaler_sharpness=" << Cfg.UpscalerSharpness.load(std::memory_order_relaxed) << '\n';
     Out << "target_width=" << Cfg.TargetWidth.load(std::memory_order_relaxed) << '\n';
     Out << "target_height=" << Cfg.TargetHeight.load(std::memory_order_relaxed) << '\n';
     Out << "simple_overlay=" << (IsSimpleOverlayVisible() ? 1 : 0) << '\n';

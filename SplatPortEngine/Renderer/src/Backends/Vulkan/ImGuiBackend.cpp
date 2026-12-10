@@ -249,7 +249,6 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    // Keep the default bitmap font crisp (1x up to 1080p, 2x at 1440p/4K, 4x at 8K) with no fractional distortion.
     ImGui::GetIO().FontGlobalScale = Extent.height >= 2800u ? 4.0f : (Extent.height >= 1400u ? 2.0f : 1.0f);
 
     SyncOverlayMenuState(S, ShowMenu);

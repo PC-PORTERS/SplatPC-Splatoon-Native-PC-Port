@@ -18,9 +18,6 @@ const char* const ActionKeys[ActionCount] = {
 const char* const ResolutionNames[static_cast<int>(Resolution::Count)] = {"720p", "1080p", "1440p",
                                                                           "4k",   "8k",    "native"};
 
-const char* const AaModeNames[static_cast<int>(Renderer::Ui::AntiAliasingMode::Count)] = {"off", "fxaa", "smaa"};
-const char* const UpscalerNames[static_cast<int>(Renderer::Ui::UpscalerMode::Count)] = {"off", "fsr", "anime4k"};
-
 static int ParseResolutionName(std::string_view Value) {
     for (int I = 0; I < static_cast<int>(Resolution::Count); ++I) {
         if (Value == ResolutionNames[I]) return I;
@@ -60,10 +57,6 @@ static bool IsOwnedKey(const std::string& Key) {
                                             "confirm_quit",
                                             "simple_overlay",
                                             "anisotropic_filtering",
-                                            "antialiasing",
-                                            "aa_mode",
-                                            "upscaler",
-                                            "upscaler_sharpness",
                                             "gyro",
                                             "gyro_sensitivity",
                                             "gyro_invert_pitch",
@@ -110,10 +103,6 @@ void WriteIni(const Values& V) {
         << "simple_overlay=" << V.SimpleOverlay << "\n"
         << "confirm_quit=" << V.ConfirmQuit << "\n"
         << "anisotropic_filtering=" << V.AnisotropicFiltering << "\n"
-        << "antialiasing=" << V.AntiAliasing << "\n"
-        << "aa_mode=" << AaModeNames[V.AaMode] << "\n"
-        << "upscaler=" << UpscalerNames[V.Upscaler] << "\n"
-        << "upscaler_sharpness=" << V.UpscalerSharpness << "\n"
         << "gyro=" << V.Gyro << "\n"
         << "gyro_sensitivity=" << V.GyroSensitivity << "\n"
         << "gyro_invert_pitch=" << V.GyroInvertPitch << "\n"
@@ -132,7 +121,7 @@ void WriteIni(const Values& V) {
 }
 
 static bool ApplyDisplayIniKey(Values& V, const std::string& Key, const std::string& Val, int Num, bool& LegacyFps120,
-                               bool& SawFrameRate, bool& SawAaMode) {
+                               bool& SawFrameRate) {
     if (Key == "resolution") {
         if (const int Parsed = ParseResolutionName(Val); Parsed >= 0) V.ResolutionIndex = Parsed;
         return true;
@@ -168,25 +157,6 @@ static bool ApplyDisplayIniKey(Values& V, const std::string& Key, const std::str
     }
     if (Key == "anisotropic_filtering") {
         V.AnisotropicFiltering = Num;
-        return true;
-    }
-    if (Key == "antialiasing") {
-        V.AntiAliasing = Num != 0;
-        return true;
-    }
-    if (Key == "aa_mode") {
-        if (const int Parsed = Renderer::Ui::ParseAaMode(Val); Parsed >= 0) {
-            V.AaMode = Parsed;
-            SawAaMode = true;
-        }
-        return true;
-    }
-    if (Key == "upscaler") {
-        if (const int Parsed = Renderer::Ui::ParseUpscalerMode(Val); Parsed >= 0) V.Upscaler = Parsed;
-        return true;
-    }
-    if (Key == "upscaler_sharpness") {
-        V.UpscalerSharpness = Num;
         return true;
     }
     return false;
@@ -260,29 +230,6 @@ static void ApplyGraphicsEnvOverrides(Values& V) {
         !AfEnv.empty()) {
         V.AnisotropicFiltering = std::atoi(AfEnv.c_str());
     }
-    if (const std::string AaModeEnv = Utils::GetEnv({"SPLATPORT_AA_MODE", "RBREW_AA_MODE"}); !AaModeEnv.empty()) {
-        if (const int Parsed = Renderer::Ui::ParseAaMode(AaModeEnv); Parsed >= 0) {
-            V.AaMode = Parsed;
-            V.AntiAliasing = (V.AaMode != static_cast<int>(Renderer::Ui::AntiAliasingMode::Off));
-        }
-    }
-    if (const std::string AaEnv = Utils::GetEnv({"SPLATPORT_ANTIALIASING", "RBREW_ANTIALIASING"}); !AaEnv.empty()) {
-        const std::string Lower = Utils::ToLower(AaEnv);
-        if (Lower == "0" || Lower == "false" || Lower == "off" || Lower == "no") {
-            V.AaMode = static_cast<int>(Renderer::Ui::AntiAliasingMode::Off);
-            V.AntiAliasing = false;
-        } else if (V.AaMode == static_cast<int>(Renderer::Ui::AntiAliasingMode::Off)) {
-            V.AaMode = static_cast<int>(Renderer::Ui::AntiAliasingMode::Fxaa);
-            V.AntiAliasing = true;
-        }
-    }
-    if (const std::string UpEnv = Utils::GetEnv({"SPLATPORT_UPSCALER", "RBREW_UPSCALER"}); !UpEnv.empty()) {
-        if (const int Parsed = Renderer::Ui::ParseUpscalerMode(UpEnv); Parsed >= 0) V.Upscaler = Parsed;
-    }
-    if (const std::string SharpEnv = Utils::GetEnv({"SPLATPORT_UPSCALER_SHARPNESS", "RBREW_UPSCALER_SHARPNESS"});
-        !SharpEnv.empty()) {
-        V.UpscalerSharpness = std::atoi(SharpEnv.c_str());
-    }
 }
 
 static void ApplyGeneralEnvOverrides(Values& V) {
@@ -297,7 +244,6 @@ static void ApplyGeneralEnvOverrides(Values& V) {
 
 void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
     bool LegacyFps120 = false;
-    bool SawAaMode = false;
     std::ifstream In(ResolveSettingsPath());
     for (std::string Line; In && std::getline(In, Line);) {
         while (!Line.empty() && (Line.back() == '\r' || Line.back() == '\n')) Line.pop_back();
@@ -305,17 +251,12 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
         if (Line.empty() || Line[0] == '#' || Eq == std::string::npos) continue;
         const std::string Key = Line.substr(0, Eq), Val = Line.substr(Eq + 1);
         const int Num = std::atoi(Val.c_str());
-        if (!ApplyDisplayIniKey(V, Key, Val, Num, LegacyFps120, SawFrameRate, SawAaMode) &&
+        if (!ApplyDisplayIniKey(V, Key, Val, Num, LegacyFps120, SawFrameRate) &&
             !ApplyControlIniKey(V, Key, Num, BindingsVersion)) {
             ApplyBindingIniKey(V, Key, Num);
         }
     }
     if (!SawFrameRate && LegacyFps120) V.FrameRate = 120;
-    if (!SawAaMode)
-        V.AaMode = static_cast<int>(V.AntiAliasing ? Renderer::Ui::AntiAliasingMode::Fxaa
-                                                   : Renderer::Ui::AntiAliasingMode::Off);
-    else
-        V.AntiAliasing = (V.AaMode != static_cast<int>(Renderer::Ui::AntiAliasingMode::Off));
 
     ApplyGraphicsEnvOverrides(V);
     ApplyGeneralEnvOverrides(V);

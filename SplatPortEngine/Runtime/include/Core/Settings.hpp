@@ -52,10 +52,6 @@ struct Values {
     bool SimpleOverlay{false};
     bool ConfirmQuit{true};
     int AnisotropicFiltering{0};
-    bool AntiAliasing{true};
-    int AaMode{1};   // AntiAliasingMode::Fxaa
-    int Upscaler{0}; // UpscalerMode::Off
-    int UpscalerSharpness{70};
     bool Gyro{true};
     int GyroSensitivity{100};
     bool GyroInvertPitch{false};

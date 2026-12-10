@@ -289,8 +289,8 @@ func TestLoadThenWriteKeepsPlayerSettings(t *testing.T) {
 	}
 }
 
-func TestGraphicsAndCameraQoLSettingsRoundTrip(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "test_qol_settings_*")
+func TestResolutionAndAnisotropySettingsRoundTrip(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "test_res_af_settings_*")
 	if err != nil {
 		t.Fatalf("Failed to create temp dir: %v", err)
 	}
@@ -300,15 +300,6 @@ func TestGraphicsAndCameraQoLSettingsRoundTrip(t *testing.T) {
 		cfg := DefaultConfiguration("/tmp/splatpc")
 		cfg.Resolution = res
 		cfg.AnisotropicFiltering = 16
-		cfg.DepthOfField = false
-		cfg.AntiAliasing = true
-		cfg.AAMode = "smaa"
-		cfg.Upscaler = "fsr"
-		if res == "8k" {
-			cfg.Upscaler = "anime4k"
-		}
-		cfg.UpscalerSharpness = 85
-		cfg.MotionBlur = false
 
 		if err := WriteSettingsIni(cfg, tempDir); err != nil {
 			t.Fatalf("WriteSettingsIni(%s) failed: %v", res, err)
@@ -322,12 +313,6 @@ func TestGraphicsAndCameraQoLSettingsRoundTrip(t *testing.T) {
 		for _, want := range []string{
 			"resolution=" + res,
 			"anisotropic_filtering=16",
-			"depth_of_field=0",
-			"antialiasing=1",
-			"aa_mode=smaa",
-			"upscaler=" + cfg.Upscaler,
-			"upscaler_sharpness=85",
-			"motion_blur=0",
 		} {
 			if !strings.Contains(content, want) {
 				t.Errorf("Expected %q in settings.ini, got:\n%s", want, content)
@@ -338,9 +323,7 @@ func TestGraphicsAndCameraQoLSettingsRoundTrip(t *testing.T) {
 		if err := LoadSettingsIni(iniPath, &loaded); err != nil {
 			t.Fatalf("LoadSettingsIni(%s) failed: %v", res, err)
 		}
-		if loaded.Resolution != res || loaded.AnisotropicFiltering != 16 || loaded.DepthOfField ||
-			!loaded.AntiAliasing || loaded.AAMode != "smaa" || loaded.Upscaler != cfg.Upscaler ||
-			loaded.UpscalerSharpness != 85 || loaded.MotionBlur {
+		if loaded.Resolution != res || loaded.AnisotropicFiltering != 16 {
 			t.Errorf("Round-trip mismatch for %s: %+v", res, loaded)
 		}
 	}
