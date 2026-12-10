@@ -208,6 +208,7 @@ func (v *StepBuildingView) StopTimer() {
 // AppendLog is called by the build for every line it prints; it only stores
 // the line, the window picks new lines up a few times a second.
 func (v *StepBuildingView) AppendLog(line string) {
+	line = engine.SanitizeLogLine(line)
 	v.mu.Lock()
 	v.logLines = append(v.logLines, line)
 	if len(v.logLines) > maxLogLines {
