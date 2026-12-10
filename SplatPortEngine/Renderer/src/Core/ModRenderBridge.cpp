@@ -25,9 +25,8 @@ SplatModVulkanContext LastContext{};
 
 static void SyncFlagsLocked() {
     HasCallbacksAtomic.store(!Entries.empty(), std::memory_order_release);
-    const bool HasPresent = std::any_of(Entries.begin(), Entries.end(), [](const RenderHookEntry& E) {
-        return E.Callbacks.on_present != nullptr;
-    });
+    const bool HasPresent = std::any_of(Entries.begin(), Entries.end(),
+                                        [](const RenderHookEntry& E) { return E.Callbacks.on_present != nullptr; });
     HasPresentCallbacksAtomic.store(HasPresent, std::memory_order_release);
 }
 

@@ -104,9 +104,8 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
         }
     }
 
-    const bool DrawPresent =
-        HasModOut ? (ModOut.view != nullptr && Detail::CanPresentDrawView())
-                  : ((Width > 0u && Height > 0u) && Detail::CanPresentDraw(Source));
+    const bool DrawPresent = HasModOut ? (ModOut.view != nullptr && Detail::CanPresentDrawView())
+                                       : ((Width > 0u && Height > 0u) && Detail::CanPresentDraw(Source));
     if (!HasModOut) {
         if (IsGpuDirty()) {
             if (DrawPresent) {
@@ -116,9 +115,9 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
                                   VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
             }
         } else if (Source.Handle != VK_NULL_HANDLE) {
-            SyncImageForRead(Source,
-                             DrawPresent ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                             DrawPresent ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : VK_ACCESS_2_TRANSFER_READ_BIT);
+            SyncImageForRead(
+                Source, DrawPresent ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                DrawPresent ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : VK_ACCESS_2_TRANSFER_READ_BIT);
         }
     }
     VkImage Target = S.Images[Index];
@@ -158,15 +157,13 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     const uint32_t BlitW = HasModOut ? ModOut.width : Width;
     const uint32_t BlitH = HasModOut ? ModOut.height : Height;
     const bool PresentDrawOk =
-        DrawPresent &&
-        (HasModOut
-             ? Detail::TryPresentDrawView(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent,
-                                          reinterpret_cast<VkImageView>(ModOut.view),
-                                          ModOut.tex_width ? ModOut.tex_width : ModOut.width,
-                                          ModOut.tex_height ? ModOut.tex_height : ModOut.height, BlitW, BlitH,
-                                          OverlayHasDraws)
-             : Detail::TryPresentDraw(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent, Source, Width, Height,
-                                      OverlayHasDraws));
+        DrawPresent && (HasModOut ? Detail::TryPresentDrawView(Cb, Detail::SwapchainImageView(Index), S.Format,
+                                                               S.Extent, reinterpret_cast<VkImageView>(ModOut.view),
+                                                               ModOut.tex_width ? ModOut.tex_width : ModOut.width,
+                                                               ModOut.tex_height ? ModOut.tex_height : ModOut.height,
+                                                               BlitW, BlitH, OverlayHasDraws)
+                                  : Detail::TryPresentDraw(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent,
+                                                           Source, Width, Height, OverlayHasDraws));
     if (PresentDrawOk) {
         LastLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         if (OverlayHasDraws) {

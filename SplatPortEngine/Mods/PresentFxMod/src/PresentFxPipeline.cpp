@@ -32,9 +32,8 @@ enum PipelineId {
 };
 
 constexpr const char* kShaderFiles[kPipeCount] = {
-    "fxaa.comp",          "smaa_edge.comp",         "smaa_weight.comp",
-    "smaa_blend.comp",    "fsr_easu.comp",          "fsr_rcas.comp",
-    "anime4k_upsample.comp", "anime4k_thin.comp",   "anime4k_refine.comp",
+    "fxaa.comp",     "smaa_edge.comp",        "smaa_weight.comp",  "smaa_blend.comp",     "fsr_easu.comp",
+    "fsr_rcas.comp", "anime4k_upsample.comp", "anime4k_thin.comp", "anime4k_refine.comp",
 };
 
 constexpr uint32_t kPoolCount = 4u;
@@ -87,8 +86,9 @@ static std::filesystem::path ResolveShadersDir() {
     return {};
 }
 
-static void TransitionToGeneral(VkCommandBuffer Cb, VkImage Image, VkImageLayout OldLayout, VkPipelineStageFlags2 SrcStage,
-                                VkAccessFlags2 SrcAccess, VkPipelineStageFlags2 DstStage, VkAccessFlags2 DstAccess) {
+static void TransitionToGeneral(VkCommandBuffer Cb, VkImage Image, VkImageLayout OldLayout,
+                                VkPipelineStageFlags2 SrcStage, VkAccessFlags2 SrcAccess,
+                                VkPipelineStageFlags2 DstStage, VkAccessFlags2 DstAccess) {
     VkImageMemoryBarrier2 Barrier{};
     Barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
     Barrier.srcStageMask = SrcStage;

@@ -29,6 +29,15 @@ namespace TestDetail {
 void DummyListCommand(::CPUState*) {}
 void DummyDescriptorCommand(::CPUState*, const uint8_t*) {}
 
+void HostLog(SplatModLogLevel, const char* Tag, const char* Fmt, ...) {
+    va_list Args;
+    va_start(Args, Fmt);
+    std::fprintf(stderr, "[%s] ", Tag ? Tag : "mod");
+    std::vfprintf(stderr, Fmt, Args);
+    std::fprintf(stderr, "\n");
+    va_end(Args);
+}
+
 } // namespace TestDetail
 
 TEST_CASE("Vulkan depth formats keep FloatD24S8 on D24_UNORM_S8_UINT by default", "[renderer][vulkan][gx2]") {
@@ -275,14 +284,7 @@ TEST_CASE("PresentFxMod executes FXAA, SMAA, FSR 1.0, and Anime4K via ModRenderB
     Host.struct_size = sizeof(SplatModHost);
     Host.game_revision = 288u;
     Host.mods_dir = []() -> const char* { return ModsDirStr.c_str(); };
-    Host.log = [](SplatModLogLevel, const char* Tag, const char* Fmt, ...) {
-        va_list Args;
-        va_start(Args, Fmt);
-        std::fprintf(stderr, "[%s] ", Tag ? Tag : "mod");
-        std::vfprintf(stderr, Fmt, Args);
-        std::fprintf(stderr, "\n");
-        va_end(Args);
-    };
+    Host.log = &TestDetail::HostLog;
     Host.set_render_hook = [](const SplatModRenderCallbacks* Cb, void* User) -> SplatModHookHandle {
         return Cb ? Renderer::ModRenderBridge::RegisterCallbacks(*Cb, User) : 0u;
     };

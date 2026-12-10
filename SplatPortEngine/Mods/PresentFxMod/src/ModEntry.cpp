@@ -74,11 +74,7 @@ static const char* MenuTabStatus(void*) {
 
 SPLATMOD_EXPORT const SplatModInfo* splatmod_info(void) {
     static const SplatModInfo Info = {
-        SPLATMOD_ABI_VERSION,
-        "splatport.present_fx",
-        "Present FX (AA & Upscaler)",
-        "1.0.0",
-        "SplatPortEngine",
+        SPLATMOD_ABI_VERSION, "splatport.present_fx", "Present FX (AA & Upscaler)", "1.0.0", "SplatPortEngine",
     };
     return &Info;
 }

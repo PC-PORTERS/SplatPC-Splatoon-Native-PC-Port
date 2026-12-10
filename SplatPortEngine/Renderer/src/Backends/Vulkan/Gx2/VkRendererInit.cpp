@@ -131,7 +131,7 @@ static bool ModCompileGlsl(uint32_t VkShaderStage, const char* GlslSource, uint3
     std::vector<uint32_t> Spirv;
     std::string Log;
     if (!::SplatPortEngine::Renderer::Vulkan::CompileGlslToSpirv(static_cast<VkShaderStageFlagBits>(VkShaderStage),
-                                                                  GlslSource, Spirv, &Log)) {
+                                                                 GlslSource, Spirv, &Log)) {
         if (OutLog && OutLogSize > 0u) {
             const size_t CopyLen = std::min(Log.size(), OutLogSize - 1u);
             std::memcpy(OutLog, Log.data(), CopyLen);
