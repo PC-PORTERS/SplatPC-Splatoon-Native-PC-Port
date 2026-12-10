@@ -1,6 +1,6 @@
 #include "Cafe/NnAct.hpp"
 #include "Core/Paths.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Utils.hpp"
 #include "Utils/Binary.hpp"
 
@@ -43,9 +43,9 @@ static std::u16string ResolveOfflineMiiName() {
 }
 
 std::u16string ActActiveMiiName() {
-    const std::string Pseudo = Online::GetOnlineConfig().Online ? Online::GetPseudo() : std::string();
-    if (Pseudo.empty()) return ResolveOfflineMiiName();
-    return Online::ToMiiName(Pseudo, u"default");
+    const std::string Name = Online::OnlineManager::ActiveBackend().GetMiiNameUtf8();
+    if (Name.empty()) return ResolveOfflineMiiName();
+    return Utils::ToMiiName(Name, u"default");
 }
 
 uint16_t FflCrc16(const uint8_t* Data, size_t Length) {

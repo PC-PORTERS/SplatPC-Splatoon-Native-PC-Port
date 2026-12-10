@@ -34,7 +34,6 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | `SPLATPORT_SYSTEM_MLC_DIR` | falls back to `SPLATPORT_MLC_DIR` | System MLC root, used to load the shared fonts. |
 | `SPLATPORT_BOSS_DIR` | `<settings dir>/boss` | BOSS task storage root. |
 | `SPLATPORT_FRIENDS_DIR` | `<settings dir>/friends` | Friends/relay files; unset uses the online settings folder. |
-| `SPLATPORT_INTEGRITY_ROOT` | auto-detected | Root containing `scripts/integrity-manifest.txt` for the install attestation. |
 | `SPLATPORT_TITLE_METADATA` | `<content>/../meta/meta.xml` | `meta.xml` used for the console region profile. |
 | `SPLATPORT_LOADING_IMAGE` | `meta/bootTvTex.tga` | TGA shown on the loading splash. |
 | `SPLATPORT_NO_MODS` | off | `1`/`true`/`on`/`yes` disables loading of all native mods. |
@@ -133,22 +132,13 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 
 | Variable | Values / Default | Description |
 | --- | --- | --- |
-| `SPLATPORT_OFFLINE` | off | `1`/`true`/`on`/`yes` forces offline mode for the session. |
-| `SPLATPORT_ONLINE_SERVER` | `online_server` setting, else the public server | Game server as `host:port`. |
-| `SPLATPORT_ONLINE_ACCOUNT` | `online_account` setting | Account service URL (must be `https://`). |
-| `SPLATPORT_ONLINE_REGISTER` | `online_register` setting, else the public register URL | Registration/social URL. |
-| `SPLATPORT_ONLINE_BOSS` | `online_boss` setting | HTTPS base URL for BOSS content refresh. |
-| `SPLATPORT_ONLINE_NNCS1` | `online_nncs1` setting | IP announced for `nncs1.app.nintendowifi.net`. |
-| `SPLATPORT_ONLINE_NNCS2` | `online_nncs2` setting | IP announced for `nncs2.app.nintendowifi.net`. |
+| `SPLATPORT_OFFLINE` | off | `1`/`true`/`on`/`yes` forces the `offline` backend for the session. |
+| `SPLATPORT_ONLINE_BACKEND` | `online_backend` setting, else `offline` | Selects the active online backend ID at launch. |
 | `SPLATPORT_AC_CONNECT` | unset | `ok` forces `nn_ac::Connect` to succeed. |
 | `SPLATPORT_NEX_TOKEN` | unset | `stub` makes NEX token acquisition return without a token. |
-| `SPLATPORT_PSEUDO` | `pseudo` setting | Display pseudo used for login and relay. |
-| `SPLATPORT_PLAYER_NAME` | `player_name` setting | Offline player name; also the login pseudo fallback. |
+| `SPLATPORT_PLAYER_NAME` | `player_name` setting | Offline player / Mii name (max 10 chars). |
 | `SPLATPORT_MII_NAME` | `player_name` setting | Legacy alias for the offline Mii name. |
-| `SPLATPORT_SOCIAL_URL` | derived | Social/relay URL; when set, login is considered already done. |
-| `SPLATPORT_DNS_OVERRIDE` | derived | Literal `nncs1=ip,nncs2=ip` DNS override string. |
-| `SPLATPORT_PEERS` | unset | Comma-separated IPs added to the announced peer list. |
-| `SPLATPORT_STRICT_UDP_IN` | off | `1` drops inbound UDP packets from addresses outside the allow list. |
+| `SPLATPORT_BOSS_DIR` | `<settings dir>/boss` | Fallback BOSS task storage directory. |
 | `SPLATPORT_DUO_NO_AFK` | off | `1` disables the idle kick in revision 288. |
 | `SPLATPORT_BROADCAST_GUARD` | on | `0` disables the revision-288 broadcast guard hooks. |
 

@@ -6,7 +6,7 @@
 #include "Gx2/RenderApi.hpp"
 #include "Mods/ModHookState.hpp"
 #include "Mods/ModNativeState.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Utils.hpp"
 
 #include <algorithm>
@@ -141,7 +141,7 @@ static void ApiWriteMemory(uint8_t* Mem, uint32_t Addr, const void* Bytes, uint3
     WriteMemory(Mem, Addr, Bytes, Size);
 }
 static bool ApiIsOnlineMode() {
-    return Online::GetOnlineConfig().Online;
+    return Online::OnlineManager::IsOnline();
 }
 
 static SplatModEarlyHost EarlyHostInstance = {SPLATMOD_ABI_VERSION, sizeof(SplatModEarlyHost), 0u, &HostLog,

@@ -49,11 +49,11 @@ void NetTraceCall(const char* Name, CPUState* Cpu, uint32_t A0, uint32_t A1, uin
     FILE* const File = NetTraceFile();
     if (!File) return;
 
-    const int Err = LastHostSocketError();
-    if (Ret(Cpu) == 0xFFFFFFFFu && SocketError(Err) == 6u) return;
+    const uint32_t Err = GetGuestSocketError();
+    if (Ret(Cpu) == 0xFFFFFFFFu && Err == Online::Backends::SocketErr::WouldBlock) return;
 
     std::lock_guard Guard(NetTraceMutex());
-    std::fprintf(File, "%9.3f %-24s %08X %08X %08X -> %08X err=%d\n", NetTraceTime(), Name, A0, A1, A2, Ret(Cpu), Err);
+    std::fprintf(File, "%9.3f %-24s %08X %08X %08X -> %08X err=%u\n", NetTraceTime(), Name, A0, A1, A2, Ret(Cpu), Err);
     if (!std::strcmp(Name, "shutdown") || !std::strcmp(Name, "socketclose")) {
         std::fprintf(File, "%9s   stack lr=%08X", "", Cpu->lr);
         uint32_t Frame = Cpu->r[1];

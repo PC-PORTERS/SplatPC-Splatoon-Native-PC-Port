@@ -41,13 +41,7 @@ target_compile_definitions(SplatPortRuntime
         SPLATPORT_HAVE_SDL3=1
         SPLATPORT_HAVE_MINIAUDIO=1
         SPLATPORT_HAVE_ZLIB=1
-)
-
-# Scope release/build-root metadata to OnlineBoot.cpp so a ReleaseTag change
-# only recompiles OnlineBoot.cpp instead of all SplatPortRuntime objects.
-set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/src/Online/OnlineBoot.cpp"
-    APPEND PROPERTY COMPILE_DEFINITIONS
-        SPLATPORT_DEFAULT_INTEGRITY_ROOT="${CMAKE_SOURCE_DIR}/.."
+    PRIVATE
         SPLATPORT_APP_VERSION="${_splatport_app_version}"
 )
 

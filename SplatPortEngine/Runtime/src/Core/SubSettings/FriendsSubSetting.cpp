@@ -1,5 +1,5 @@
 #include "Core/SubSettings/FriendsSubSetting.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Utils.hpp"
 
 #include <algorithm>
@@ -17,7 +17,7 @@ static double NowSec() {
 }
 
 static void SendFriendCmd(const char* File, const std::string& Value) {
-    const auto Dir = Online::GetFriendsDirectory();
+    const auto Dir = Online::OnlineManager::ActiveBackend().GetFriendsDirectory();
     if (Dir.empty() || Value.empty()) return;
     const auto Tmp = Dir / (std::string(File) + ".tmp");
     {
@@ -30,7 +30,7 @@ static void SendFriendCmd(const char* File, const std::string& Value) {
 
 static void RefreshFriends(FriendsUiState& S) {
     const double Now = NowSec();
-    const auto Dir = Online::GetFriendsDirectory();
+    const auto Dir = Online::OnlineManager::ActiveBackend().GetFriendsDirectory();
     if (Dir.empty() || Now - S.LastReadSec < 1.0) return;
     S.LastReadSec = Now;
 
@@ -79,7 +79,7 @@ std::string_view FriendsSubSetting::Title() const {
 }
 
 const char* FriendsSubSetting::StatusBadge() const {
-    return Online::GetOnlineConfig().Online ? "(online)" : "(offline)";
+    return Online::OnlineManager::IsOnline() ? "(online)" : "(offline)";
 }
 
 int FriendsSubSetting::SortOrder() const {
@@ -90,16 +90,18 @@ Renderer::Ui::SubSettingAction FriendsSubSetting::Draw(const Renderer::Ui::SubSe
     const SplatModUi* Ui = Context.ModUi;
     if (!Ui) return Renderer::Ui::SubSettingAction::Stay;
 
-    const auto Cfg = Online::GetOnlineConfig();
-    if (!Cfg.Online || Online::GetFriendsDirectory().empty()) {
-        Ui->text_wrapped(Ui->user, "Online mode is off. Open Online Account to sign in or configure your server.");
+    const auto& Backend = Online::OnlineManager::ActiveBackend();
+    if (!Backend.IsOnline() || !Backend.SupportsFriends() || Backend.GetFriendsDirectory().empty()) {
+        Ui->text_wrapped(Ui->user,
+                         "Online mode is off (Offline backend active). Configure an online backend in Online Account.");
         return Renderer::Ui::SubSettingAction::Stay;
     }
 
     RefreshFriends(State);
     char Header[256]{};
-    std::snprintf(Header, sizeof(Header), "Pseudo: %s  |  PID: %08x  |  Server: %s:%u", Online::GetPseudo().c_str(),
-                  Online::GetLocalIdentity().Pid, Cfg.Host.c_str(), unsigned(Cfg.Port));
+    std::snprintf(Header, sizeof(Header), "Pseudo: %s  |  PID: %08x  |  Backend: %.*s",
+                  Backend.GetMiiNameUtf8().c_str(), Backend.GetPrincipalId(),
+                  int(Backend.Describe().DisplayName.size()), Backend.Describe().DisplayName.data());
     Ui->text(Ui->user, Header);
     Ui->separator(Ui->user);
     Ui->input_text(Ui->user, "Friend pseudo", "pseudo", State.Input, sizeof(State.Input));

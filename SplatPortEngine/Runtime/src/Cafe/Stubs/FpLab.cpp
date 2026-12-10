@@ -3,7 +3,7 @@
 #include "Cafe/Stubs.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Core/OsCommon.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Utils.hpp"
 
 #include <cstdio>
@@ -35,8 +35,9 @@ static bool GuestRange(const CPUState* Cpu, uint32_t Address, uint64_t Length) {
 }
 
 static void PublishLocalPresence() {
+    const uint32_t LocalPid = Online::OnlineManager::ActiveBackend().GetPrincipalId();
     char Name[16]{};
-    std::snprintf(Name, sizeof(Name), "%08x", Online::GetLocalIdentity().Pid);
+    std::snprintf(Name, sizeof(Name), "%08x", LocalPid);
     std::string Hex;
     for (uint8_t Byte : FpLocalMode) {
         char Pair[3]{};
@@ -47,7 +48,8 @@ static void PublishLocalPresence() {
     const std::filesystem::path Tmp = FpFriendsDir / (std::string(Name) + ".tmp");
     {
         std::ofstream Out(Tmp, std::ios::trunc);
-        Out << "pid=" << Name << "\nname=" << Online::GetPseudo() << "\nmode=" << Hex << "\n";
+        Out << "pid=" << Name << "\nname=" << Online::OnlineManager::ActiveBackend().GetMiiNameUtf8()
+            << "\nmode=" << Hex << "\n";
     }
     std::error_code Ec;
     std::filesystem::rename(Tmp, FpFriendsDir / (std::string(Name) + ".txt"), Ec);
@@ -76,7 +78,8 @@ static std::map<uint32_t, FpFriendEntry> LoadFriends() {
                 }
             }
         }
-        if (Friend.Pid && Friend.Pid != Online::GetLocalIdentity().Pid) Result[Friend.Pid] = Friend;
+        if (Friend.Pid && Friend.Pid != Online::OnlineManager::ActiveBackend().GetPrincipalId())
+            Result[Friend.Pid] = Friend;
     }
     return Result;
 }
@@ -99,7 +102,7 @@ static void ForEachFriend(CPUState* Cpu, uint32_t Out, uint32_t Pids, uint32_t C
 }
 
 static std::u16string FriendDisplayName(const FpFriendEntry& Friend) {
-    return Online::ToMiiName(Friend.Name, u"Ami");
+    return Utils::ToMiiName(Friend.Name, u"Ami");
 }
 
 static void GetFriendList(CPUState* Cpu) {
@@ -110,7 +113,7 @@ static void GetFriendList(CPUState* Cpu) {
     uint32_t Written = 0u;
     uint32_t Index = 0u;
 
-    if (Online::GetOnlineConfig().Online && GuestRange(Cpu, Out, 4ull * MaxCount)) {
+    if (Online::OnlineManager::IsOnline() && GuestRange(Cpu, Out, 4ull * MaxCount)) {
         for (const auto& [Pid, Friend] : LoadFriends()) {
             (void)Friend;
             if (Index++ >= Offset && Written < MaxCount) Write32(Cpu->mem, Out + 4u * Written++, Pid);
@@ -178,8 +181,9 @@ static void UpdateGameMode(CPUState* Cpu) {
 }
 
 void RegisterFpLab(CPUState* Cpu) {
-    if (!Online::GetOnlineConfig().Online) return;
-    const std::filesystem::path Dir = Online::GetFriendsDirectory();
+    const auto& Backend = Online::OnlineManager::ActiveBackend();
+    if (!Backend.IsOnline() || !Backend.SupportsFriends()) return;
+    const std::filesystem::path Dir = Backend.GetFriendsDirectory();
     if (Dir.empty()) return;
 
     FpFriendsDir = Dir;
@@ -212,7 +216,7 @@ void RegisterFpLab(CPUState* Cpu) {
     OsRegister(Cpu, ADDR_UpdateGameMode__Q2_2nn2fpFPCQ3_2nn2fp8GameModePCwUi, UpdateGameMode);
 #endif
     Utils::TraceLog(Utils::LogLevel::Info, "fp_lab", "friends folder %s, pid %08x", FpFriendsDir.string().c_str(),
-                    Online::GetLocalIdentity().Pid);
+                    Backend.GetPrincipalId());
 }
 
 } // namespace SplatPortEngine::Runtime::Cafe

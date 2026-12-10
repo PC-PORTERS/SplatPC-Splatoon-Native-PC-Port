@@ -1,6 +1,7 @@
 #include "Addresses/StubsAddrs.hpp"
 #include "Cafe/Nsysnet/NsysnetDetail.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Utils.hpp"
 
 #include <algorithm>
@@ -87,7 +88,7 @@ static void GuestGetHostByName(CPUState* Cpu) {
         return;
     }
 
-    const auto Resolved = GetNetPolicy().Resolve(Hostname);
+    const auto Resolved = Online::OnlineManager::ActiveBackend().ResolveHost(Hostname);
     NetNote(Resolved ? "dns gethostbyname" : "dns gethostbyname BLOCKED", Hostname);
     if (!Resolved) {
         Ret(Cpu) = 0u;
@@ -149,7 +150,8 @@ static void GuestGetAddrInfo(CPUState* Cpu) {
         return;
     }
 
-    const auto Resolved = *Hostname ? GetNetPolicy().Resolve(Hostname) : std::optional<uint32_t>(LoopbackAddr);
+    const auto Resolved =
+        *Hostname ? Online::OnlineManager::ActiveBackend().ResolveHost(Hostname) : std::optional<uint32_t>(0x7F000001u);
     NetNote(Resolved ? "dns getaddrinfo" : "dns getaddrinfo BLOCKED", *Hostname ? Hostname : "(passive)");
     if (!Resolved) {
         Ret(Cpu) = 8u;

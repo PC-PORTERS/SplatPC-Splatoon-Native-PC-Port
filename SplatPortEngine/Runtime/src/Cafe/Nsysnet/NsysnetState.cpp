@@ -1,11 +1,9 @@
 #include "Cafe/Nsysnet/NsysnetDetail.hpp"
 #include "Core/MemoryAccess.hpp"
-#include "Online/OnlineIdentity.hpp"
-#include "Utils.hpp"
+#include "Online/OnlineManager.hpp"
 
 #include <algorithm>
 #include <cstring>
-#include <vector>
 
 namespace SplatPortEngine::Runtime::Cafe {
 
@@ -13,64 +11,12 @@ namespace NsysnetDetail {
 
 static thread_local uint32_t GuestSocketError = 0;
 
-FdTable<HostSocket, InvalidHostSocket>& GetFdTable() {
-    static FdTable<HostSocket, InvalidHostSocket> Table;
-    return Table;
-}
-
-std::mutex& SocketIoMutex() {
-    static std::mutex Mtx;
-    return Mtx;
-}
-
-std::array<SocketMode, 32>& SocketModes() {
-    static std::array<SocketMode, 32> Modes{};
-    return Modes;
-}
-
 uint32_t GetGuestSocketError() {
     return GuestSocketError;
 }
+
 void SetGuestSocketError(uint32_t Err) {
     GuestSocketError = Err;
-}
-
-const Policy& GetNetPolicy() {
-    static const Policy Instance = [] {
-        const auto Cfg = Online::GetOnlineConfig();
-        uint32_t Server = 0;
-        const bool IsOnline = Cfg.Online && Policy::ParseIpv4(Cfg.Host, Server) && !Policy::IsLoopback(Server);
-        const std::string DnsOverride = Online::ResolveDnsOverride(Cfg);
-
-        std::vector<uint32_t> Announced;
-        if (IsOnline) {
-            Announced.push_back(Server);
-            Policy Overrides(DnsOverride.c_str());
-            for (uint32_t Address : Overrides.Addresses()) {
-                if (!Policy::IsLoopback(Address)) Announced.push_back(Address);
-            }
-            if (const std::string Text = Utils::GetEnv("SPLATPORT_PEERS"); !Text.empty()) {
-                for (size_t Start = 0; Start <= Text.size();) {
-                    const size_t End = Text.find(',', Start);
-                    const std::string Item =
-                        Text.substr(Start, End == std::string::npos ? std::string::npos : End - Start);
-                    uint32_t Address = 0;
-                    if (Policy::ParseIpv4(Item, Address)) Announced.push_back(Address);
-                    if (End == std::string::npos) break;
-                    Start = End + 1;
-                }
-            }
-        }
-
-        return Policy(DnsOverride.c_str(), IsOnline, SteadySeconds, Announced);
-    }();
-    return Instance;
-}
-
-HostSocket GetHostSocket(uint32_t GuestFd) {
-    const HostSocket S = GetFdTable().Get(static_cast<int>(GuestFd));
-    if (S == InvalidHostSocket) SetHostSocketError(ErrBadFd);
-    return S;
 }
 
 bool GuestBuffer(const CPUState* Cpu, uint32_t Addr, uint32_t Size) {
@@ -90,15 +36,13 @@ bool GuestString(const CPUState* Cpu, uint32_t Addr, char* Out, size_t Cap) {
     return true;
 }
 
-void NetFail(CPUState* Cpu, int Err) {
-    SetHostSocketError(Err);
-    GuestSocketError = SocketError(Err);
+void NetFailGuest(CPUState* Cpu, uint32_t GuestErr) {
+    GuestSocketError = GuestErr;
     Ret(Cpu) = ~0u;
 }
 
-void NetResult(CPUState* Cpu, int Rc) {
-    const int Err = Rc < 0 ? LastHostSocketError() : 0;
-    GuestSocketError = SocketError(Err);
+void NetResultGuest(CPUState* Cpu, int Rc, uint32_t GuestErr) {
+    GuestSocketError = GuestErr;
     Ret(Cpu) = static_cast<uint32_t>(Rc);
 }
 
@@ -118,10 +62,19 @@ void HostToGuestSockaddr(uint8_t* Mem, uint32_t Ptr, const sockaddr_in* In, uint
     if (Ptr) std::memcpy(Mem + Ptr, Bytes, std::min(Capacity, 16u));
 }
 
+void EndpointToGuestSockaddr(uint8_t* Mem, uint32_t Ptr, const Online::Backends::SocketEndpoint& Ep,
+                             uint32_t Capacity) {
+    sockaddr_in Sa{};
+    Sa.sin_family = AF_INET;
+    Sa.sin_port = htons(Ep.PortHost);
+    Sa.sin_addr.s_addr = htonl(Ep.AddressHost);
+    HostToGuestSockaddr(Mem, Ptr, &Sa, Capacity);
+}
+
 } // namespace NsysnetDetail
 
 void AllowNetPeer(uint32_t Address) {
-    NsysnetDetail::GetNetPolicy().AddPeer(Address);
+    Online::OnlineManager::ActiveBackend().AllowPeer(Address);
 }
 
 } // namespace SplatPortEngine::Runtime::Cafe
