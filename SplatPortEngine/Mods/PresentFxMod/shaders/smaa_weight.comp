@@ -1,0 +1,96 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D tex0;
+layout(set = 0, binding = 1) uniform sampler2D tex1;
+layout(set = 0, binding = 2, rgba8) uniform writeonly image2D outImg;
+layout(push_constant) uniform Push {
+    vec4 srcSize;
+    vec4 dstSize;
+    vec4 params;
+} pc;
+
+float searchHoriz(vec2 uv, float stepX, float yOff, out float crossEdge) {
+    vec2 px = pc.srcSize.zw;
+    float dist = 0.0;
+    for (int i = 1; i <= 12; ++i) {
+        float e = textureLod(tex0, uv + vec2(float(i) * stepX * px.x, 0.0), 0.0).g;
+        if (e < 0.5) break;
+        dist = float(i);
+    }
+    vec2 endUv = uv + vec2((dist + 0.5) * stepX * px.x, yOff * px.y);
+    crossEdge = textureLod(tex0, endUv, 0.0).r;
+    return dist;
+}
+
+float searchVert(vec2 uv, float stepY, float xOff, out float crossEdge) {
+    vec2 px = pc.srcSize.zw;
+    float dist = 0.0;
+    for (int i = 1; i <= 12; ++i) {
+        float e = textureLod(tex0, uv + vec2(0.0, float(i) * stepY * px.y), 0.0).r;
+        if (e < 0.5) break;
+        dist = float(i);
+    }
+    vec2 endUv = uv + vec2(xOff * px.x, (dist + 0.5) * stepY * px.y);
+    crossEdge = textureLod(tex0, endUv, 0.0).g;
+    return dist;
+}
+
+// Analytic subpixel trapezoid coverage along an edge of length d1 + d2 + 1.
+float spanWeight(float d1, float d2, float c1, float c2, bool preferSide1) {
+    float len = d1 + d2 + 1.0;
+    if (len <= 1.0 && c1 < 0.5 && c2 < 0.5) return 0.0;
+    float t1 = (d1 + 0.5) / len;
+    float t2 = (d2 + 0.5) / len;
+    if (c1 > 0.5 && c2 > 0.5) {
+        return clamp(0.5 - min(t1, t2), 0.0, 0.5);
+    }
+    if (c1 > 0.5) {
+        return preferSide1 ? clamp(0.5 * (1.0 - t1), 0.0, 0.5) : 0.0;
+    }
+    if (c2 > 0.5) {
+        return preferSide1 ? 0.0 : clamp(0.5 * (1.0 - t2), 0.0, 0.5);
+    }
+    return 0.125 * clamp(1.0 - len * 0.06, 0.25, 1.0);
+}
+
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(outImg);
+    if (any(greaterThanEqual(id, size))) return;
+    vec2 uv = (vec2(id) + 0.5) * pc.dstSize.zw;
+    vec2 px = pc.srcSize.zw;
+    vec2 edges = texelFetch(tex0, id, 0).rg;
+
+    float wTop = 0.0, wBot = 0.0, wLeft = 0.0, wRight = 0.0;
+    // Horizontal edges (edge.g at current pixel -> blend with pixel above; below neighbor's edge.g -> blend with pixel below)
+    if (edges.g > 0.5) {
+        float cL = 0.0, cR = 0.0;
+        float dL = searchHoriz(uv, -1.0, -0.5, cL);
+        float dR = searchHoriz(uv, 1.0, -0.5, cR);
+        wTop = spanWeight(dL, dR, cL, cR, dL <= dR);
+    }
+    float eBelow = textureLod(tex0, uv + vec2(0.0, px.y), 0.0).g;
+    if (eBelow > 0.5) {
+        float cL = 0.0, cR = 0.0;
+        float dL = searchHoriz(uv + vec2(0.0, px.y), -1.0, 0.5, cL);
+        float dR = searchHoriz(uv + vec2(0.0, px.y), 1.0, 0.5, cR);
+        wBot = spanWeight(dL, dR, cL, cR, dL <= dR);
+    }
+    // Vertical edges (edge.r at current pixel -> blend left; right neighbor's edge.r -> blend right)
+    if (edges.r > 0.5) {
+        float cU = 0.0, cD = 0.0;
+        float dU = searchVert(uv, -1.0, -0.5, cU);
+        float dD = searchVert(uv, 1.0, -0.5, cD);
+        wLeft = spanWeight(dU, dD, cU, cD, dU <= dD);
+    }
+    float eRight = textureLod(tex0, uv + vec2(px.x, 0.0), 0.0).r;
+    if (eRight > 0.5) {
+        float cU = 0.0, cD = 0.0;
+        float dU = searchVert(uv + vec2(px.x, 0.0), -1.0, 0.5, cU);
+        float dD = searchVert(uv + vec2(px.x, 0.0), 1.0, 0.5, cD);
+        wRight = spanWeight(dU, dD, cU, cD, dU <= dD);
+    }
+
+    imageStore(outImg, id, vec4(wTop, wBot, wLeft, wRight));
+}
+

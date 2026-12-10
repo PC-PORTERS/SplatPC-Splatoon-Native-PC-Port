@@ -136,21 +136,19 @@ bool CanPresentDraw(const Image& Source) {
     return true;
 }
 
-bool TryPresentDraw(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetFormat, VkExtent2D Extent, Image& Source,
-                    uint32_t Width, uint32_t Height, bool KeepPassOpen) {
-    if (!CanPresentDraw(Source) || TargetView == VK_NULL_HANDLE || Width == 0u || Height == 0u) return false;
+bool CanPresentDrawView() {
+    return GetDeviceState().Caps.PushDescriptor;
+}
+
+bool TryPresentDrawView(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetFormat, VkExtent2D Extent,
+                        VkImageView SrcView, uint32_t SrcTexW, uint32_t SrcTexH, uint32_t Width, uint32_t Height,
+                        bool KeepPassOpen) {
+    if (!CanPresentDrawView() || SrcView == VK_NULL_HANDLE || TargetView == VK_NULL_HANDLE || Width == 0u ||
+        Height == 0u) {
+        return false;
+    }
     const VkPipeline Pipe = EnsurePresentPipeline(TargetFormat);
     if (Pipe == VK_NULL_HANDLE) return false;
-
-    ImageViewDesc ViewDesc{};
-    ViewDesc.Type = VK_IMAGE_VIEW_TYPE_2D;
-    ViewDesc.Format = (Source.Desc.Format == VK_FORMAT_R8G8B8A8_SRGB &&
-                       (Source.Desc.Flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0u)
-                          ? VK_FORMAT_R8G8B8A8_UNORM
-                          : Source.Desc.Format;
-    ViewDesc.Aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    const VkImageView SrcView = GetImageView(Source, ViewDesc);
-    if (SrcView == VK_NULL_HANDLE) return false;
 
     VkSamplerCreateInfo SampInfo{};
     SampInfo.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
@@ -183,8 +181,8 @@ bool TryPresentDraw(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetF
     vkCmdSetViewport(Cb, 0u, 1u, &Viewport);
     vkCmdSetScissor(Cb, 0u, 1u, &Scissor);
 
-    const float UvScale[2] = {float(Width) / float(std::max(1u, Source.Desc.Width)),
-                              float(Height) / float(std::max(1u, Source.Desc.Height))};
+    const float UvScale[2] = {float(Width) / float(std::max(1u, SrcTexW)),
+                              float(Height) / float(std::max(1u, SrcTexH))};
     auto& S = GetPresentBlitState();
     vkCmdPushConstants(Cb, S.Layout, VK_SHADER_STAGE_VERTEX_BIT, 0u, sizeof(UvScale), UvScale);
 
@@ -199,6 +197,21 @@ bool TryPresentDraw(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetF
     vkCmdDraw(Cb, 3u, 1u, 0u, 0u);
     if (!KeepPassOpen) vkCmdEndRendering(Cb);
     return true;
+}
+
+bool TryPresentDraw(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetFormat, VkExtent2D Extent, Image& Source,
+                    uint32_t Width, uint32_t Height, bool KeepPassOpen) {
+    if (!CanPresentDraw(Source) || TargetView == VK_NULL_HANDLE || Width == 0u || Height == 0u) return false;
+    ImageViewDesc ViewDesc{};
+    ViewDesc.Type = VK_IMAGE_VIEW_TYPE_2D;
+    ViewDesc.Format = (Source.Desc.Format == VK_FORMAT_R8G8B8A8_SRGB &&
+                       (Source.Desc.Flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0u)
+                          ? VK_FORMAT_R8G8B8A8_UNORM
+                          : Source.Desc.Format;
+    ViewDesc.Aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    const VkImageView SrcView = GetImageView(Source, ViewDesc);
+    return TryPresentDrawView(Cb, TargetView, TargetFormat, Extent, SrcView, Source.Desc.Width, Source.Desc.Height,
+                              Width, Height, KeepPassOpen);
 }
 
 void DestroyPresentBlit() {

@@ -1,4 +1,5 @@
 #include "Backends/Vulkan/VkInternal.hpp"
+#include "ModRenderBridge.hpp"
 #include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkSwapchain.hpp"
 #include "Backends/Vulkan/Overlay.hpp"
@@ -71,18 +72,54 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     if (Res != VK_SUCCESS && Res != VK_SUBOPTIMAL_KHR) return false;
 
     VkCommandBuffer Cb = GetCommandBuffer();
-    const bool DrawPresent = (Width > 0u && Height > 0u) && Detail::CanPresentDraw(Source);
-    if (IsGpuDirty()) {
-        if (DrawPresent) {
-            BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    SplatModPresentOutput ModOut{};
+    bool HasModOut = false;
+    if (ModRenderBridge::HasPresentCallbacks() && Source.Handle != VK_NULL_HANDLE && Width > 0u && Height > 0u) {
+        if (IsGpuDirty()) {
+            BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         } else {
-            BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                              VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            SyncImageForRead(Source, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         }
-    } else if (Source.Handle != VK_NULL_HANDLE) {
-        SyncImageForRead(Source,
-                         DrawPresent ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                         DrawPresent ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : VK_ACCESS_2_TRANSFER_READ_BIT);
+        ImageViewDesc ViewDesc{};
+        ViewDesc.Type = VK_IMAGE_VIEW_TYPE_2D;
+        ViewDesc.Format = (Source.Desc.Format == VK_FORMAT_R8G8B8A8_SRGB &&
+                           (Source.Desc.Flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) != 0u)
+                              ? VK_FORMAT_R8G8B8A8_UNORM
+                              : Source.Desc.Format;
+        ViewDesc.Aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+        const VkImageView SrcView = GetImageView(Source, ViewDesc);
+        if (SrcView != VK_NULL_HANDLE) {
+            SplatModPresentInfo PresentInfo{};
+            PresentInfo.command_buffer = Cb;
+            PresentInfo.src_image = Source.Handle;
+            PresentInfo.src_view = SrcView;
+            PresentInfo.src_format = static_cast<uint32_t>(ViewDesc.Format);
+            PresentInfo.src_width = Width;
+            PresentInfo.src_height = Height;
+            PresentInfo.dst_width = S.Extent.width;
+            PresentInfo.dst_height = S.Extent.height;
+            PresentInfo.src_tex_width = Source.Desc.Width;
+            PresentInfo.src_tex_height = Source.Desc.Height;
+            HasModOut = ModRenderBridge::NotifyPresent(PresentInfo, ModOut) && ModOut.image != nullptr;
+        }
+    }
+
+    const bool DrawPresent =
+        HasModOut ? (ModOut.view != nullptr && Detail::CanPresentDrawView())
+                  : ((Width > 0u && Height > 0u) && Detail::CanPresentDraw(Source));
+    if (!HasModOut) {
+        if (IsGpuDirty()) {
+            if (DrawPresent) {
+                BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+            } else {
+                BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                                  VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+            }
+        } else if (Source.Handle != VK_NULL_HANDLE) {
+            SyncImageForRead(Source,
+                             DrawPresent ? VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                             DrawPresent ? VK_ACCESS_2_SHADER_SAMPLED_READ_BIT : VK_ACCESS_2_TRANSFER_READ_BIT);
+        }
     }
     VkImage Target = S.Images[Index];
 
@@ -117,14 +154,26 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     VkClearColorValue Black{};
     VkImageSubresourceRange Range{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 1u, 0u, 1u};
     bool MergedOverlayDrawn = false;
-    if (DrawPresent && Detail::TryPresentDraw(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent, Source, Width,
-                                              Height, OverlayHasDraws)) {
+    const VkImage BlitImage = HasModOut ? reinterpret_cast<VkImage>(ModOut.image) : Source.Handle;
+    const uint32_t BlitW = HasModOut ? ModOut.width : Width;
+    const uint32_t BlitH = HasModOut ? ModOut.height : Height;
+    const bool PresentDrawOk =
+        DrawPresent &&
+        (HasModOut
+             ? Detail::TryPresentDrawView(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent,
+                                          reinterpret_cast<VkImageView>(ModOut.view),
+                                          ModOut.tex_width ? ModOut.tex_width : ModOut.width,
+                                          ModOut.tex_height ? ModOut.tex_height : ModOut.height, BlitW, BlitH,
+                                          OverlayHasDraws)
+             : Detail::TryPresentDraw(Cb, Detail::SwapchainImageView(Index), S.Format, S.Extent, Source, Width, Height,
+                                      OverlayHasDraws));
+    if (PresentDrawOk) {
         LastLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         if (OverlayHasDraws) {
             MergedOverlayDrawn = Ui::RenderOverlayDrawDataInActivePass(Overlay, Cb);
             vkCmdEndRendering(Cb);
         }
-    } else if (Source.Handle != VK_NULL_HANDLE && Width > 0u && Height > 0u) {
+    } else if (BlitImage != VK_NULL_HANDLE && BlitW > 0u && BlitH > 0u) {
         if (DrawPresent) {
             VkImageMemoryBarrier2 ToDst = ToTarget;
             ToDst.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -135,13 +184,15 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
             Dep.pImageMemoryBarriers = &ToDst;
             vkCmdPipelineBarrier2(Cb, &Dep);
         }
+        const VkFilter BlitFilter =
+            (BlitW == S.Extent.width && BlitH == S.Extent.height) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         VkImageBlit Blit{};
         Blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
-        Blit.srcOffsets[1] = {int32_t(Width), int32_t(Height), 1};
+        Blit.srcOffsets[1] = {int32_t(BlitW), int32_t(BlitH), 1};
         Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
         Blit.dstOffsets[1] = {int32_t(S.Extent.width), int32_t(S.Extent.height), 1};
-        vkCmdBlitImage(Cb, Source.Handle, VK_IMAGE_LAYOUT_GENERAL, Target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u,
-                       &Blit, VK_FILTER_LINEAR);
+        vkCmdBlitImage(Cb, BlitImage, VK_IMAGE_LAYOUT_GENERAL, Target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1u, &Blit,
+                       BlitFilter);
     } else {
         vkCmdClearColorImage(Cb, Target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &Black, 1u, &Range);
     }

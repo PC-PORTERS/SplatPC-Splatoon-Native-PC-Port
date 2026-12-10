@@ -134,6 +134,7 @@ typedef struct SplatModUiEx {
     bool (*option_card)(void* user, const char* id, const char* title, const char* subtitle, const char* badge,
                         bool selected, float w, float h, float accent_r, float accent_g, float accent_b);
     void (*text_centered)(void* user, float width, float r, float g, float b, float a, const char* text);
+    bool (*combo)(void* user, const char* label, int* current_item, const char* const* items, int item_count);
 } SplatModUiEx;
 
 typedef struct SplatModUi {
@@ -163,6 +164,11 @@ typedef struct SplatModVulkanContext {
     void* queue;           // VkQueue
     uint32_t queue_family;
     uint32_t api_version;
+    uint32_t struct_size;
+    void* vk_get_instance_proc_addr;
+    bool (*compile_glsl)(uint32_t vk_shader_stage, const char* glsl_source, uint32_t** out_words,
+                         size_t* out_word_count, char* out_log, size_t out_log_size);
+    void (*free_spirv)(uint32_t* words);
 } SplatModVulkanContext;
 
 typedef struct SplatModDrawInfo {
@@ -214,12 +220,36 @@ typedef struct SplatModPostProcessInfo {
     uint32_t depth_func;
 } SplatModPostProcessInfo;
 
+typedef struct SplatModPresentInfo {
+    void* command_buffer;
+    void* src_image;
+    void* src_view;
+    uint32_t src_format;
+    uint32_t src_width;
+    uint32_t src_height;
+    uint32_t dst_width;
+    uint32_t dst_height;
+    uint32_t src_tex_width;
+    uint32_t src_tex_height;
+} SplatModPresentInfo;
+
+typedef struct SplatModPresentOutput {
+    void* image;
+    void* view;
+    uint32_t format;
+    uint32_t width;
+    uint32_t height;
+    uint32_t tex_width;
+    uint32_t tex_height;
+} SplatModPresentOutput;
+
 typedef struct SplatModRenderCallbacks {
     void (*on_init)(const SplatModVulkanContext* ctx, void* user);
     bool (*on_pre_draw)(const SplatModDrawInfo* draw, void* user); // return true to skip original draw
     void (*on_post_draw)(const SplatModDrawInfo* draw, void* user);
     void (*on_post_process)(const SplatModPostProcessInfo* info, void* user);
     void (*on_shutdown)(void* user);
+    bool (*on_present)(const SplatModPresentInfo* info, SplatModPresentOutput* out, void* user);
 } SplatModRenderCallbacks;
 
 typedef uint64_t SplatModHookHandle;

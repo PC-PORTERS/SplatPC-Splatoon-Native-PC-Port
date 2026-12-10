@@ -123,6 +123,34 @@ bool SetDisplayResolution(uint32_t Width, uint32_t Height) {
     return true;
 }
 
+static bool ModCompileGlsl(uint32_t VkShaderStage, const char* GlslSource, uint32_t** OutWords, size_t* OutWordCount,
+                           char* OutLog, size_t OutLogSize) {
+    if (!GlslSource || !OutWords || !OutWordCount) return false;
+    *OutWords = nullptr;
+    *OutWordCount = 0u;
+    std::vector<uint32_t> Spirv;
+    std::string Log;
+    if (!::SplatPortEngine::Renderer::Vulkan::CompileGlslToSpirv(static_cast<VkShaderStageFlagBits>(VkShaderStage),
+                                                                  GlslSource, Spirv, &Log)) {
+        if (OutLog && OutLogSize > 0u) {
+            const size_t CopyLen = std::min(Log.size(), OutLogSize - 1u);
+            std::memcpy(OutLog, Log.data(), CopyLen);
+            OutLog[CopyLen] = '\0';
+        }
+        return false;
+    }
+    if (Spirv.empty()) return false;
+    auto* Buf = new uint32_t[Spirv.size()];
+    std::memcpy(Buf, Spirv.data(), Spirv.size() * sizeof(uint32_t));
+    *OutWords = Buf;
+    *OutWordCount = Spirv.size();
+    return true;
+}
+
+static void ModFreeSpirv(uint32_t* Words) {
+    delete[] Words;
+}
+
 static void ConfigureResolutionAndBridge(const Ui::DisplayConfig& Cfg) {
     auto& S = Internal::State();
     const uint32_t CfgW = Cfg.TargetWidth.load();
@@ -153,6 +181,10 @@ static void ConfigureResolutionAndBridge(const Ui::DisplayConfig& Cfg) {
     VkCtx.queue = ::SplatPortEngine::Renderer::Vulkan::GetQueue();
     VkCtx.queue_family = ::SplatPortEngine::Renderer::Vulkan::GetQueueFamily();
     VkCtx.api_version = VK_API_VERSION_1_3;
+    VkCtx.struct_size = sizeof(SplatModVulkanContext);
+    VkCtx.vk_get_instance_proc_addr = reinterpret_cast<void*>(vkGetInstanceProcAddr);
+    VkCtx.compile_glsl = &ModCompileGlsl;
+    VkCtx.free_spirv = &ModFreeSpirv;
     ModRenderBridge::NotifyInit(VkCtx);
     Utils::TraceLog(Utils::LogLevel::Info, "gx2_render", "Vulkan backend initialized (%s, %ux%u)\n",
                     ::SplatPortEngine::Renderer::Vulkan::GetCaps().DeviceName.c_str(), S.DisplayExtent.width,

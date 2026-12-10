@@ -252,6 +252,10 @@ static const SplatModUiEx ModUiExInstance = {
         if (Width > Tsz.x) ImGui::SetCursorPosX(Cx + (Width - Tsz.x) * 0.5f);
         ImGui::TextColored(ImVec4(R, G, B, A), "%s", Text);
     },
+    [](void*, const char* Label, int* CurrentItem, const char* const* Items, int ItemCount) {
+        return (CurrentItem && Items && ItemCount > 0) ? ImGui::Combo(Label ? Label : "", CurrentItem, Items, ItemCount)
+                                                       : false;
+    },
 };
 
 const SplatModUi& GetModUiAdapter() {
