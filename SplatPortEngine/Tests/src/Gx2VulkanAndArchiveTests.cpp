@@ -3,14 +3,22 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkStageDescriptorCache.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/Surface.hpp"
+#include "ModRenderBridge.hpp"
 
+#include <SDL3/SDL_loadso.h>
 #include <catch2/catch_test_macros.hpp>
+#include <cstdarg>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <vector>
 
@@ -20,6 +28,15 @@ namespace TestDetail {
 
 void DummyListCommand(::CPUState*) {}
 void DummyDescriptorCommand(::CPUState*, const uint8_t*) {}
+
+void HostLog(SplatModLogLevel, const char* Tag, const char* Fmt, ...) {
+    va_list Args;
+    va_start(Args, Fmt);
+    std::fprintf(stderr, "[%s] ", Tag ? Tag : "mod");
+    std::vfprintf(stderr, Fmt, Args);
+    std::fprintf(stderr, "\n");
+    va_end(Args);
+}
 
 } // namespace TestDetail
 
@@ -238,5 +255,143 @@ TEST_CASE("Non-push StageDescriptors safely bind dynamic UBO and image sets unde
     vkDestroyPipelineLayout(Dev, PipeLayout, nullptr);
     vkDestroyDescriptorSetLayout(Dev, DsLayout, nullptr);
 }
+
+#ifdef SPLATPORT_PRESENT_FX_MOD_PATH
+TEST_CASE("PresentFxMod executes FXAA, SMAA, FSR 1.0, and Anime4K via ModRenderBridge",
+          "[renderer][vulkan][present_fx][mods]") {
+    using namespace Renderer::Backends::Gx2;
+    namespace Vk = Renderer::Vulkan;
+    namespace fs = std::filesystem;
+
+    if (!Vk::IsDeviceReady() && !Vk::InitDevice(nullptr, true)) SKIP("No Vulkan ICD available");
+    InitRenderer();
+
+    const fs::path ModPath(SPLATPORT_PRESENT_FX_MOD_PATH);
+    REQUIRE(fs::exists(ModPath));
+    const fs::path TempDir = fs::temp_directory_path() / "splatport_present_fx_mod_test";
+    std::error_code Ec;
+    fs::remove_all(TempDir, Ec);
+    fs::create_directories(TempDir, Ec);
+    fs::copy(ModPath.parent_path() / "PresentFxShaders", TempDir / "PresentFxShaders",
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing, Ec);
+    REQUIRE_FALSE(Ec);
+
+    static std::string ModsDirStr;
+    ModsDirStr = TempDir.string();
+
+    SplatModHost Host{};
+    Host.abi_version = SPLATMOD_ABI_VERSION;
+    Host.struct_size = sizeof(SplatModHost);
+    Host.game_revision = 288u;
+    Host.mods_dir = []() -> const char* { return ModsDirStr.c_str(); };
+    Host.log = &TestDetail::HostLog;
+    Host.set_render_hook = [](const SplatModRenderCallbacks* Cb, void* User) -> SplatModHookHandle {
+        return Cb ? Renderer::ModRenderBridge::RegisterCallbacks(*Cb, User) : 0u;
+    };
+    Host.unhook_extension = [](SplatModHookHandle Handle) -> bool {
+        return Renderer::ModRenderBridge::UnregisterCallbacks(Handle);
+    };
+
+    SDL_SharedObject* Lib = SDL_LoadObject(ModPath.string().c_str());
+    REQUIRE(Lib != nullptr);
+    auto InfoFn = reinterpret_cast<SplatModInfoFn>(SDL_LoadFunction(Lib, "splatmod_info"));
+    auto InitFn = reinterpret_cast<SplatModInitFn>(SDL_LoadFunction(Lib, "splatmod_init"));
+    auto ShutdownFn = reinterpret_cast<SplatModShutdownFn>(SDL_LoadFunction(Lib, "splatmod_shutdown"));
+    REQUIRE(InfoFn != nullptr);
+    REQUIRE(InitFn != nullptr);
+    REQUIRE(ShutdownFn != nullptr);
+    REQUIRE(InfoFn()->abi_version == SPLATMOD_ABI_VERSION);
+
+    constexpr uint32_t kW = 128u, kH = 72u;
+    Vk::Image Src{};
+    Vk::ImageDesc Desc{};
+    Desc.Format = VK_FORMAT_R8G8B8A8_UNORM;
+    Desc.Width = kW;
+    Desc.Height = kH;
+    Desc.Usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    REQUIRE(Vk::CreateImage(Src, Desc));
+
+    const Vk::UploadSpan Span = Vk::AllocateUpload(size_t(kW) * kH * 4u, 16u);
+    REQUIRE(Span.Data != nullptr);
+    for (uint32_t Y = 0u; Y < kH; ++Y) {
+        for (uint32_t X = 0u; X < kW; ++X) {
+            const bool Hi = (int(X) - int(Y) * 2) > 0;
+            uint8_t* P = Span.Data + (size_t(Y) * kW + X) * 4u;
+            P[0] = Hi ? 240u : 20u;
+            P[1] = Hi ? 240u : 20u;
+            P[2] = Hi ? 240u : 20u;
+            P[3] = 255u;
+        }
+    }
+    VkBufferImageCopy Region{};
+    Region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+    Region.imageExtent = {kW, kH, 1u};
+    Vk::SyncImageForWrite(Src, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
+    vkCmdCopyBufferToImage(Vk::GetCommandBuffer(), Span.BufferHandle, Src.Handle, VK_IMAGE_LAYOUT_GENERAL, 1u, &Region);
+    Vk::NoteImageWriteStage(Src, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+
+    Vk::ImageViewDesc ViewDesc{};
+    ViewDesc.Type = VK_IMAGE_VIEW_TYPE_2D;
+    ViewDesc.Format = VK_FORMAT_R8G8B8A8_UNORM;
+    ViewDesc.Aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    const VkImageView SrcView = Vk::GetImageView(Src, ViewDesc);
+    REQUIRE(SrcView != VK_NULL_HANDLE);
+
+    auto RunCase = [&](const char* AaMode, const char* Upscaler, int Sharpness, uint32_t DstW, uint32_t DstH,
+                       bool ExpectModified) {
+        {
+            std::ofstream Ini(TempDir / "present_fx.ini", std::ios::trunc);
+            Ini << "aa_mode=" << AaMode << "\nupscaler=" << Upscaler << "\nupscaler_sharpness=" << Sharpness << "\n";
+        }
+        REQUIRE(InitFn(&Host));
+        Vk::SyncImageForRead(Src, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        SplatModPresentInfo Info{};
+        Info.command_buffer = Vk::GetCommandBuffer();
+        Info.src_image = Src.Handle;
+        Info.src_view = SrcView;
+        Info.src_format = static_cast<uint32_t>(VK_FORMAT_R8G8B8A8_UNORM);
+        Info.src_width = kW;
+        Info.src_height = kH;
+        Info.dst_width = DstW;
+        Info.dst_height = DstH;
+        Info.src_tex_width = kW;
+        Info.src_tex_height = kH;
+
+        SplatModPresentOutput Out{};
+        const bool Modified = Renderer::ModRenderBridge::NotifyPresent(Info, Out);
+        REQUIRE(Modified == ExpectModified);
+        if (ExpectModified) {
+            REQUIRE(Out.image != nullptr);
+            REQUIRE(Out.view != nullptr);
+            REQUIRE(Out.width == DstW);
+            REQUIRE(Out.height == DstH);
+            Vk::Image OutWrap{};
+            OutWrap.Handle = reinterpret_cast<VkImage>(Out.image);
+            OutWrap.Desc.Format = VK_FORMAT_R8G8B8A8_UNORM;
+            OutWrap.Desc.Width = Out.width;
+            OutWrap.Desc.Height = Out.height;
+            std::vector<uint8_t> Pixels;
+            REQUIRE(Vk::ReadImageSubresource(OutWrap, VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, DstW, DstH, Pixels));
+            const uint32_t Scale = DstW / kW;
+            REQUIRE(Pixels[(2u * Scale * DstW + 100u * Scale) * 4u] >= 230u);
+            REQUIRE(Pixels[(50u * Scale * DstW + 4u * Scale) * 4u] <= 30u);
+        }
+        REQUIRE(Vk::FinishCommands());
+        ShutdownFn();
+    };
+
+    RunCase("off", "off", 70, 256u, 144u, false);
+    RunCase("fxaa", "off", 70, kW, kH, true);
+    RunCase("smaa", "off", 70, kW, kH, true);
+    RunCase("off", "fsr", 80, kW * 2u, kH * 2u, true);
+    RunCase("off", "fsr", 80, kW, kH, true);
+    RunCase("smaa", "anime4k", 75, kW * 2u, kH * 2u, true);
+
+    REQUIRE(Vk::GetValidationErrorCount() == 0u);
+    Vk::DestroyImage(Src);
+    SDL_UnloadObject(Lib);
+    fs::remove_all(TempDir, Ec);
+}
+#endif
 
 } // namespace SplatPortEngine::Tests

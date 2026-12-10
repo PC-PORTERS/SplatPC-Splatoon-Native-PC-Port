@@ -1,117 +1,165 @@
 #include "ModRenderBridge.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <vector>
 
 namespace SplatPortEngine::Renderer {
 
 namespace Detail {
 
+struct RenderHookEntry {
+    SplatModHookHandle Handle{0};
+    SplatModRenderCallbacks Callbacks{};
+    void* User{nullptr};
+};
+
 std::mutex BridgeMutex;
 std::atomic<uint64_t> NextHandle{1};
-uint64_t ActiveHandle{0};
-SplatModRenderCallbacks ActiveCallbacks{};
-void* ActiveUser{nullptr};
-bool HasCallbacks{false};
+std::vector<RenderHookEntry> Entries;
 std::atomic<bool> HasCallbacksAtomic{false};
+std::atomic<bool> HasPresentCallbacksAtomic{false};
+bool HasInitContext{false};
+SplatModVulkanContext LastContext{};
+
+static void SyncFlagsLocked() {
+    HasCallbacksAtomic.store(!Entries.empty(), std::memory_order_release);
+    const bool HasPresent = std::any_of(Entries.begin(), Entries.end(),
+                                        [](const RenderHookEntry& E) { return E.Callbacks.on_present != nullptr; });
+    HasPresentCallbacksAtomic.store(HasPresent, std::memory_order_release);
+}
 
 } // namespace Detail
 
 SplatModHookHandle ModRenderBridge::RegisterCallbacks(const SplatModRenderCallbacks& Callbacks, void* User) {
-    std::lock_guard Lock(Detail::BridgeMutex);
-    const uint64_t Handle = Detail::NextHandle.fetch_add(1u, std::memory_order_relaxed);
-    Detail::ActiveHandle = Handle;
-    Detail::ActiveCallbacks = Callbacks;
-    Detail::ActiveUser = User;
-    Detail::HasCallbacks = true;
-    Detail::HasCallbacksAtomic.store(true, std::memory_order_release);
+    SplatModHookHandle Handle = 0;
+    bool CallInit = false;
+    SplatModVulkanContext Ctx{};
+    {
+        std::lock_guard Lock(Detail::BridgeMutex);
+        Handle = Detail::NextHandle.fetch_add(1u, std::memory_order_relaxed);
+        Detail::Entries.push_back({Handle, Callbacks, User});
+        Detail::SyncFlagsLocked();
+        if (Detail::HasInitContext && Callbacks.on_init) {
+            CallInit = true;
+            Ctx = Detail::LastContext;
+        }
+    }
+    if (CallInit) Callbacks.on_init(&Ctx, User);
     return Handle;
 }
 
 bool ModRenderBridge::UnregisterCallbacks(SplatModHookHandle Handle) {
     std::lock_guard Lock(Detail::BridgeMutex);
-    if (!Detail::HasCallbacks || Detail::ActiveHandle != Handle) return false;
-    Detail::ActiveHandle = 0;
-    Detail::ActiveCallbacks = {};
-    Detail::ActiveUser = nullptr;
-    Detail::HasCallbacks = false;
-    Detail::HasCallbacksAtomic.store(false, std::memory_order_release);
+    const size_t OldSize = Detail::Entries.size();
+    std::erase_if(Detail::Entries, [Handle](const Detail::RenderHookEntry& E) { return E.Handle == Handle; });
+    if (Detail::Entries.size() == OldSize) return false;
+    Detail::SyncFlagsLocked();
     return true;
 }
 
 void ModRenderBridge::Clear() {
     std::lock_guard Lock(Detail::BridgeMutex);
-    Detail::ActiveHandle = 0;
-    Detail::ActiveCallbacks = {};
-    Detail::ActiveUser = nullptr;
-    Detail::HasCallbacks = false;
-    Detail::HasCallbacksAtomic.store(false, std::memory_order_release);
+    Detail::Entries.clear();
+    Detail::SyncFlagsLocked();
 }
 
 bool ModRenderBridge::HasActiveCallbacks() {
     return Detail::HasCallbacksAtomic.load(std::memory_order_acquire);
 }
 
+bool ModRenderBridge::HasPresentCallbacks() {
+    return Detail::HasPresentCallbacksAtomic.load(std::memory_order_acquire);
+}
+
 void ModRenderBridge::NotifyInit(const SplatModVulkanContext& Context) {
-    SplatModRenderCallbacks Callbacks{};
-    void* User{nullptr};
+    std::vector<Detail::RenderHookEntry> Snapshot;
     {
         std::lock_guard Lock(Detail::BridgeMutex);
-        if (!Detail::HasCallbacks || !Detail::ActiveCallbacks.on_init) return;
-        Callbacks = Detail::ActiveCallbacks;
-        User = Detail::ActiveUser;
+        Detail::LastContext = Context;
+        Detail::HasInitContext = true;
+        Snapshot = Detail::Entries;
     }
-    Callbacks.on_init(&Context, User);
+    for (const auto& E : Snapshot) {
+        if (E.Callbacks.on_init) E.Callbacks.on_init(&Context, E.User);
+    }
 }
 
 bool ModRenderBridge::NotifyPreDraw(const SplatModDrawInfo& DrawInfo) {
     if (!Detail::HasCallbacksAtomic.load(std::memory_order_acquire)) return false;
-    SplatModRenderCallbacks Callbacks{};
-    void* User{nullptr};
+    std::vector<Detail::RenderHookEntry> Snapshot;
     {
         std::lock_guard Lock(Detail::BridgeMutex);
-        if (!Detail::HasCallbacks || !Detail::ActiveCallbacks.on_pre_draw) return false;
-        Callbacks = Detail::ActiveCallbacks;
-        User = Detail::ActiveUser;
+        Snapshot = Detail::Entries;
     }
-    return Callbacks.on_pre_draw(&DrawInfo, User);
+    for (const auto& E : Snapshot) {
+        if (E.Callbacks.on_pre_draw && E.Callbacks.on_pre_draw(&DrawInfo, E.User)) return true;
+    }
+    return false;
 }
 
 void ModRenderBridge::NotifyPostDraw(const SplatModDrawInfo& DrawInfo) {
     if (!Detail::HasCallbacksAtomic.load(std::memory_order_acquire)) return;
-    SplatModRenderCallbacks Callbacks{};
-    void* User{nullptr};
+    std::vector<Detail::RenderHookEntry> Snapshot;
     {
         std::lock_guard Lock(Detail::BridgeMutex);
-        if (!Detail::HasCallbacks || !Detail::ActiveCallbacks.on_post_draw) return;
-        Callbacks = Detail::ActiveCallbacks;
-        User = Detail::ActiveUser;
+        Snapshot = Detail::Entries;
     }
-    Callbacks.on_post_draw(&DrawInfo, User);
+    for (const auto& E : Snapshot) {
+        if (E.Callbacks.on_post_draw) E.Callbacks.on_post_draw(&DrawInfo, E.User);
+    }
 }
 
 void ModRenderBridge::NotifyPostProcess(const SplatModPostProcessInfo& Info) {
-    SplatModRenderCallbacks Callbacks{};
-    void* User{nullptr};
+    if (!Detail::HasCallbacksAtomic.load(std::memory_order_acquire)) return;
+    std::vector<Detail::RenderHookEntry> Snapshot;
     {
         std::lock_guard Lock(Detail::BridgeMutex);
-        if (!Detail::HasCallbacks || !Detail::ActiveCallbacks.on_post_process) return;
-        Callbacks = Detail::ActiveCallbacks;
-        User = Detail::ActiveUser;
+        Snapshot = Detail::Entries;
     }
-    Callbacks.on_post_process(&Info, User);
+    for (const auto& E : Snapshot) {
+        if (E.Callbacks.on_post_process) E.Callbacks.on_post_process(&Info, E.User);
+    }
+}
+
+bool ModRenderBridge::NotifyPresent(const SplatModPresentInfo& Info, SplatModPresentOutput& Out) {
+    if (!Detail::HasPresentCallbacksAtomic.load(std::memory_order_acquire)) return false;
+    std::vector<Detail::RenderHookEntry> Snapshot;
+    {
+        std::lock_guard Lock(Detail::BridgeMutex);
+        Snapshot = Detail::Entries;
+    }
+    SplatModPresentInfo Current = Info;
+    bool Modified = false;
+    for (const auto& E : Snapshot) {
+        if (!E.Callbacks.on_present) continue;
+        SplatModPresentOutput StepOut{};
+        if (E.Callbacks.on_present(&Current, &StepOut, E.User) && StepOut.image != nullptr) {
+            Out = StepOut;
+            Modified = true;
+            Current.src_image = StepOut.image;
+            Current.src_view = StepOut.view;
+            Current.src_format = StepOut.format;
+            Current.src_width = StepOut.width;
+            Current.src_height = StepOut.height;
+            Current.src_tex_width = StepOut.tex_width ? StepOut.tex_width : StepOut.width;
+            Current.src_tex_height = StepOut.tex_height ? StepOut.tex_height : StepOut.height;
+        }
+    }
+    return Modified;
 }
 
 void ModRenderBridge::NotifyShutdown() {
-    SplatModRenderCallbacks Callbacks{};
-    void* User{nullptr};
+    std::vector<Detail::RenderHookEntry> Snapshot;
     {
         std::lock_guard Lock(Detail::BridgeMutex);
-        if (!Detail::HasCallbacks || !Detail::ActiveCallbacks.on_shutdown) return;
-        Callbacks = Detail::ActiveCallbacks;
-        User = Detail::ActiveUser;
+        Detail::HasInitContext = false;
+        Snapshot = Detail::Entries;
     }
-    Callbacks.on_shutdown(User);
+    for (const auto& E : Snapshot) {
+        if (E.Callbacks.on_shutdown) E.Callbacks.on_shutdown(E.User);
+    }
 }
 
 } // namespace SplatPortEngine::Renderer

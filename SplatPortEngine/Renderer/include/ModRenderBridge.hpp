@@ -17,8 +17,10 @@ public:
     static bool NotifyPreDraw(const SplatModDrawInfo& DrawInfo);
     static void NotifyPostDraw(const SplatModDrawInfo& DrawInfo);
     static void NotifyPostProcess(const SplatModPostProcessInfo& Info);
+    static bool NotifyPresent(const SplatModPresentInfo& Info, SplatModPresentOutput& Out);
     static void NotifyShutdown();
     static bool HasActiveCallbacks();
+    static bool HasPresentCallbacks();
 };
 
 } // namespace SplatPortEngine::Renderer

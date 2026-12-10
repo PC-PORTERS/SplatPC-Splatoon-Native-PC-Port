@@ -56,8 +56,12 @@ void RetainUploadChunksSince(uint64_t SinceSerial);
 VkCommandBuffer BeginCommandBufferInternal();
 void DestroySwapchainObjects(bool KeepHandle);
 bool CanPresentDraw(const Image& Source);
+bool CanPresentDrawView();
 bool TryPresentDraw(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetFormat, VkExtent2D Extent, Image& Source,
                     uint32_t Width, uint32_t Height, bool KeepPassOpen = false);
+bool TryPresentDrawView(VkCommandBuffer Cb, VkImageView TargetView, VkFormat TargetFormat, VkExtent2D Extent,
+                        VkImageView SrcView, uint32_t SrcTexW, uint32_t SrcTexH, uint32_t Width, uint32_t Height,
+                        bool KeepPassOpen = false);
 void DestroyPresentBlit();
 
 } // namespace SplatPortEngine::Renderer::Vulkan::Detail

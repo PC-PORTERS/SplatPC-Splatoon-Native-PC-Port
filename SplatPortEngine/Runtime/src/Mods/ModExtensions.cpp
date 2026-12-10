@@ -94,13 +94,9 @@ std::atomic<bool>& CloseMenuReq() {
     static std::atomic<bool> Req{false};
     return Req;
 }
-uint64_t& RenderHookHandle() {
-    static uint64_t Handle{0};
-    return Handle;
-}
-std::string& RenderHookOwner() {
-    static std::string Owner;
-    return Owner;
+std::vector<std::pair<uint64_t, std::string>>& RenderHooks() {
+    static std::vector<std::pair<uint64_t, std::string>> Hooks;
+    return Hooks;
 }
 
 static void SyncExtFlagsLocked() {
@@ -184,10 +180,7 @@ bool ApiUnhookExtension(SplatModHookHandle Handle) {
     if (!Handle) return false;
     if (Renderer::ModRenderBridge::UnregisterCallbacks(Handle)) {
         std::lock_guard Lock(ExtMutex());
-        if (RenderHookHandle() == Handle) {
-            RenderHookHandle() = 0;
-            RenderHookOwner().clear();
-        }
+        std::erase_if(RenderHooks(), [Handle](const auto& Entry) { return Entry.first == Handle; });
         return true;
     }
     Renderer::Ui::UnregisterMenuPage(Handle);
@@ -221,8 +214,7 @@ void ResetAllExtensions() {
         SdlEventEntries().clear();
         CaptureEntry() = {};
         MenuPages().clear();
-        RenderHookHandle() = 0;
-        RenderHookOwner().clear();
+        RenderHooks().clear();
         WindowTitleOverride().clear();
         SyncExtFlagsLocked();
         Detail::HasWindowTitleOverrideFlag.store(false, std::memory_order_release);
@@ -242,7 +234,7 @@ void ResetAllExtensions() {
 void ResetExtensionsByOwner(const std::string& ModId) {
     if (ModId.empty()) return;
     std::vector<uint64_t> RemovedPages;
-    uint64_t RenderHandle = 0;
+    std::vector<uint64_t> RenderHandles;
     {
         std::lock_guard Lock(ExtMutex());
         auto EraseByOwner = [&ModId](auto& Vec) {
@@ -261,11 +253,13 @@ void ResetExtensionsByOwner(const std::string& ModId) {
             return false;
         });
         if (CaptureEntry().OwnerModId == ModId) CaptureEntry() = {};
-        if (RenderHookHandle() != 0 && RenderHookOwner() == ModId) {
-            RenderHandle = RenderHookHandle();
-            RenderHookHandle() = 0;
-            RenderHookOwner().clear();
-        }
+        std::erase_if(RenderHooks(), [&ModId, &RenderHandles](const auto& Entry) {
+            if (Entry.second == ModId) {
+                RenderHandles.push_back(Entry.first);
+                return true;
+            }
+            return false;
+        });
         SyncExtFlagsLocked();
     }
     for (uint64_t H : RemovedPages) {
@@ -273,7 +267,7 @@ void ResetExtensionsByOwner(const std::string& ModId) {
         uint64_t Expected = H;
         OpenMenuPageReq().compare_exchange_strong(Expected, 0, std::memory_order_acq_rel);
     }
-    if (RenderHandle != 0) Renderer::ModRenderBridge::UnregisterCallbacks(RenderHandle);
+    for (uint64_t H : RenderHandles) Renderer::ModRenderBridge::UnregisterCallbacks(H);
 }
 
 } // namespace ModDetail
