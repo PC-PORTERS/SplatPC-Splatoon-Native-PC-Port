@@ -56,7 +56,7 @@ An unofficial native PC port of **Splatoon (Wii U)** for **Windows and Linux**, 
 ### Bare Minimum for running the Game
 - **OS:** 64-bit Windows 10/11 or 64-bit Linux
 - **CPU:** 4-core x86_64 CPU *(for example Intel Core i3 8th gen / AMD Ryzen 3 2200G or newer)*
-- **RAM:** **8GB**
+- **RAM:** **4GB**
 - **GPU:** Any **Vulkan 1.3** GPU with updated drivers *(2 GB VRAM dGPU like GTX 950 / GTX 1050 / RX 460, or a Vulkan 1.3 iGPU like Intel Iris Xe / UHD or AMD Vega/RDNA)*
 - **Storage:** **~6GB** free space *(for the built game and shader cache)*
 
