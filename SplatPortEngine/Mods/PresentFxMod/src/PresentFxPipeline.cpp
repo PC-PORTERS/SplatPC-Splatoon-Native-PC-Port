@@ -316,6 +316,122 @@ static bool EnsurePooledImage(FxImage& Img, uint32_t W, uint32_t H, bool& OutFir
     return true;
 }
 
+struct PassContext {
+    VkCommandBuffer Cb{VK_NULL_HANDLE};
+    uint32_t DstW{0u};
+    uint32_t DstH{0u};
+    float Sharpness{0.0f};
+};
+
+static ImageRef RefOf(const FxImage& Img) {
+    return {Img.Handle, Img.View, Img.Width, Img.Height};
+}
+
+static bool RunPass(const PassContext& C, PipelineId Id, ImageRef In0, ImageRef In1, FxImage& Out, bool FirstUse) {
+    return DispatchPass(C.Cb, Id, In0, In1, Out, In0.Width, In0.Height, Out.Width, Out.Height, C.Sharpness, FirstUse);
+}
+
+static bool StageSource(const PassContext& C, ImageRef& Cur) {
+    bool First = false;
+    if (!EnsurePooledImage(Fx.Staging, Cur.Width, Cur.Height, First)) return false;
+    TransitionToGeneral(C.Cb, Fx.Staging.Handle, First ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
+                        First ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                        First ? 0u : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                        VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    VkImageBlit Blit{};
+    Blit.srcSubresource = Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
+    Blit.srcOffsets[1] = {int32_t(Cur.Width), int32_t(Cur.Height), 1};
+    Blit.dstOffsets[1] = {int32_t(Cur.Width), int32_t(Cur.Height), 1};
+    vkCmdBlitImage(C.Cb, Cur.Handle, VK_IMAGE_LAYOUT_GENERAL, Fx.Staging.Handle, VK_IMAGE_LAYOUT_GENERAL, 1u, &Blit,
+                   VK_FILTER_NEAREST);
+    TransitionToGeneral(C.Cb, Fx.Staging.Handle, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                        VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    Cur = RefOf(Fx.Staging);
+    return true;
+}
+
+static bool ApplyFxaa(const PassContext& C, ImageRef& Cur) {
+    bool First = false;
+    if (!EnsurePooledImage(Fx.AaA, Cur.Width, Cur.Height, First)) return false;
+    if (!RunPass(C, kPipeFxaa, Cur, {}, Fx.AaA, First)) return false;
+    Cur = RefOf(Fx.AaA);
+    return true;
+}
+
+static bool ApplySmaa(const PassContext& C, ImageRef& Cur) {
+    bool FirstA = false;
+    bool FirstB = false;
+    if (!EnsurePooledImage(Fx.AaA, Cur.Width, Cur.Height, FirstA) ||
+        !EnsurePooledImage(Fx.AaB, Cur.Width, Cur.Height, FirstB)) {
+        return false;
+    }
+    if (!RunPass(C, kPipeSmaaEdge, Cur, {}, Fx.AaA, FirstA)) return false;
+    if (!RunPass(C, kPipeSmaaWeight, RefOf(Fx.AaA), {}, Fx.AaB, FirstB)) return false;
+    if (!RunPass(C, kPipeSmaaBlend, Cur, RefOf(Fx.AaB), Fx.AaA, false)) return false;
+    Cur = RefOf(Fx.AaA);
+    return true;
+}
+
+static bool EnsureUpscaleImages(const PassContext& C, bool& FirstA, bool& FirstB) {
+    return EnsurePooledImage(Fx.UpA, C.DstW, C.DstH, FirstA) && EnsurePooledImage(Fx.UpB, C.DstW, C.DstH, FirstB);
+}
+
+static bool ApplyFsr(const PassContext& C, ImageRef& Cur) {
+    bool FirstA = false;
+    bool FirstB = false;
+    if (!EnsureUpscaleImages(C, FirstA, FirstB)) return false;
+    if (Cur.Width == C.DstW && Cur.Height == C.DstH) {
+        if (!RunPass(C, kPipeFsrRcas, Cur, {}, Fx.UpA, FirstA)) return false;
+        Cur = RefOf(Fx.UpA);
+        return true;
+    }
+    if (!RunPass(C, kPipeFsrEasu, Cur, {}, Fx.UpA, FirstA)) return false;
+    if (!RunPass(C, kPipeFsrRcas, RefOf(Fx.UpA), {}, Fx.UpB, FirstB)) return false;
+    Cur = RefOf(Fx.UpB);
+    return true;
+}
+
+static bool ApplyAnime4k(const PassContext& C, ImageRef& Cur) {
+    bool FirstA = false;
+    bool FirstB = false;
+    if (!EnsureUpscaleImages(C, FirstA, FirstB)) return false;
+    if (Cur.Width != C.DstW || Cur.Height != C.DstH) {
+        if (!RunPass(C, kPipeAnime4kUpsample, Cur, {}, Fx.UpA, FirstA)) return false;
+        if (!RunPass(C, kPipeAnime4kThin, RefOf(Fx.UpA), {}, Fx.UpB, FirstB)) return false;
+        if (!RunPass(C, kPipeAnime4kRefine, RefOf(Fx.UpB), {}, Fx.UpA, false)) return false;
+        Cur = RefOf(Fx.UpA);
+        return true;
+    }
+    if (!RunPass(C, kPipeAnime4kThin, Cur, {}, Fx.UpA, FirstA)) return false;
+    if (!RunPass(C, kPipeAnime4kRefine, RefOf(Fx.UpA), {}, Fx.UpB, FirstB)) return false;
+    Cur = RefOf(Fx.UpB);
+    return true;
+}
+
+static bool ApplyAntiAliasing(const PassContext& C, int Mode, ImageRef& Cur) {
+    if (Mode == static_cast<int>(AntiAliasingMode::Fxaa)) return ApplyFxaa(C, Cur);
+    if (Mode == static_cast<int>(AntiAliasingMode::Smaa)) return ApplySmaa(C, Cur);
+    return true;
+}
+
+static bool ApplyUpscaler(const PassContext& C, int Mode, ImageRef& Cur) {
+    if (Mode == static_cast<int>(UpscalerMode::Fsr)) return ApplyFsr(C, Cur);
+    if (Mode == static_cast<int>(UpscalerMode::Anime4K)) return ApplyAnime4k(C, Cur);
+    return true;
+}
+
+static bool ValidPresentInfo(const SplatModPresentInfo* Info, const SplatModPresentOutput* Out) {
+    return Fx.Ready && !Fx.Failed && Info && Out && Info->command_buffer && Info->src_image && Info->src_view &&
+           Info->src_width != 0u && Info->src_height != 0u && Info->dst_width != 0u && Info->dst_height != 0u;
+}
+
+static void ResetDescriptorPool() {
+    Fx.PoolIndex = (Fx.PoolIndex + 1u) % kPoolCount;
+    vkResetDescriptorPool(Fx.Device, Fx.Pools[Fx.PoolIndex], 0u);
+    Fx.SetsUsedInPool = 0u;
+}
+
 } // namespace Detail
 
 void OnVulkanInit(const SplatModVulkanContext* Ctx, void*) {
@@ -340,11 +456,7 @@ void OnVulkanInit(const SplatModVulkanContext* Ctx, void*) {
 }
 
 bool OnVulkanPresent(const SplatModPresentInfo* Info, SplatModPresentOutput* Out, void*) {
-    if (!Detail::Fx.Ready || Detail::Fx.Failed || !Info || !Out || !Info->command_buffer || !Info->src_image ||
-        !Info->src_view || Info->src_width == 0u || Info->src_height == 0u || Info->dst_width == 0u ||
-        Info->dst_height == 0u) {
-        return false;
-    }
+    if (!Detail::ValidPresentInfo(Info, Out)) return false;
 
     const ModState& State = GetModState();
     const int AaMode = State.AaMode.load(std::memory_order_relaxed);
@@ -352,132 +464,18 @@ bool OnVulkanPresent(const SplatModPresentInfo* Info, SplatModPresentOutput* Out
     if (AaMode == static_cast<int>(AntiAliasingMode::Off) && Upscaler == static_cast<int>(UpscalerMode::Off)) {
         return false;
     }
-
     if (!Detail::EnsureLayouts()) return false;
-    Detail::Fx.PoolIndex = (Detail::Fx.PoolIndex + 1u) % Detail::kPoolCount;
-    vkResetDescriptorPool(Detail::Fx.Device, Detail::Fx.Pools[Detail::Fx.PoolIndex], 0u);
-    Detail::Fx.SetsUsedInPool = 0u;
+    Detail::ResetDescriptorPool();
 
-    const VkCommandBuffer Cb = reinterpret_cast<VkCommandBuffer>(Info->command_buffer);
-    const uint32_t SrcW = Info->src_width;
-    const uint32_t SrcH = Info->src_height;
-    const uint32_t DstW = Info->dst_width;
-    const uint32_t DstH = Info->dst_height;
-    const float Sharpness = std::clamp(float(State.Sharpness.load(std::memory_order_relaxed)) / 100.0f, 0.0f, 1.0f);
-
+    const Detail::PassContext Ctx{
+        reinterpret_cast<VkCommandBuffer>(Info->command_buffer), Info->dst_width, Info->dst_height,
+        std::clamp(float(State.Sharpness.load(std::memory_order_relaxed)) / 100.0f, 0.0f, 1.0f)};
     Detail::ImageRef Cur{reinterpret_cast<VkImage>(Info->src_image), reinterpret_cast<VkImageView>(Info->src_view),
-                         SrcW, SrcH};
-    const uint32_t TexW = Info->src_tex_width ? Info->src_tex_width : SrcW;
-    const uint32_t TexH = Info->src_tex_height ? Info->src_tex_height : SrcH;
-    if (TexW != SrcW || TexH != SrcH) {
-        bool FirstStaging = false;
-        if (!Detail::EnsurePooledImage(Detail::Fx.Staging, SrcW, SrcH, FirstStaging)) return false;
-        Detail::TransitionToGeneral(Cb, Detail::Fx.Staging.Handle,
-                                    FirstStaging ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
-                                    FirstStaging ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-                                    FirstStaging ? 0u : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        VkImageBlit Blit{};
-        Blit.srcSubresource = Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
-        Blit.srcOffsets[1] = {int32_t(SrcW), int32_t(SrcH), 1};
-        Blit.dstOffsets[1] = {int32_t(SrcW), int32_t(SrcH), 1};
-        vkCmdBlitImage(Cb, Cur.Handle, VK_IMAGE_LAYOUT_GENERAL, Detail::Fx.Staging.Handle, VK_IMAGE_LAYOUT_GENERAL, 1u,
-                       &Blit, VK_FILTER_NEAREST);
-        Detail::TransitionToGeneral(Cb, Detail::Fx.Staging.Handle, VK_IMAGE_LAYOUT_GENERAL,
-                                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-        Cur = {Detail::Fx.Staging.Handle, Detail::Fx.Staging.View, SrcW, SrcH};
-    }
-
-    if (AaMode == static_cast<int>(AntiAliasingMode::Fxaa)) {
-        bool FirstAaA = false;
-        if (!Detail::EnsurePooledImage(Detail::Fx.AaA, SrcW, SrcH, FirstAaA)) return false;
-        if (!Detail::DispatchPass(Cb, Detail::kPipeFxaa, Cur, {}, Detail::Fx.AaA, SrcW, SrcH, SrcW, SrcH, Sharpness,
-                                  FirstAaA)) {
-            return false;
-        }
-        Cur = {Detail::Fx.AaA.Handle, Detail::Fx.AaA.View, SrcW, SrcH};
-    } else if (AaMode == static_cast<int>(AntiAliasingMode::Smaa)) {
-        bool FirstAaA = false, FirstAaB = false;
-        if (!Detail::EnsurePooledImage(Detail::Fx.AaA, SrcW, SrcH, FirstAaA) ||
-            !Detail::EnsurePooledImage(Detail::Fx.AaB, SrcW, SrcH, FirstAaB)) {
-            return false;
-        }
-        if (!Detail::DispatchPass(Cb, Detail::kPipeSmaaEdge, Cur, {}, Detail::Fx.AaA, SrcW, SrcH, SrcW, SrcH, Sharpness,
-                                  FirstAaA)) {
-            return false;
-        }
-        if (!Detail::DispatchPass(Cb, Detail::kPipeSmaaWeight, {Detail::Fx.AaA.Handle, Detail::Fx.AaA.View, SrcW, SrcH},
-                                  {}, Detail::Fx.AaB, SrcW, SrcH, SrcW, SrcH, Sharpness, FirstAaB)) {
-            return false;
-        }
-        if (!Detail::DispatchPass(Cb, Detail::kPipeSmaaBlend, Cur,
-                                  {Detail::Fx.AaB.Handle, Detail::Fx.AaB.View, SrcW, SrcH}, Detail::Fx.AaA, SrcW, SrcH,
-                                  SrcW, SrcH, Sharpness, false)) {
-            return false;
-        }
-        Cur = {Detail::Fx.AaA.Handle, Detail::Fx.AaA.View, SrcW, SrcH};
-    }
-
-    if (Upscaler == static_cast<int>(UpscalerMode::Fsr)) {
-        bool FirstUpA = false, FirstUpB = false;
-        if (!Detail::EnsurePooledImage(Detail::Fx.UpA, DstW, DstH, FirstUpA) ||
-            !Detail::EnsurePooledImage(Detail::Fx.UpB, DstW, DstH, FirstUpB)) {
-            return false;
-        }
-        if (SrcW == DstW && SrcH == DstH) {
-            if (!Detail::DispatchPass(Cb, Detail::kPipeFsrRcas, Cur, {}, Detail::Fx.UpA, Cur.Width, Cur.Height, DstW,
-                                      DstH, Sharpness, FirstUpA)) {
-                return false;
-            }
-            Cur = {Detail::Fx.UpA.Handle, Detail::Fx.UpA.View, DstW, DstH};
-        } else {
-            if (!Detail::DispatchPass(Cb, Detail::kPipeFsrEasu, Cur, {}, Detail::Fx.UpA, Cur.Width, Cur.Height, DstW,
-                                      DstH, Sharpness, FirstUpA)) {
-                return false;
-            }
-            if (!Detail::DispatchPass(Cb, Detail::kPipeFsrRcas,
-                                      {Detail::Fx.UpA.Handle, Detail::Fx.UpA.View, DstW, DstH}, {}, Detail::Fx.UpB,
-                                      DstW, DstH, DstW, DstH, Sharpness, FirstUpB)) {
-                return false;
-            }
-            Cur = {Detail::Fx.UpB.Handle, Detail::Fx.UpB.View, DstW, DstH};
-        }
-    } else if (Upscaler == static_cast<int>(UpscalerMode::Anime4K)) {
-        bool FirstUpA = false, FirstUpB = false;
-        if (!Detail::EnsurePooledImage(Detail::Fx.UpA, DstW, DstH, FirstUpA) ||
-            !Detail::EnsurePooledImage(Detail::Fx.UpB, DstW, DstH, FirstUpB)) {
-            return false;
-        }
-        if (SrcW != DstW || SrcH != DstH) {
-            if (!Detail::DispatchPass(Cb, Detail::kPipeAnime4kUpsample, Cur, {}, Detail::Fx.UpA, Cur.Width, Cur.Height,
-                                      DstW, DstH, Sharpness, FirstUpA)) {
-                return false;
-            }
-            if (!Detail::DispatchPass(Cb, Detail::kPipeAnime4kThin,
-                                      {Detail::Fx.UpA.Handle, Detail::Fx.UpA.View, DstW, DstH}, {}, Detail::Fx.UpB,
-                                      DstW, DstH, DstW, DstH, Sharpness, FirstUpB)) {
-                return false;
-            }
-            if (!Detail::DispatchPass(Cb, Detail::kPipeAnime4kRefine,
-                                      {Detail::Fx.UpB.Handle, Detail::Fx.UpB.View, DstW, DstH}, {}, Detail::Fx.UpA,
-                                      DstW, DstH, DstW, DstH, Sharpness, false)) {
-                return false;
-            }
-            Cur = {Detail::Fx.UpA.Handle, Detail::Fx.UpA.View, DstW, DstH};
-        } else {
-            if (!Detail::DispatchPass(Cb, Detail::kPipeAnime4kThin, Cur, {}, Detail::Fx.UpA, Cur.Width, Cur.Height,
-                                      DstW, DstH, Sharpness, FirstUpA)) {
-                return false;
-            }
-            if (!Detail::DispatchPass(Cb, Detail::kPipeAnime4kRefine,
-                                      {Detail::Fx.UpA.Handle, Detail::Fx.UpA.View, DstW, DstH}, {}, Detail::Fx.UpB,
-                                      DstW, DstH, DstW, DstH, Sharpness, FirstUpB)) {
-                return false;
-            }
-            Cur = {Detail::Fx.UpB.Handle, Detail::Fx.UpB.View, DstW, DstH};
-        }
-    }
+                         Info->src_width, Info->src_height};
+    const bool NeedsStaging = (Info->src_tex_width && Info->src_tex_width != Info->src_width) ||
+                              (Info->src_tex_height && Info->src_tex_height != Info->src_height);
+    if (NeedsStaging && !Detail::StageSource(Ctx, Cur)) return false;
+    if (!Detail::ApplyAntiAliasing(Ctx, AaMode, Cur) || !Detail::ApplyUpscaler(Ctx, Upscaler, Cur)) return false;
 
     Out->image = Cur.Handle;
     Out->view = Cur.View;
