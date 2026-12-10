@@ -43,11 +43,22 @@ An unofficial native PC port of **Splatoon (Wii U)** for **Windows and Linux**, 
 
 ## Requirements
 
-- **OS:** Windows 10/11 (64-bit) or modern 64-bit Linux
-- **GPU:** Vulkan 1.3 compatible with updated drivers (modern NVIDIA recommended)
-- **CPU & RAM:** Modern 6–8 cores CPU or more · 16 GB RAM minimum (32 GB recommended)
-- **Storage:** ~40 GB free during build (final game install is ~6 GB)
-- **Game Dump:** Supported Splatoon Wii U dump (folders `code`, `content`, `meta` dumped from your console, see [VersionDb](/VersionDb.md))
+### Bare Minimum for Building (Recompiling)
+- **OS:** 64-bit Windows 10/11 or 64-bit Linux
+- **CPU:** 4-core x86_64 CPU *(fewer cores work, just much slower)*
+- **RAM:** **8GB** *(with `ParallelJobs = 1` and swap/pagefile, expect slow builds, that's why we recommend 16GB)*
+- **GPU:** None required to build
+- **Storage:** **about 40GB** free temporary space during compilation
+- **Software:** CMake ≥ 3.20 + C++20 compiler (MSVC / GCC / Clang) + your own Splatoon Wii U dump (`code`, `content`, `meta`)
+
+---
+
+### Bare Minimum for running the Game
+- **OS:** 64-bit Windows 10/11 or 64-bit Linux
+- **CPU:** 4-core x86_64 CPU *(for example Intel Core i3 8th gen / AMD Ryzen 3 2200G or newer)*
+- **RAM:** **8GB**
+- **GPU:** Any **Vulkan 1.3** GPU with updated drivers *(2 GB VRAM dGPU like GTX 950 / GTX 1050 / RX 460, or a Vulkan 1.3 iGPU like Intel Iris Xe / UHD or AMD Vega/RDNA)*
+- **Storage:** **~6GB** free space *(for the built game and shader cache)*
 
 ## Installation
 
