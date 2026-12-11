@@ -141,25 +141,43 @@ void RouterClient::DrainDatagrams(HostSocket Handle, uint8_t* Buffer, size_t Cap
                                         reinterpret_cast<sockaddr*>(&Src), &Size));
         if (Received <= 0) break;
 
-        if (ntohl(Src.sin_addr.s_addr) != ServerAddress || ntohs(Src.sin_port) != RouterPort) continue;
+        if (!IsFromRouter(Src)) continue;
 
         DecodedRouterPacket Packet{};
         if (!DecodeRouterPacket(Buffer, static_cast<size_t>(Received), Packet)) continue;
 
-        if (Packet.Type == RouterTypeAck && Packet.FirstId == LocalPid) {
-            LastReply = std::chrono::steady_clock::now();
-            const bool First = !Registered.exchange(true, std::memory_order_acq_rel);
-            if (First) {
-                Utils::TraceLog(Utils::LogLevel::Info, "online", "UDP router registered (pid %08x)", LocalPid);
-                AckCv.notify_all();
-            }
-        } else if (Packet.Type == RouterTypePing && Packet.FirstId == LocalPid) {
-            LastReply = std::chrono::steady_clock::now();
-        } else if (Packet.Type == RouterTypeRelayPeer && Packet.SecondId == LocalPid && Packet.FirstId != 0u &&
-                   OnPacket) {
-            OnPacket(VirtualEndpointForPid(Packet.FirstId), Packet.Payload, Packet.PayloadSize);
-        }
+        HandleRouterPacket(Packet);
     }
+}
+
+bool RouterClient::IsFromRouter(const sockaddr_in& Src) const {
+    return ntohl(Src.sin_addr.s_addr) == ServerAddress && ntohs(Src.sin_port) == RouterPort;
+}
+
+void RouterClient::HandleRouterPacket(const DecodedRouterPacket& Packet) {
+    switch (Packet.Type) {
+    case RouterTypeAck:
+        if (Packet.FirstId == LocalPid) HandleRouterAck();
+        break;
+    case RouterTypePing:
+        if (Packet.FirstId == LocalPid) LastReply = std::chrono::steady_clock::now();
+        break;
+    case RouterTypeRelayPeer: HandleRelayPeer(Packet); break;
+    default: break;
+    }
+}
+
+void RouterClient::HandleRouterAck() {
+    LastReply = std::chrono::steady_clock::now();
+    if (!Registered.exchange(true, std::memory_order_acq_rel)) {
+        Utils::TraceLog(Utils::LogLevel::Info, "online", "UDP router registered (pid %08x)", LocalPid);
+        AckCv.notify_all();
+    }
+}
+
+void RouterClient::HandleRelayPeer(const DecodedRouterPacket& Packet) {
+    if (Packet.SecondId == LocalPid && Packet.FirstId != 0u && OnPacket)
+        OnPacket(VirtualEndpointForPid(Packet.FirstId), Packet.Payload, Packet.PayloadSize);
 }
 
 void RouterClient::SendRegistrationOrPing(std::chrono::steady_clock::time_point& LastSent) {

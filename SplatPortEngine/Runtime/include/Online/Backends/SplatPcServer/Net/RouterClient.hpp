@@ -74,6 +74,10 @@ private:
     void ReceiveLoop();
     bool SendRaw(const uint8_t* Data, size_t Length);
     void DrainDatagrams(HostSocket Handle, uint8_t* Buffer, size_t Capacity);
+    bool IsFromRouter(const sockaddr_in& Src) const;
+    void HandleRouterPacket(const DecodedRouterPacket& Packet);
+    void HandleRouterAck();
+    void HandleRelayPeer(const DecodedRouterPacket& Packet);
     void SendRegistrationOrPing(std::chrono::steady_clock::time_point& LastSent);
 
     uint32_t LocalPid{0};
