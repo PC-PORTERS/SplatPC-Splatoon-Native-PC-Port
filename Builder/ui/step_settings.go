@@ -27,11 +27,8 @@ type StepSettingsView struct {
 	onlineServerEntry *widget.Entry
 	serverSelect      *widget.Select
 	serverPresets     []settings.ServerPreset
-	registerEntry     *widget.Entry
 	accountEntry      *widget.Entry
 	bossEntry         *widget.Entry
-	nncs1Entry        *widget.Entry
-	nncs2Entry        *widget.Entry
 	syncingServer     bool
 	onlineErrorLabel  *widget.Label
 	resSelect         *widget.Select
@@ -144,11 +141,8 @@ func (v *StepSettingsView) initUI() {
 		return e
 	}
 	v.onlineServerEntry = field(&cfg.OnlineServer, settings.FallbackOnlineServer)
-	v.registerEntry = field(&cfg.OnlineRegister, "https://host/register (community server sign-up)")
 	v.accountEntry = field(&cfg.OnlineAccount, "https://account.host (account server: PC account + NEX token)")
 	v.bossEntry = field(&cfg.OnlineBoss, "https://host/path (SpotPass: rotation, Splatfest)")
-	v.nncs1Entry = field(&cfg.OnlineNncs1, "NAT check server 1 (IPv4)")
-	v.nncs2Entry = field(&cfg.OnlineNncs2, "NAT check server 2 (IPv4)")
 	v.serverSelect = widget.NewSelect(names, func(name string) {
 		if v.syncingServer {
 			return
@@ -202,10 +196,8 @@ func (v *StepSettingsView) initUI() {
 
 	advanced := widget.NewAccordion(widget.NewAccordionItem("Advanced: self-hosted server addresses", container.NewVBox(
 		widget.NewLabel("Server Address (Host:Port):"), v.onlineServerEntry,
-		widget.NewLabel("Sign-up URL (community server):"), v.registerEntry,
 		widget.NewLabel("Account server URL:"), v.accountEntry,
 		widget.NewLabel("SpotPass URL:"), v.bossEntry,
-		widget.NewLabel("NAT check servers:"), v.nncs1Entry, v.nncs2Entry,
 	)))
 
 	onlineCard := widget.NewCard("🌐 Online Multiplayer", "",
@@ -490,8 +482,7 @@ func (v *StepSettingsView) setOnlineFieldsEnabled(enabled bool) {
 	if v.serverSelect == nil {
 		return
 	}
-	for _, w := range []fyne.Disableable{v.serverSelect, v.onlineServerEntry, v.registerEntry, v.accountEntry,
-		v.bossEntry, v.nncs1Entry, v.nncs2Entry} {
+	for _, w := range []fyne.Disableable{v.serverSelect, v.onlineServerEntry, v.accountEntry, v.bossEntry} {
 		if enabled {
 			w.Enable()
 		} else {
@@ -505,8 +496,8 @@ func (v *StepSettingsView) syncServerFields() {
 	cfg := &v.wizard.config
 	v.syncingServer = true
 	defer func() { v.syncingServer = false }()
-	values := []string{cfg.OnlineServer, cfg.OnlineRegister, cfg.OnlineAccount, cfg.OnlineBoss, cfg.OnlineNncs1, cfg.OnlineNncs2}
-	for i, e := range []*widget.Entry{v.onlineServerEntry, v.registerEntry, v.accountEntry, v.bossEntry, v.nncs1Entry, v.nncs2Entry} {
+	values := []string{cfg.OnlineServer, cfg.OnlineAccount, cfg.OnlineBoss}
+	for i, e := range []*widget.Entry{v.onlineServerEntry, v.accountEntry, v.bossEntry} {
 		e.SetText(values[i]) // OnChanged writes the same value back
 	}
 	v.refreshServerSelectLocked()

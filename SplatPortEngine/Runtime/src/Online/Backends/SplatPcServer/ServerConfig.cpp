@@ -55,37 +55,18 @@ ServerConfig LoadServerConfig(const std::filesystem::path& SettingsPath) {
     ServerConfig Config;
     Config.Pseudo = ConfigDetail::PickPseudo(File);
     Config.Server = ConfigDetail::Pick(File, "SPLATPORT_ONLINE_SERVER", "online_server", ServerDefaults::Server);
-    Config.RegisterUrl =
-        ConfigDetail::Pick(File, "SPLATPORT_ONLINE_REGISTER", "online_register", ServerDefaults::RegisterUrl);
-    Config.RegisterToken = ConfigDetail::Pick(File, "SPLATPORT_ONLINE_REGISTER_TOKEN", "online_register_token", "");
-    Config.Nncs1 = ConfigDetail::Pick(File, "SPLATPORT_ONLINE_NNCS1", "online_nncs1", "");
-    Config.Nncs2 = ConfigDetail::Pick(File, "SPLATPORT_ONLINE_NNCS2", "online_nncs2", "");
     return Config;
 }
 
 bool SaveServerConfig(const ServerConfig& Config, const std::filesystem::path& SettingsPath) {
     if (SettingsPath.empty()) return false;
 
-    SettingMap Updates{{"online_server", Config.Server},
-                       {"online_register", Config.RegisterUrl},
-                       {"online_register_token", Config.RegisterToken},
-                       {"pseudo", Config.Pseudo},
-                       {"player_name", Config.Pseudo},
-                       {"online_nncs1", Config.Nncs1},
-                       {"online_nncs2", Config.Nncs2}};
+    SettingMap Updates{
+        {"online_server", Config.Server},
+        {"pseudo", Config.Pseudo},
+        {"player_name", Config.Pseudo},
+    };
     return UpdateSettingsFile(Updates, SettingsPath);
-}
-
-ServerConfig WithResolvedNncs(ServerConfig Config) {
-    if (Config.Nncs1.empty() && Config.Nncs2.empty()) return Config;
-
-    ServerAddress Address;
-    if (!ParseServerAddress(Config.Server, Address)) return Config;
-
-    const bool Loopback = Address.Host == "127.0.0.1";
-    if (Config.Nncs1.empty()) Config.Nncs1 = Address.Host;
-    if (Config.Nncs2.empty()) Config.Nncs2 = Loopback ? "127.0.0.2" : Address.Host;
-    return Config;
 }
 
 std::vector<std::string> ValidateConfig(const ServerConfig& Config) {
@@ -95,12 +76,6 @@ std::vector<std::string> ValidateConfig(const ServerConfig& Config) {
     if (!IsValidPseudo(Config.Pseudo))
         Problems.push_back("Pseudo must be 2 to 10 characters (letters, digits, space, _ - .).");
     if (!ParseServerAddress(Config.Server, Address)) Problems.push_back("Server must be IPv4:port.");
-    if (!Config.RegisterUrl.empty() && !Utils::IsValidUrl(Config.RegisterUrl))
-        Problems.push_back("Register URL must be https:// (or http:// on loopback).");
-    if (!Config.Nncs1.empty() && !Utils::IsValidIpv4(Config.Nncs1))
-        Problems.push_back("NNCS1 must be an IPv4 address.");
-    if (!Config.Nncs2.empty() && !Utils::IsValidIpv4(Config.Nncs2))
-        Problems.push_back("NNCS2 must be an IPv4 address.");
     return Problems;
 }
 

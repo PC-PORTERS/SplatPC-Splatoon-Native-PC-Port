@@ -14,8 +14,7 @@
 
 namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer {
 
-// Signs in to the community server, registers on the SPRT UDP router, and runs the friends relay.
-// Both HTTP sign-in (when configured) and router registration are mandatory; failures are reported and retried.
+// Checks version, signs up/verifies the account over PRUDP/RMC, and registers on the SPRT UDP router.
 class ServerSession {
 public:
     enum class Phase { Idle, Connecting, SignedIn, Failed };
@@ -31,9 +30,8 @@ public:
     ServerSession(const ServerSession&) = delete;
     ServerSession& operator=(const ServerSession&) = delete;
 
-    void Start(ServerConfig Config, Identity Id, uint32_t ServerAddrHost, uint16_t FallbackRouterPort,
-               Net::RouterClient& Router, Net::SocketLayer& Sockets, std::filesystem::path GameDir,
-               std::filesystem::path FriendsDir);
+    void Start(ServerConfig Config, Identity Id, uint32_t ServerAddrHost, uint16_t ServerPortHost,
+               Net::RouterClient& Router, Net::SocketLayer& Sockets, std::filesystem::path GameDir);
     void Stop();
 
     Snapshot GetSnapshot() const;
@@ -55,11 +53,10 @@ private:
     ServerConfig Config;
     Identity Id;
     uint32_t ServerAddrHost{0};
-    uint16_t FallbackRouterPort{0};
+    uint16_t ServerPortHost{0};
     Net::RouterClient* Router{nullptr};
     Net::SocketLayer* Sockets{nullptr};
     std::filesystem::path GameDir;
-    std::filesystem::path FriendsDir;
 };
 
 } // namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer

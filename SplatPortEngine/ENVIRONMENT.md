@@ -140,12 +140,7 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | `SPLATPORT_MII_NAME` | `player_name` setting | Legacy alias for the offline Mii name. |
 | `SPLATPORT_BOSS_DIR` | `<settings dir>/boss` | BOSS task storage directory. |
 | `SPLATPORT_PSEUDO` | `pseudo` setting | Online pseudo (`splatpc-server` backend, 2–10 characters). |
-| `SPLATPORT_ONLINE_SERVER` | `online_server` setting | NEX server `IPv4:port` for `splatpc-server`. |
-| `SPLATPORT_ONLINE_REGISTER` | `online_register` setting | HTTP/HTTPS registration URL for `splatpc-server` (empty for NEX-only / lab servers). |
-| `SPLATPORT_ONLINE_REGISTER_TOKEN` | `online_register_token` setting | Optional registration token when the server enforces `"registration": "token"`. |
-| `SPLATPORT_ONLINE_NNCS1` | `online_nncs1` setting | Optional override IPv4 for `nncs1.app.nintendowifi.net` (empty uses virtual router NNCS). |
-| `SPLATPORT_ONLINE_NNCS2` | `online_nncs2` setting | Optional override IPv4 for `nncs2.app.nintendowifi.net` (empty uses virtual router NNCS). |
-| `SPLATPORT_VERSION_SIGNATURE` | unset | Optional version signature string sent in `/social/session` proof. |
+| `SPLATPORT_ONLINE_SERVER` | `online_server` setting | UDP auth, NEX, and router server `IPv4:port` for `splatpc-server`. |
 | `SPLATPORT_DUO_NO_AFK` | off | `1` disables the idle kick in revision 288. |
 | `SPLATPORT_BROADCAST_GUARD` | on | `0` disables the revision-288 broadcast guard hooks. |
 

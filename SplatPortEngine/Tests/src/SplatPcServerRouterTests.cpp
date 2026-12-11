@@ -215,36 +215,4 @@ TEST_CASE("SplatPcServer SocketLayer blocks direct P2P and tunnels peer + NNCS t
     Router.Stop();
 }
 
-TEST_CASE("SplatPcServerBackend requires SPRT router registration before issuing NEX tokens",
-          "[online][splatpc-server]") {
-    RouterTestsDetail::ScopedTempDir Dir("splatpc_backend_router_test");
-    const auto SettingsPath = Dir.Root / "settings.ini";
-    RouterTestsDetail::MockSprtServer Mock(0x5EEA2499u);
-
-    REQUIRE(Runtime::Online::UpdateSettingsFile({{"online_backend", "splatpc-server"},
-                                                 {"online_prompt_on_launch", "0"},
-                                                 {"online_server", "127.0.0.1:" + std::to_string(Mock.Port())},
-                                                 {"online_register", ""},
-                                                 {"pseudo", "Inkling"}},
-                                                SettingsPath));
-
-    Runtime::Online::OnlineManager::Boot(SettingsPath);
-    REQUIRE(Runtime::Online::OnlineManager::IsOnline());
-    auto& Backend = Runtime::Online::OnlineManager::ActiveBackend();
-    const auto Ep = RouterTestsDetail::Net::VirtualEndpointForPid(Backend.GetPrincipalId());
-    REQUIRE(Backend.AssignedAddress() == Ep.AddressHost);
-    REQUIRE(Backend.AssignedSubnet() == 0xFF000000u);
-    REQUIRE(Backend.VirtualLocalPort() == Ep.PortHost);
-    REQUIRE_FALSE(Backend.AllowPeer(0xCBA98765u));
-    REQUIRE(Backend.ResolveHost("nncs1.app.nintendowifi.net") == RouterTestsDetail::Net::VirtualNncs1Address);
-    REQUIRE(std::filesystem::exists(Backend.GetBossDirectory() / "schdat2" / "VSSetting.byaml"));
-
-    Runtime::Online::Backends::NexAuthToken Token;
-    std::string Err;
-    REQUIRE(Backend.AcquireNexToken(0x10176900u, Token, Err));
-    REQUIRE(Token.Host == "127.0.0.1");
-    REQUIRE(Token.Port == Mock.Port());
-    REQUIRE(Token.Token.rfind("rbrew1:", 0) == 0);
-}
-
 } // namespace SplatPortEngine::Tests

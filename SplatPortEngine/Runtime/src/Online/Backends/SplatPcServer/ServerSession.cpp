@@ -1,6 +1,4 @@
 #include "Online/Backends/SplatPcServer/ServerSession.hpp"
-#include "Online/Backends/SplatPcServer/Friends/FriendsRelay.hpp"
-#include "Online/Backends/SplatPcServer/HttpTransport.hpp"
 #include "Online/Backends/SplatPcServer/LoginFlow.hpp"
 #include "Utils.hpp"
 
@@ -8,9 +6,8 @@ namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer {
 
 namespace SessionDetail {
 
-constexpr int HttpTimeoutMs = 6000;
+constexpr int AuthTimeoutMs = 6000;
 constexpr auto RouterAckTimeout = std::chrono::seconds(5);
-constexpr auto RelayInterval = std::chrono::seconds(5);
 constexpr auto RetryInterval = std::chrono::seconds(30);
 
 } // namespace SessionDetail
@@ -19,19 +16,18 @@ ServerSession::~ServerSession() {
     Stop();
 }
 
-void ServerSession::Start(ServerConfig NewConfig, Identity NewId, uint32_t ServerAddr, uint16_t DefaultRouterPort,
-                          Net::RouterClient& RouterRef, Net::SocketLayer& SocketsRef, std::filesystem::path NewGameDir,
-                          std::filesystem::path NewFriendsDir) {
+void ServerSession::Start(ServerConfig NewConfig, Identity NewId, uint32_t ServerAddr, uint16_t ServerPort,
+                          Net::RouterClient& RouterRef, Net::SocketLayer& SocketsRef,
+                          std::filesystem::path NewGameDir) {
     Stop();
 
     Config = std::move(NewConfig);
     Id = std::move(NewId);
     ServerAddrHost = ServerAddr;
-    FallbackRouterPort = DefaultRouterPort;
+    ServerPortHost = ServerPort;
     Router = &RouterRef;
     Sockets = &SocketsRef;
     GameDir = std::move(NewGameDir);
-    FriendsDir = std::move(NewFriendsDir);
 
     {
         std::lock_guard Lock(Mutex);
@@ -113,43 +109,18 @@ void ServerSession::DetachRouter() {
 }
 
 void ServerSession::Run() {
-    if (Config.RegisterUrl.empty()) {
-        while (!StopRequested) {
-            std::string Err;
-            SetState(Phase::Connecting, "Connecting to UDP router...");
-            if (StartAndWaitRouter(FallbackRouterPort, Err)) {
-                SetState(Phase::SignedIn, "UDP router ready (NEX-only mode).");
-                WaitOrStop(std::chrono::hours(24 * 365));
-                break;
-            }
-            Utils::TraceLog(Utils::LogLevel::Warning, "online", "router failed: %s", Err.c_str());
-            SetState(Phase::Failed, Err);
-            if (WaitOrStop(SessionDetail::RetryInterval)) break;
+    while (!StopRequested) {
+        SetState(Phase::Connecting, "Signing in to server...");
+        SignInResult Result;
+        {
+            auto Transport = MakePrudpAuthTransport(ServerAddrHost, ServerPortHost, SessionDetail::AuthTimeoutMs);
+            Result = SignIn(*Transport, Config, Id, GameDir);
         }
-        DetachRouter();
-        return;
-    }
 
-    std::string BaseUrl;
-    std::string RegisterPath;
-    if (!SplitUrl(Config.RegisterUrl, BaseUrl, RegisterPath)) {
-        SetState(Phase::Failed, "Invalid Register URL.");
-        return;
-    }
-
-    const auto Transport = MakeHttpTransport(BaseUrl, SessionDetail::HttpTimeoutMs);
-    if (!Transport) {
-        SetState(Phase::Failed, "Cannot initialize the HTTP transport.");
-        return;
-    }
-
-    SignInResult Result;
-    while (true) {
-        SetState(Phase::Connecting, "Connecting to server...");
-        Result = SignIn(*Transport, Config, Id, GameDir);
         if (Result.Ok) {
+            SetState(Phase::Connecting, "Connecting to UDP router...");
             std::string RouterErr;
-            if (StartAndWaitRouter(Result.RouterPort, RouterErr)) break;
+            if (StartAndWaitRouter(ServerPortHost, RouterErr)) break;
             Result.Ok = false;
             Result.Error = std::move(RouterErr);
         }
@@ -159,18 +130,13 @@ void ServerSession::Run() {
         if (WaitOrStop(SessionDetail::RetryInterval)) return;
     }
 
+    if (StopRequested) return;
+
     SetState(Phase::SignedIn, "Signed in as " + Config.Pseudo + " (routed).");
-    Utils::TraceLog(Utils::LogLevel::Info, "online", "signed in as %s (pid %08x, router port %u)",
-                    Config.Pseudo.c_str(), Id.Pid, unsigned(Result.RouterPort));
+    Utils::TraceLog(Utils::LogLevel::Info, "online", "signed in as %s (pid %08x, port %u)", Config.Pseudo.c_str(),
+                    Id.Pid, unsigned(ServerPortHost));
 
-    Friends::FriendsRelay Relay(*Transport, Id.Pid, Id.Password, Config.Pseudo, GameDir, FriendsDir,
-                                BuildClientProof());
-    Relay.SetInitialToken(Result.Token);
-
-    while (true) {
-        Relay.Step();
-        if (WaitOrStop(SessionDetail::RelayInterval)) break;
-    }
+    while (!WaitOrStop(std::chrono::hours(24))) {}
     DetachRouter();
 }
 

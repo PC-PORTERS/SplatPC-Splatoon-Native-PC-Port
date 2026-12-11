@@ -16,19 +16,11 @@ void DrawReadOnly(const SplatModUi* Ui, const char* Label, const std::string& Va
 void SplatPcServerBackend::WriteInputs() {
     Utils::CopyToBuffer(PseudoInput, sizeof(PseudoInput), Config.Pseudo);
     Utils::CopyToBuffer(ServerInput, sizeof(ServerInput), Config.Server);
-    Utils::CopyToBuffer(RegisterInput, sizeof(RegisterInput), Config.RegisterUrl);
-    Utils::CopyToBuffer(RegisterTokenInput, sizeof(RegisterTokenInput), Config.RegisterToken);
-    Utils::CopyToBuffer(Nncs1Input, sizeof(Nncs1Input), Config.Nncs1);
-    Utils::CopyToBuffer(Nncs2Input, sizeof(Nncs2Input), Config.Nncs2);
 }
 
 void SplatPcServerBackend::ReadInputs() {
     Config.Pseudo = Utils::Trim(PseudoInput);
     Config.Server = Utils::Trim(ServerInput);
-    Config.RegisterUrl = Utils::Trim(RegisterInput);
-    Config.RegisterToken = Utils::Trim(RegisterTokenInput);
-    Config.Nncs1 = Utils::Trim(Nncs1Input);
-    Config.Nncs2 = Utils::Trim(Nncs2Input);
 }
 
 void SplatPcServerBackend::LoadConfig(const std::filesystem::path& SettingsPath) {
@@ -79,7 +71,7 @@ void SplatPcServerBackend::DrawStatus(const SplatModUi* Ui) const {
 int SplatPcServerBackend::DrawConfigUi(const SplatModUi* Ui, bool StartupMode) {
     if (!Ui) return SPLATMOD_MENU_STAY;
 
-    Ui->text_wrapped(Ui->user, "Sign-in, matchmaking and friends through a SplatPC UDP router (no direct P2P). Changes "
+    Ui->text_wrapped(Ui->user, "Sign-in and matchmaking through a SplatPC UDP router (no direct P2P). Changes "
                                "apply on the next launch.");
     Ui->spacing(Ui->user);
     DrawStatus(Ui);
@@ -88,18 +80,9 @@ int SplatPcServerBackend::DrawConfigUi(const SplatModUi* Ui, bool StartupMode) {
     if (StartupMode) {
         Ui->input_text(Ui->user, "Pseudo", "2-10 characters", PseudoInput, sizeof(PseudoInput));
         Ui->input_text(Ui->user, "Server (IPv4:port)", "203.0.113.10:60000", ServerInput, sizeof(ServerInput));
-        Ui->input_text(Ui->user, "Register URL (optional)", "https://example.org/register", RegisterInput,
-                       sizeof(RegisterInput));
-        Ui->input_text(Ui->user, "Register Token (optional)", "empty for open registration", RegisterTokenInput,
-                       sizeof(RegisterTokenInput));
-        Ui->input_text(Ui->user, "NNCS1 (optional)", "virtual router NAT check", Nncs1Input, sizeof(Nncs1Input));
-        Ui->input_text(Ui->user, "NNCS2 (optional)", "virtual router NAT check", Nncs2Input, sizeof(Nncs2Input));
 
         if (Ui->button(Ui->user, "Use community server defaults", 0.0f)) {
             Config.Server = std::string(ServerDefaults::Server);
-            Config.RegisterUrl = std::string(ServerDefaults::RegisterUrl);
-            Config.Nncs1.clear();
-            Config.Nncs2.clear();
             Config.Pseudo = Utils::Trim(PseudoInput);
             WriteInputs();
         }
@@ -112,11 +95,6 @@ int SplatPcServerBackend::DrawConfigUi(const SplatModUi* Ui, bool StartupMode) {
     } else {
         ConfigUiDetail::DrawReadOnly(Ui, "Pseudo", Config.Pseudo);
         ConfigUiDetail::DrawReadOnly(Ui, "Server", Config.Server);
-        ConfigUiDetail::DrawReadOnly(Ui, "Register URL",
-                                     Config.RegisterUrl.empty() ? "(disabled)" : Config.RegisterUrl);
-        ConfigUiDetail::DrawReadOnly(Ui, "Register Token", Config.RegisterToken.empty() ? "(none)" : "(configured)");
-        ConfigUiDetail::DrawReadOnly(Ui, "NNCS1", Config.Nncs1);
-        ConfigUiDetail::DrawReadOnly(Ui, "NNCS2", Config.Nncs2);
         Ui->text_wrapped(Ui->user, "The account is configured at launch only (read-only during gameplay).");
     }
 

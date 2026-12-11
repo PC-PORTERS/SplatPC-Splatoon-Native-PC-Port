@@ -1,57 +1,146 @@
 #include "Online/Backends/SplatPcServer/LoginFlow.hpp"
+#include "Online/Backends/SplatPcServer/Net/PrudpAuthClient.hpp"
+#include "Online/OnlineSettings.hpp"
 #include "Utils.hpp"
 
-#include <charconv>
+#include <chrono>
 #include <fstream>
-#include <regex>
 
 namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer {
 
 namespace LoginDetail {
 
-std::string FormatSemver(const std::array<int, 3>& Version) {
-    return std::to_string(Version[0]) + "." + std::to_string(Version[1]) + "." + std::to_string(Version[2]);
-}
+constexpr uint32_t MethodLogin = 1u;
+constexpr uint32_t MethodSignup = 10u;
+constexpr uint32_t MethodVersionCheck = 1u;
 
-std::string ErrorText(const nlohmann::json& Body, const std::string& Fallback) {
-    if (Body.is_object() && Body.contains("error") && Body["error"].is_string()) {
-        const std::string Text = Body["error"].get<std::string>();
-        if (!Text.empty()) return Text;
-    }
-    return Fallback;
-}
+struct RegistrationMarker {
+    std::string Server;
+    std::string Uuid;
+    std::string Token;
+};
 
-std::string FailureText(const HttpReply& Reply, const std::string& Action) {
-    if (Reply.Status == 0) return "The server cannot be reached.";
-    return ErrorText(Reply.Body, Action + " refused (" + std::to_string(Reply.Status) + ").");
-}
+RegistrationMarker ReadMarker(const std::filesystem::path& Path) {
+    RegistrationMarker Out;
+    std::ifstream In(Path, std::ios::binary);
+    if (!In) return Out;
 
-} // namespace LoginDetail
-
-std::optional<std::array<int, 3>> ParseSemver(const std::string& Text) {
-    static const std::regex VersionRegex(R"(^v?(\d+)\.(\d+)(?:\.(\d+))?$)");
-
-    const std::string Cleaned = Utils::Trim(Text);
-    std::smatch Match;
-    if (!std::regex_match(Cleaned, Match, VersionRegex)) return std::nullopt;
-
-    std::array<int, 3> Out{0, 0, 0};
-    for (size_t I = 0; I < 3; ++I) {
-        if (!Match[I + 1].matched) continue;
-
-        const std::string Part = Match[I + 1].str();
-        const auto Result = std::from_chars(Part.data(), Part.data() + Part.size(), Out[I]);
-        if (Result.ec != std::errc{} || Result.ptr != Part.data() + Part.size()) return std::nullopt;
+    for (const auto& [Key, Value] : ParseSettingsStream(In)) {
+        if (Key == "server")
+            Out.Server = Value;
+        else if (Key == "uuid")
+            Out.Uuid = Value;
+        else if (Key == "token")
+            Out.Token = Value;
     }
     return Out;
 }
 
-std::string DeriveHealthPath(const std::string& RegisterPath) {
-    static constexpr std::string_view Suffix = "/register";
+void WriteMarker(const std::filesystem::path& Path, const std::string& Server, const std::string& Uuid,
+                 const std::string& Token) {
+    std::string Err;
+    const std::string Body = "server=" + Utils::Trim(Server) + "\nuuid=" + Uuid + "\ntoken=" + Token + "\n";
+    if (!Utils::WriteTextFile(Path.string(), Body, &Err)) {
+        Utils::TraceLog(Utils::LogLevel::Warning, "online", "cannot remember the sign-up: %s", Err.c_str());
+    }
+}
 
-    if (RegisterPath.size() >= Suffix.size() && RegisterPath.ends_with(Suffix))
-        return RegisterPath.substr(0, RegisterPath.size() - Suffix.size()) + "/health";
-    return "/health";
+class PrudpAuthTransport final : public AuthTransport {
+public:
+    PrudpAuthTransport(uint32_t AddrHost, uint16_t PortHost, int TimeoutMs)
+        : ServerAddr(AddrHost), ServerPort(PortHost), Timeout(std::chrono::milliseconds(TimeoutMs)) {}
+
+    bool CheckVersion(const std::string& Tag, bool& OutOk, std::string& OutDetail, std::string& OutError) override {
+        OutOk = false;
+        OutDetail.clear();
+        if (!EnsureConnected(OutError)) return false;
+
+        Net::NexStreamWriter Params;
+        Params.WriteText(Tag);
+        uint32_t Code = 0;
+        std::vector<uint8_t> Body;
+        if (!Client.Call(Net::NexProtoVersion, MethodVersionCheck, Params.Bytes(), Code, Body, Timeout, OutError)) {
+            return false;
+        }
+        if (Code != Net::RmcResultOk) {
+            OutError = "Server refused version check.";
+            return false;
+        }
+
+        Net::NexStreamReader Reader(Body);
+        OutOk = Reader.ReadBool();
+        OutDetail = Reader.ReadText();
+        if (!Reader.Ok()) {
+            OutError = "Malformed version check response.";
+            return false;
+        }
+        return true;
+    }
+
+    bool Signup(uint32_t Pid, const std::string& Password, std::string& OutUuid, std::string& OutToken,
+                uint32_t& OutRmcError, std::string& OutError) override {
+        OutUuid.clear();
+        OutToken.clear();
+        OutRmcError = 0u;
+        if (!EnsureConnected(OutError)) return false;
+
+        Net::NexStreamWriter Params;
+        Params.WriteU32(Pid);
+        Params.WriteText(Password);
+        std::vector<uint8_t> Body;
+        if (!Client.Call(Net::NexProtoAuth, MethodSignup, Params.Bytes(), OutRmcError, Body, Timeout, OutError)) {
+            return false;
+        }
+        if (OutRmcError != Net::RmcResultOk) return true;
+
+        Net::NexStreamReader Reader(Body);
+        OutUuid = Reader.ReadText();
+        OutToken = Reader.ReadText();
+        if (!Reader.Ok() || OutUuid.empty() || OutToken.empty()) {
+            OutError = "Server returned an invalid sign-up response.";
+            return false;
+        }
+        return true;
+    }
+
+    bool CheckAccount(uint32_t Pid, uint32_t& OutRmcError, std::string& OutError) override {
+        OutRmcError = 0u;
+        if (!EnsureConnected(OutError)) return false;
+
+        Net::NexStreamWriter Params;
+        Params.WriteText(std::to_string(Pid));
+        std::vector<uint8_t> Body;
+        return Client.Call(Net::NexProtoAuth, MethodLogin, Params.Bytes(), OutRmcError, Body, Timeout, OutError);
+    }
+
+private:
+    bool EnsureConnected(std::string& OutError) {
+        if (Client.IsConnected()) return true;
+        return Client.Connect(ServerAddr, ServerPort, Timeout, OutError);
+    }
+
+    uint32_t ServerAddr{0};
+    uint16_t ServerPort{0};
+    std::chrono::milliseconds Timeout{6000};
+    Net::PrudpAuthClient Client;
+};
+
+bool RegisterAccount(AuthTransport& Transport, const ServerConfig& Config, const Identity& Id,
+                     const std::filesystem::path& MarkerPath, SignInResult& Result) {
+    uint32_t RmcErr = 0u;
+    if (!Transport.Signup(Id.Pid, Id.Password, Result.Uuid, Result.Token, RmcErr, Result.Error)) return false;
+    if (RmcErr != Net::RmcResultOk) {
+        Result.Error = "Sign-up refused by the server.";
+        return false;
+    }
+    WriteMarker(MarkerPath, Config.Server, Result.Uuid, Result.Token);
+    return true;
+}
+
+} // namespace LoginDetail
+
+std::unique_ptr<AuthTransport> MakePrudpAuthTransport(uint32_t ServerAddrHost, uint16_t ServerPortHost, int TimeoutMs) {
+    return std::make_unique<LoginDetail::PrudpAuthTransport>(ServerAddrHost, ServerPortHost, TimeoutMs);
 }
 
 std::string ClientVersion() {
@@ -62,134 +151,51 @@ std::string ClientVersion() {
 #endif
 }
 
-nlohmann::json BuildClientProof() {
-    std::string Signature = Utils::GetEnv("SPLATPORT_VERSION_SIGNATURE");
-#ifdef SPLATPORT_VERSION_SIGNATURE
-    if (Signature.empty()) Signature = SPLATPORT_VERSION_SIGNATURE;
-#endif
-
-    nlohmann::json Proof = {{"version", ClientVersion()}};
-    if (!Signature.empty()) Proof["signature"] = Signature;
-    return Proof;
+std::string EffectiveVersionTag() {
+    const std::string Version = Utils::Trim(ClientVersion());
+    return Version.empty() ? std::string("0.0.0") : Version;
 }
 
-HealthResult CheckServerHealth(HttpTransport& Transport, const std::string& HealthPath,
-                               const std::string& InstalledVersion) {
-    HealthResult Out;
-
-    const HttpReply Reply = Transport.Request("GET", HealthPath.empty() ? "/health" : HealthPath, nullptr);
-    if (Reply.Status == 0) {
-        Out.Error = "The server cannot be reached.";
-        return Out;
-    }
-    if (Reply.Status != 200 || !Reply.Body.is_object()) {
-        Out.Error = "Server health check failed (" + std::to_string(Reply.Status) + ").";
-        return Out;
-    }
-
-    auto Minimum = ParseSemver(Reply.Body.value("min_client_version", std::string()));
-    if (Reply.Body.value("version_enforced", false)) {
-        if (auto Latest = ParseSemver(Reply.Body.value("latest_version", std::string()))) {
-            if (!Minimum || *Latest > *Minimum) Minimum = Latest;
-        }
-    }
-
-    const auto Installed = ParseSemver(InstalledVersion);
-    if (Minimum && Installed && *Installed < *Minimum) {
-        Out.Error = "This server needs version " + LoginDetail::FormatSemver(*Minimum) + " or newer.";
-        return Out;
-    }
-
-    const int RouterPort = Reply.Body.value("router_port", 0);
-    if (RouterPort <= 0 || RouterPort > 65535) {
-        Out.Error = "This server does not expose a UDP router (router_enabled=true is required).";
-        return Out;
-    }
-
-    Out.Ok = true;
-    Out.RouterPort = static_cast<uint16_t>(RouterPort);
-    return Out;
-}
-
-bool EnsureRegistered(HttpTransport& Transport, const std::string& RegisterUrl, const std::string& RegisterPath,
-                      const std::string& RegisterToken, const std::filesystem::path& GameDir, const Identity& Id,
-                      std::string& ErrorOut) {
-    ErrorOut.clear();
-
-    const auto Marker = GameDir / "online_registered.txt";
-    {
-        std::ifstream In(Marker, std::ios::binary);
-        std::string Line;
-        if (In && std::getline(In, Line) && Utils::Trim(Line) == Utils::Trim(RegisterUrl)) return true;
-    }
-
-    nlohmann::json Payload = {{"pid", FormatPidPrefixed(Id.Pid)}, {"password", Id.Password}};
-    if (!RegisterToken.empty()) Payload["token"] = RegisterToken;
-    const HttpReply Reply = Transport.Request("POST", RegisterPath.empty() ? "/register" : RegisterPath, &Payload);
-    if (Reply.Status == 0) {
-        ErrorOut = "The server cannot be reached.";
-        return false;
-    }
-    if (Reply.Status >= 400) {
-        ErrorOut = Reply.Status == 409   ? "This account exists with another password."
-                   : Reply.Status == 429 ? "Too many sign-ups. Try again later."
-                   : Reply.Status == 403 ? "This account is banned from the server."
-                                         : "Sign-up refused (" + std::to_string(Reply.Status) + ").";
-        return false;
-    }
-
-    std::string WriteError;
-    if (!Utils::WriteTextFile(Marker.string(), Utils::Trim(RegisterUrl) + "\n", &WriteError))
-        Utils::TraceLog(Utils::LogLevel::Warning, "online", "cannot remember the sign-up: %s", WriteError.c_str());
-    return true;
-}
-
-SignInResult SignIn(HttpTransport& Transport, const ServerConfig& Config, const Identity& Id,
+SignInResult SignIn(AuthTransport& Transport, const ServerConfig& Config, const Identity& Id,
                     const std::filesystem::path& GameDir) {
     SignInResult Result;
 
-    std::string BaseUrl;
-    std::string RegisterPath;
-    if (!SplitUrl(Config.RegisterUrl, BaseUrl, RegisterPath)) {
-        Result.Error = "Invalid Register URL.";
+    bool VersionOk = false;
+    std::string Detail;
+    if (!Transport.CheckVersion(EffectiveVersionTag(), VersionOk, Detail, Result.Error)) return Result;
+    if (!VersionOk) {
+        Result.Error = Detail.empty() ? "Game version refused by the server." : Detail;
         return Result;
     }
 
-    const HealthResult Health = CheckServerHealth(Transport, DeriveHealthPath(RegisterPath), ClientVersion());
-    if (!Health.Ok) {
-        Result.Error = Health.Error;
-        return Result;
-    }
-    Result.RouterPort = Health.RouterPort;
-
-    if (!EnsureRegistered(Transport, Config.RegisterUrl, RegisterPath, Config.RegisterToken, GameDir, Id, Result.Error))
-        return Result;
-
-    const std::string Pid = FormatPidPrefixed(Id.Pid);
-
-    const HttpReply Pseudo =
-        Transport.Post("pseudo", {{"pid", Pid}, {"password", Id.Password}, {"pseudo", Config.Pseudo}});
-    if (Pseudo.Status != 200) {
-        Result.Error = Pseudo.Status == 409   ? "This pseudo is already taken."
-                       : Pseudo.Status == 403 ? "This account is banned."
-                                              : LoginDetail::FailureText(Pseudo, "Pseudo");
-        return Result;
-    }
-
-    const HttpReply Session =
-        Transport.Post("session", {{"pid", Pid}, {"password", Id.Password}, {"client", BuildClientProof()}});
-    const bool HasToken = Session.Body.is_object() && Session.Body.value("token", nlohmann::json()).is_string();
-    if (Session.Status != 200 || !HasToken) {
-        Result.Error = Session.Status == 403 ? "This account is banned." : LoginDetail::FailureText(Session, "Sign-in");
-        return Result;
-    }
-
-    Result.Token = Session.Body["token"].get<std::string>();
-    if (Result.Token.empty()) {
-        Result.Error = "Server returned an empty session token.";
+    const auto MarkerPath = GameDir / "online_registered.txt";
+    const auto Marker = LoginDetail::ReadMarker(MarkerPath);
+    if (!Marker.Server.empty() && Marker.Server == Utils::Trim(Config.Server)) {
+        uint32_t AccountCode = 0u;
+        if (!Transport.CheckAccount(Id.Pid, AccountCode, Result.Error)) return Result;
+        if (AccountCode == Net::RmcResultOk) {
+            Result.Uuid = Marker.Uuid;
+            Result.Token = Marker.Token;
+            Result.Ok = true;
+            return Result;
+        }
+        // Account missing from DB (e.g. server reset) or banned: attempt sign-up, then verify.
+        if (!LoginDetail::RegisterAccount(Transport, Config, Id, MarkerPath, Result)) return Result;
+        uint32_t RecheckCode = 0u;
+        if (!Transport.CheckAccount(Id.Pid, RecheckCode, Result.Error)) return Result;
+        if (RecheckCode == Net::RmcErrorBadUser) {
+            Result.Error = "This account is banned from the server.";
+            return Result;
+        }
+        if (RecheckCode != Net::RmcResultOk) {
+            Result.Error = "Account check refused by the server.";
+            return Result;
+        }
+        Result.Ok = true;
         return Result;
     }
 
+    if (!LoginDetail::RegisterAccount(Transport, Config, Id, MarkerPath, Result)) return Result;
     Result.Ok = true;
     return Result;
 }

@@ -41,11 +41,8 @@ type Configuration struct {
 	ConsoleRegion    string // "EUR", "USA", "JPN"
 	EnableOnline     bool   // default true (community multiplayer)
 	OnlineServer     string // e.g. "173.249.46.125:60000"
-	OnlineRegister   string // online_register: sign-up URL of a community server
 	OnlineAccount    string // online_account: account server URL (PC account + NEX token), e.g. Protarium
 	OnlineBoss       string // online_boss: URL of the server's SpotPass files (rotation, Splatfest)
-	OnlineNncs1      string // online_nncs1/online_nncs2: NAT check servers
-	OnlineNncs2      string
 	Resolution       string // "720p", "1080p", "1440p", "native"
 	FrameRate        int    // 30, 60, 120, 180
 	Plaza60FPS       bool

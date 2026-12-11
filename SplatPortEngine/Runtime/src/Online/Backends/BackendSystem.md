@@ -5,7 +5,7 @@ Each online/offline backend is self-contained inside its own dedicated folder an
 Currently registered built-in backends:
 
 - `offline`: disables all online services and network communication.
-- `splatpc-server`: connects to a [SplatPc-Server](https://github.com/lgicbd/SplatPc-Server) instance using its mandatory `SPRT` UDP router (no direct P2P), NEX sign-in, matchmaking, virtual NAT check, BOSS schedules, and HTTP friends/presence.
+- `splatpc-server`: connects to a SplatPC server see https://github.com/PC-PORTERS/SplatRecompServer
 
 ### Selection & Configuration
 

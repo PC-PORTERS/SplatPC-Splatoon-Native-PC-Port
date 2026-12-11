@@ -73,6 +73,21 @@ uint64_t Fnv1a64(std::string_view Data);
 uint64_t Fnv1a64Bytes(const uint8_t* Data, size_t Size);
 // Hashes an arbitrary memory block in 32/8/1-byte lanes; used for content and key hashing.
 uint64_t HashBytes(const void* Data, size_t Bytes);
+
+// Legacy PRUDP wire crypto (MD5, HMAC-MD5, RC4) and secure random bytes.
+void Md5Digest(const uint8_t* Data, size_t Size, uint8_t Out[16]);
+void HmacMd5(const uint8_t* Key, size_t KeySize, const uint8_t* Data, size_t Size, uint8_t Out[16]);
+void FillRandomBytes(uint8_t* Out, size_t Size);
+class Rc4Cipher {
+public:
+    Rc4Cipher(const uint8_t* Key, size_t KeySize);
+    void Transform(uint8_t* Data, size_t Size);
+
+private:
+    uint8_t State[256]{};
+    uint8_t IndexI{0};
+    uint8_t IndexJ{0};
+};
 std::string Sha256Hex(const uint8_t* Data, size_t Size);
 std::string FileSha256Hex(const std::string& Path, std::string* OutError = nullptr);
 
@@ -81,6 +96,8 @@ std::string Trim(std::string_view Text);
 std::string ToLower(std::string_view Text);
 std::string FormatHex32(uint32_t Value);
 std::string FormatHex64(uint64_t Value);
+bool IsHexOfLength(std::string_view Text, size_t Len);
+std::string CleanOneLine(std::string_view Text);
 std::optional<uint64_t> ParseHexU64(std::string_view Text);
 std::vector<std::string> SplitWhitespace(std::string_view Text);
 void CopyToBuffer(char* Dst, size_t Capacity, std::string_view Src);

@@ -35,8 +35,6 @@ BackendDescriptor SplatPcServerBackend::Describe() const {
 }
 
 Net::NetPolicy::Options SplatPcServerBackend::BuildPolicyOptions() const {
-    const ServerConfig Resolved = WithResolvedNncs(ActiveConfig);
-
     uint32_t Server = 0;
     Net::NetPolicy::ParseIpv4(Address.Host, Server);
 
@@ -46,19 +44,11 @@ Net::NetPolicy::Options SplatPcServerBackend::BuildPolicyOptions() const {
     Options.ServerAddress = Server;
     Options.ServerPort = Address.Port;
     Options.RouterPort = Address.Port;
-
-    if (Resolved.Nncs1.empty() && Resolved.Nncs2.empty()) {
-        Options.UseVirtualNncs = true;
-        Options.Nncs1Address = Net::VirtualNncs1Address;
-        Options.Nncs2Address = Net::VirtualNncs2Address;
-    } else {
-        Options.UseVirtualNncs = false;
-        Net::NetPolicy::ParseIpv4(Resolved.Nncs1, Options.Nncs1Address);
-        Net::NetPolicy::ParseIpv4(Resolved.Nncs2, Options.Nncs2Address);
-    }
-
-    if (Options.Nncs1Address != 0u) Options.Names.emplace_back(BackendDetail::Nncs1Host, Options.Nncs1Address);
-    if (Options.Nncs2Address != 0u) Options.Names.emplace_back(BackendDetail::Nncs2Host, Options.Nncs2Address);
+    Options.UseVirtualNncs = true;
+    Options.Nncs1Address = Net::VirtualNncs1Address;
+    Options.Nncs2Address = Net::VirtualNncs2Address;
+    Options.Names.emplace_back(BackendDetail::Nncs1Host, Options.Nncs1Address);
+    Options.Names.emplace_back(BackendDetail::Nncs2Host, Options.Nncs2Address);
     return Options;
 }
 
@@ -67,7 +57,6 @@ void SplatPcServerBackend::Boot(const std::filesystem::path& SettingsDir) {
     Sockets.reset();
 
     GameDir = SettingsDir;
-    FriendsDir = BackendDetail::DirectoryFromEnv("SPLATPORT_FRIENDS_DIR", GameDir / "friends");
     BossDir = BackendDetail::DirectoryFromEnv("SPLATPORT_BOSS_DIR", GameDir / "boss");
     BootError.clear();
 
@@ -96,13 +85,16 @@ void SplatPcServerBackend::Boot(const std::filesystem::path& SettingsDir) {
         Utils::TraceLog(Utils::LogLevel::Warning, "boss", "%s", Problem.c_str());
 
     Online.store(true, std::memory_order_release);
-    Session.Start(ActiveConfig, LocalIdentity, PolicyOpts.ServerAddress, Address.Port, Router, *Sockets, GameDir,
-                  FriendsDir);
+    Session.Start(ActiveConfig, LocalIdentity, PolicyOpts.ServerAddress, Address.Port, Router, *Sockets, GameDir);
+    FriendsDir = BackendDetail::DirectoryFromEnv("SPLATPORT_FRIENDS_DIR", GameDir / "friends");
+    Friends.Start(PolicyOpts.ServerAddress, Address.Port, LocalIdentity.Pid, LocalIdentity.Password,
+                  ActiveConfig.Pseudo, FriendsDir);
     Utils::TraceLog(Utils::LogLevel::Info, "online", "SplatPC Server backend (full router): %s as '%s' (pid %08x)",
                     ActiveConfig.Server.c_str(), ActiveConfig.Pseudo.c_str(), LocalIdentity.Pid);
 }
 
 void SplatPcServerBackend::Shutdown() {
+    Friends.Stop();
     Online.store(false, std::memory_order_release);
     Session.Stop();
     Router.Stop();
@@ -134,7 +126,7 @@ bool SplatPcServerBackend::AcquireNexToken(uint32_t GameServerId, NexAuthToken& 
         return false;
     }
 
-    // Both HTTP sign-in (with router_port check) and SPRT router registration must finish before matchmaking.
+    // Both UDP auth (version check + signup) and SPRT router registration must finish before matchmaking.
     if (!Session.WaitForSignIn(BackendDetail::SignInWait, OutError)) return false;
 
     char Token[48]{};

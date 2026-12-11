@@ -5,19 +5,18 @@
 #include "Online/Backends/SplatPcServer/Net/RouterClient.hpp"
 #include "Online/Backends/SplatPcServer/Net/SocketLayer.hpp"
 #include "Online/Backends/SplatPcServer/ServerConfig.hpp"
+#include "Online/Backends/SplatPcServer/FriendsClient.hpp"
 #include "Online/Backends/SplatPcServer/ServerSession.hpp"
 
 #include <atomic>
 #include <filesystem>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <vector>
 
 namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer {
 
-// Plays on a SplatPC community server (https://github.com/lgicbd/SplatPc-Server): the NEX sign-in and matchmaking
-// go through real UDP sockets confined by NetPolicy, the pseudo, friends and presence through its HTTP API.
+// Plays on a SplatPC community server
 class SplatPcServerBackend final : public OnlineBackend {
 public:
     static BackendDescriptor Descriptor();
@@ -36,12 +35,11 @@ public:
     std::string GetMiiNameUtf8() const override;
     bool AcquireNexToken(uint32_t GameServerId, NexAuthToken& OutToken, std::string& OutError) override;
 
-    bool SupportsFriends() const override { return IsOnline() && !ActiveConfig.RegisterUrl.empty(); }
-    std::filesystem::path GetFriendsDirectory() const override {
-        return SupportsFriends() ? FriendsDir : std::filesystem::path{};
-    }
     bool SupportsBoss() const override { return true; }
     std::filesystem::path GetBossDirectory() const override { return BossDir; }
+
+    bool SupportsFriends() const override { return true; }
+    std::filesystem::path GetFriendsDirectory() const override { return FriendsDir; }
 
     void LoadConfig(const std::filesystem::path& SettingsPath) override;
     bool SaveConfig(const std::filesystem::path& SettingsPath) override;
@@ -87,10 +85,6 @@ private:
 
     char PseudoInput[16]{};
     char ServerInput[48]{};
-    char RegisterInput[192]{};
-    char RegisterTokenInput[128]{};
-    char Nncs1Input[32]{};
-    char Nncs2Input[32]{};
 
     // Fixed at Boot: what the running game actually uses.
     std::atomic<bool> Online{false};
@@ -99,11 +93,12 @@ private:
     ServerAddress Address;
     Identity LocalIdentity;
     std::filesystem::path GameDir;
-    std::filesystem::path FriendsDir;
     std::filesystem::path BossDir;
 
     std::unique_ptr<Net::SocketLayer> Sockets;
     Net::RouterClient Router;
+    std::filesystem::path FriendsDir;
+    FriendsClient Friends;
     ServerSession Session;
 };
 

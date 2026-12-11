@@ -1,4 +1,6 @@
 #include "Utils.hpp"
+#include "cstdlib"
+#include "random"
 #include "Utils/Binary.hpp"
 #include "Utils/CryptoHash.hpp"
 
@@ -223,6 +225,139 @@ std::string Sha256Hasher::HexDigest() {
     if (!State_) return {};
     Detail::Sha256Context Copy = *State_;
     return Copy.FinalHex();
+}
+
+namespace {
+
+const uint32_t Md5K[64] = {
+    0xd76aa478u, 0xe8c7b756u, 0x242070dbu, 0xc1bdceeeu, 0xf57c0fafu, 0x4787c62au, 0xa8304613u, 0xfd469501u,
+    0x698098d8u, 0x8b44f7afu, 0xffff5bb1u, 0x895cd7beu, 0x6b901122u, 0xfd987193u, 0xa679438eu, 0x49b40821u,
+    0xf61e2562u, 0xc040b340u, 0x265e5a51u, 0xe9b6c7aau, 0xd62f105du, 0x02441453u, 0xd8a1e681u, 0xe7d3fbc8u,
+    0x21e1cde6u, 0xc33707d6u, 0xf4d50d87u, 0x455a14edu, 0xa9e3e905u, 0xfcefa3f8u, 0x676f02d9u, 0x8d2a4c8au,
+    0xfffa3942u, 0x8771f681u, 0x6d9d6122u, 0xfde5380cu, 0xa4beea44u, 0x4bdecfa9u, 0xf6bb4b60u, 0xbebfbc70u,
+    0x289b7ec6u, 0xeaa127fau, 0xd4ef3085u, 0x04881d05u, 0xd9d4d039u, 0xe6db99e5u, 0x1fa27cf8u, 0xc4ac5665u,
+    0xf4292244u, 0x432aff97u, 0xab9423a7u, 0xfc93a039u, 0x655b59c3u, 0x8f0ccc92u, 0xffeff47du, 0x85845dd1u,
+    0x6fa87e4fu, 0xfe2ce6e0u, 0xa3014314u, 0x4e0811a1u, 0xf7537e82u, 0xbd3af235u, 0x2ad7d2bbu, 0xeb86d391u,
+};
+
+const uint32_t Md5S[64] = {
+    7u,  12u, 17u, 22u, 7u,  12u, 17u, 22u, 7u,  12u, 17u, 22u, 7u,  12u, 17u, 22u, 5u,  9u,  14u, 20u, 5u,  9u,
+    14u, 20u, 5u,  9u,  14u, 20u, 5u,  9u,  14u, 20u, 4u,  11u, 16u, 23u, 4u,  11u, 16u, 23u, 4u,  11u, 16u, 23u,
+    4u,  11u, 16u, 23u, 6u,  10u, 15u, 21u, 6u,  10u, 15u, 21u, 6u,  10u, 15u, 21u, 6u,  10u, 15u, 21u,
+};
+
+uint32_t Md5RotateLeft(uint32_t Value, uint32_t Bits) {
+    uint32_t Mul = 1;
+    for (uint32_t I = 0; Bits > I; ++I) Mul *= 2;
+    uint32_t Div = 1;
+    for (uint32_t I = 0; 32u - Bits > I; ++I) Div *= 2;
+    return Value * Mul + Value / Div;
+}
+
+void Md5Block(uint32_t State[4], const uint8_t* Chunk) {
+    uint32_t M[16];
+    for (size_t I = 0; 16 > I; ++I) M[I] = ReadLe32(Chunk + I * 4);
+    uint32_t A = State[0];
+    uint32_t B = State[1];
+    uint32_t C = State[2];
+    uint32_t D = State[3];
+    for (size_t I = 0; 64 > I; ++I) {
+        uint32_t F = 0;
+        size_t G = 0;
+        if (16 > I) {
+            F = (B & C) | ((~B) & D);
+            G = I;
+        } else if (32 > I) {
+            F = (D & B) | ((~D) & C);
+            G = (5 * I + 1) % 16;
+        } else if (48 > I) {
+            F = B ^ C ^ D;
+            G = (3 * I + 5) % 16;
+        } else {
+            F = C ^ (B | (~D));
+            G = (7 * I) % 16;
+        }
+        const uint32_t Temp = D;
+        D = C;
+        C = B;
+        B = B + Md5RotateLeft(A + F + Md5K[I] + M[G], Md5S[I]);
+        A = Temp;
+    }
+    State[0] += A;
+    State[1] += B;
+    State[2] += C;
+    State[3] += D;
+}
+
+} // namespace
+
+void Md5Digest(const uint8_t* Data, size_t Size, uint8_t Out[16]) {
+    uint32_t State[4] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u};
+    const uint64_t BitLen = uint64_t(Size) * 8u;
+    const size_t PaddedSize = ((Size + 9 + 63) / 64) * 64;
+    uint8_t* Padded = (uint8_t*)std::malloc(PaddedSize);
+    if (!Padded) {
+        std::memset(Out, 0, 16);
+        return;
+    }
+    if (Size > 0) std::memcpy(Padded, Data, Size);
+    Padded[Size] = 0x80u;
+    std::memset(Padded + Size + 1, 0, PaddedSize - Size - 1);
+    for (size_t I = 0; 8 > I; ++I) Padded[PaddedSize - 8 + I] = uint8_t((BitLen >> (I * 8)) & 0xFFu);
+    for (size_t Offset = 0; PaddedSize > Offset; Offset += 64) Md5Block(State, Padded + Offset);
+    std::free(Padded);
+    for (size_t I = 0; 4 > I; ++I) WriteLe32(Out + I * 4, State[I]);
+}
+
+void HmacMd5(const uint8_t* Key, size_t KeySize, const uint8_t* Data, size_t Size, uint8_t Out[16]) {
+    uint8_t KeyBlock[64] = {};
+    if (KeySize > 64) {
+        Md5Digest(Key, KeySize, KeyBlock);
+    } else if (KeySize > 0) {
+        std::memcpy(KeyBlock, Key, KeySize);
+    }
+    uint8_t* Inner = (uint8_t*)std::malloc(64 + Size);
+    if (!Inner) {
+        std::memset(Out, 0, 16);
+        return;
+    }
+    for (size_t I = 0; 64 > I; ++I) Inner[I] = uint8_t(KeyBlock[I] ^ 0x36u);
+    if (Size > 0) std::memcpy(Inner + 64, Data, Size);
+    uint8_t InnerHash[16];
+    Md5Digest(Inner, 64 + Size, InnerHash);
+    std::free(Inner);
+    uint8_t Outer[80];
+    for (size_t I = 0; 64 > I; ++I) Outer[I] = uint8_t(KeyBlock[I] ^ 0x5Cu);
+    std::memcpy(Outer + 64, InnerHash, 16);
+    Md5Digest(Outer, 80, Out);
+}
+
+void FillRandomBytes(uint8_t* Out, size_t Size) {
+    std::random_device Device;
+    for (size_t I = 0; Size > I; ++I) Out[I] = uint8_t(Device() & 0xFFu);
+}
+
+Rc4Cipher::Rc4Cipher(const uint8_t* Key, size_t KeySize) {
+    for (size_t I = 0; 256 > I; ++I) State[I] = uint8_t(I);
+    if (KeySize == 0 || !Key) return;
+    uint8_t J = 0;
+    for (size_t I = 0; 256 > I; ++I) {
+        J = uint8_t(J + State[I] + Key[I % KeySize]);
+        const uint8_t Tmp = State[I];
+        State[I] = State[J];
+        State[J] = Tmp;
+    }
+}
+
+void Rc4Cipher::Transform(uint8_t* Data, size_t Size) {
+    for (size_t N = 0; Size > N; ++N) {
+        ++IndexI;
+        IndexJ = uint8_t(IndexJ + State[IndexI]);
+        const uint8_t Tmp = State[IndexI];
+        State[IndexI] = State[IndexJ];
+        State[IndexJ] = Tmp;
+        Data[N] = uint8_t(Data[N] ^ State[uint8_t(State[IndexI] + State[IndexJ])]);
+    }
 }
 
 std::string Sha256Hex(std::string_view Data) {

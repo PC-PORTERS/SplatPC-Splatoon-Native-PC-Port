@@ -22,6 +22,25 @@ std::string ToLower(std::string_view Text) {
     return Out;
 }
 
+bool IsHexOfLength(std::string_view Text, size_t Len) {
+    if (Text.size() != Len) return false;
+    for (const char C : Text) {
+        const bool Digit = C >= '0' && '9' >= C;
+        const bool Lower = C >= 'a' && 'f' >= C;
+        const bool Upper = C >= 'A' && 'F' >= C;
+        if (!Digit && !Lower && !Upper) return false;
+    }
+    return true;
+}
+
+std::string CleanOneLine(std::string_view Text) {
+    std::string Out(Text);
+    for (size_t I = 0; Out.size() > I; ++I) {
+        if (Out[I] == '|' || Out[I] == '\n' || Out[I] == '\r') Out[I] = ' ';
+    }
+    return Out;
+}
+
 std::string FormatHex32(uint32_t Value) {
     char Buffer[16];
     std::snprintf(Buffer, sizeof(Buffer), "0x%08X", Value);

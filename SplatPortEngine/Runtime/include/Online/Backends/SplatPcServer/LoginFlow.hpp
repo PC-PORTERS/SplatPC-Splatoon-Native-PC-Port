@@ -1,48 +1,42 @@
 #pragma once
 
-#include "Online/Backends/SplatPcServer/HttpTransport.hpp"
 #include "Online/Backends/SplatPcServer/Identity.hpp"
 #include "Online/Backends/SplatPcServer/ServerConfig.hpp"
 
-#include <array>
+#include <cstdint>
 #include <filesystem>
-#include <optional>
+#include <memory>
 #include <string>
 
 namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer {
 
-struct HealthResult {
-    bool Ok{false};
-    uint16_t RouterPort{0};
-    std::string Error;
+class AuthTransport {
+public:
+    virtual ~AuthTransport() = default;
+
+    virtual bool CheckVersion(const std::string& Tag, bool& OutOk, std::string& OutDetail, std::string& OutError) = 0;
+    virtual bool Signup(uint32_t Pid, const std::string& Password, std::string& OutUuid, std::string& OutToken,
+                        uint32_t& OutRmcError, std::string& OutError) = 0;
+    virtual bool CheckAccount(uint32_t Pid, uint32_t& OutRmcError, std::string& OutError) = 0;
 };
 
 struct SignInResult {
     bool Ok{false};
-    uint16_t RouterPort{0};
+    std::string Uuid;
     std::string Token;
     std::string Error;
 };
 
-std::optional<std::array<int, 3>> ParseSemver(const std::string& Text);
-std::string DeriveHealthPath(const std::string& RegisterPath);
+std::unique_ptr<AuthTransport> MakePrudpAuthTransport(uint32_t ServerAddrHost, uint16_t ServerPortHost, int TimeoutMs);
 
-// Version the server gets to compare with its minimum; "" when the build carries no release version.
+// Version tag embedded at build time ("" when unversioned).
 std::string ClientVersion();
 
-// {"version", "signature"}: the signature is a per-release key checked by servers that enforce versions.
-nlohmann::json BuildClientProof();
+// Tag sent to Version.Check ("0.0.0" for unversioned dev builds so MIN_TAG="" passes).
+std::string EffectiveVersionTag();
 
-HealthResult CheckServerHealth(HttpTransport& Transport, const std::string& HealthPath,
-                               const std::string& InstalledVersion);
-
-// Creates the account on the server once per register address (a marker file remembers it).
-bool EnsureRegistered(HttpTransport& Transport, const std::string& RegisterUrl, const std::string& RegisterPath,
-                      const std::string& RegisterToken, const std::filesystem::path& GameDir, const Identity& Id,
-                      std::string& ErrorOut);
-
-// Version check, sign-up, pseudo claim and session token, in that order.
-SignInResult SignIn(HttpTransport& Transport, const ServerConfig& Config, const Identity& Id,
+// Checks client version and ensures the PID is registered on the server over UDP PRUDP/RMC.
+SignInResult SignIn(AuthTransport& Transport, const ServerConfig& Config, const Identity& Id,
                     const std::filesystem::path& GameDir);
 
 } // namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer
