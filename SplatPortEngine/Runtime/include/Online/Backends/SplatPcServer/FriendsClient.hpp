@@ -34,6 +34,10 @@ private:
 
     void Run();
     void Step();
+    int LookupTarget(const std::string& Pseudo, uint32_t& Target, std::string& Name, uint8_t& Flags,
+                     std::string& Error);
+    bool CallPresenceWithRetry(const std::string& Mode, uint8_t& OutKind, std::string& Out, int& Status);
+    bool ParsePresence(const std::string& Out);
     bool Login(std::string& Error);
     bool Call(uint8_t Kind, const std::string& Payload, uint8_t& OutKind, std::string& OutPayload, int& OutStatus);
     bool CallAuthed(uint8_t Kind, const std::string& Payload, uint8_t& OutKind, std::string& OutPayload,
@@ -51,6 +55,7 @@ private:
     bool EnsureSocket();
     void CloseSocket();
     void WriteState();
+    void RemoveStaleFriendFiles();
 
     std::thread Worker;
     std::mutex Mutex;

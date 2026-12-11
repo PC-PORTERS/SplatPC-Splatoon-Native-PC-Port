@@ -113,31 +113,44 @@ int SocketLayer::Recv(uint32_t Fd, uint8_t* Data, size_t Capacity, uint32_t Flag
     });
 }
 
+bool SocketLayer::MarkSlotFlags(uint32_t Fd, bool UsedVirtualRouter, bool IsNncsSocket) {
+    std::lock_guard Lock(Mutex);
+    Slot* Entry = FindLocked(Fd);
+    if (!Entry) return false;
+    if (UsedVirtualRouter) Entry->UsedVirtualRouter = true;
+    if (IsNncsSocket) Entry->IsNncsSocket = true;
+    return true;
+}
+
+bool SocketLayer::IsWarmupProbe(const uint8_t* Data, size_t Length, const SocketEndpoint& Dest, bool& OutIsNatWarmup) {
+    OutIsNatWarmup = IoDetail::IsNncsWarmupProbe(Data, Length) && Rules.IsNncsWarmupEndpoint(Dest);
+    const bool IsPiaDummy = IoDetail::IsPiaDummyProbe(Data, Length) && Rules.IsNncsPiaDummyEndpoint(Dest);
+    return OutIsNatWarmup || IsPiaDummy;
+}
+
+void SocketLayer::MarkDirectSendFlags(Slot& Entry, const SocketEndpoint& Dest, const uint8_t* Data, size_t Length) {
+    if (Rules.IsNncsEndpoint(Dest) && IoDetail::IsNncsProbe(Data, Length)) Entry.IsNncsSocket = true;
+    if (Dest.AddressHost == Rules.ServerAddress() && NetPolicy::IsNexPrudpPacket(Data, Length))
+        Entry.IsNexSocket = true;
+}
+
 int SocketLayer::SendTo(uint32_t Fd, const uint8_t* Data, size_t Length, uint32_t Flags, const SocketEndpoint& Dest,
                         uint32_t& OutGuestErr) {
     if (Length > INT_MAX) return Fail(SocketErr::Fault, OutGuestErr);
 
     if (const auto ToPid = PidFromVirtualEndpoint(Dest)) {
-        {
-            std::lock_guard Lock(Mutex);
-            Slot* Entry = FindLocked(Fd);
-            if (!Entry) return Fail(SocketErr::BadFd, OutGuestErr);
-            Entry->UsedVirtualRouter = true;
-        }
+        if (!MarkSlotFlags(Fd, true, false)) return Fail(SocketErr::BadFd, OutGuestErr);
         if (!SendViaRouter(*ToPid, Data, Length)) return Fail(SocketErr::Blocked, OutGuestErr);
         OutGuestErr = SocketErr::Ok;
         return static_cast<int>(Length);
     }
 
     // nn::nex::NatCheck sends 16-byte all-zero probes to :33334; nn::pia sends a "Dummy" (32AB9864) probe to :33335.
-    const bool IsNatWarmup = IoDetail::IsNncsWarmupProbe(Data, Length) && Rules.IsNncsWarmupEndpoint(Dest);
-    const bool IsPiaDummy = IoDetail::IsPiaDummyProbe(Data, Length) && Rules.IsNncsPiaDummyEndpoint(Dest);
-    if (IsNatWarmup || IsPiaDummy) {
-        std::lock_guard Lock(Mutex);
-        Slot* Entry = FindLocked(Fd);
-        if (!Entry) return Fail(SocketErr::BadFd, OutGuestErr);
+    bool IsNatWarmup = false;
+    const bool IsWarmup = IsWarmupProbe(Data, Length, Dest, IsNatWarmup);
+    if (IsWarmup) {
         // Only mark the temporary NAT-check socket so the main PIA socket stays selectable for P2P router traffic.
-        if (IsNatWarmup) Entry->IsNncsSocket = true;
+        if (!MarkSlotFlags(Fd, false, IsNatWarmup)) return Fail(SocketErr::BadFd, OutGuestErr);
         OutGuestErr = SocketErr::Ok;
         return static_cast<int>(Length);
     }
@@ -156,9 +169,7 @@ int SocketLayer::SendTo(uint32_t Fd, const uint8_t* Data, size_t Length, uint32_
     Address.sin_addr.s_addr = htonl(Dest.AddressHost);
 
     return Transfer(Fd, Flags, OutGuestErr, [&](Slot& Entry, int HostFlags) {
-        if (Rules.IsNncsEndpoint(Dest) && IoDetail::IsNncsProbe(Data, Length)) Entry.IsNncsSocket = true;
-        if (Dest.AddressHost == Rules.ServerAddress() && NetPolicy::IsNexPrudpPacket(Data, Length))
-            Entry.IsNexSocket = true;
+        MarkDirectSendFlags(Entry, Dest, Data, Length);
 
         const int Rc =
             static_cast<int>(::sendto(Entry.Handle, reinterpret_cast<const char*>(Data), static_cast<int>(Length),

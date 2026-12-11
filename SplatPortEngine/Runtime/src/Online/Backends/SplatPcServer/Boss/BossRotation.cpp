@@ -151,6 +151,53 @@ SchedulePlan DefaultSchedulePlan() {
             {"available_since", "2015-05-28T00:00:00Z"}};
 }
 
+static SchedulePlan RotationPhase(const SchedulePlan& Rotation, int64_t G) {
+    SchedulePlan P =
+        Rotation[size_t(((G % int64_t(Rotation.size())) + int64_t(Rotation.size())) % int64_t(Rotation.size()))];
+    if (!P.is_object()) BossDetail::Fail("rotation entries must be objects");
+    return P;
+}
+
+static SchedulePlan GeneratedPhase(RotationDecks& Decks, const std::vector<SchedulePlan>& Pool,
+                                   const std::vector<std::string>& RankedRules, int64_t G) {
+    const int64_t PerCycle = int64_t(Pool.size() / 4);
+    const int64_t Cycle = BossDetail::FloorDiv(G, PerCycle), Slot = G - Cycle * PerCycle;
+    const auto& Deck = Decks.Get(Cycle);
+    const auto RuleIdx =
+        size_t(((G % int64_t(RankedRules.size())) + int64_t(RankedRules.size())) % int64_t(RankedRules.size()));
+    return {{"regular", {Deck[size_t(4 * Slot)], Deck[size_t(4 * Slot + 1)]}},
+            {"ranked_rule", RankedRules[RuleIdx]},
+            {"ranked", {Deck[size_t(4 * Slot + 2)], Deck[size_t(4 * Slot + 3)]}}};
+}
+
+static SchedulePlan BuildPhase(const SchedulePlan& P, int64_t Hours) {
+    SchedulePlan Regular = SchedulePlan::array(), Ranked = SchedulePlan::array();
+    for (const auto& M : P.value("regular", SchedulePlan::array()))
+        Regular.push_back({{"MapID", BossDetail::MapId(M)}});
+    for (const auto& M : P.value("ranked", SchedulePlan::array())) Ranked.push_back({{"MapID", BossDetail::MapId(M)}});
+    if (Regular.empty() || Regular.size() > 3 || Ranked.size() > 3) BossDetail::Fail("phase map count invalid");
+    return {{"Time", Hours},
+            {"RegularRule", "cPnt"},
+            {"RegularStages", Regular},
+            {"GachiRule", BossDetail::RuleName(P.contains("ranked_rule") ? P["ranked_rule"] : SchedulePlan("cVar"))},
+            {"GachiStages", Ranked}};
+}
+
+static SchedulePlan BuildUnlocks(const SchedulePlan& Plan, const std::string& Past) {
+    SchedulePlan Unlocks = SchedulePlan::array();
+    const auto& Unlock = Plan["weapon_unlock"];
+    if (Unlock == "start") {
+        for (int Set : BossDetail::WeaponSets()) Unlocks.push_back({{"WeaponSetID", Set}, {"Date", Past}});
+    } else if (Unlock.is_object()) {
+        for (const auto& [Set, Date] : Unlock.items())
+            Unlocks.push_back({{"WeaponSetID", BossDetail::ToInt(SchedulePlan(Set), "weapon set id")},
+                               {"Date", FormatIsoDate(ParseIsoDate(BossDetail::DateText(Date)))}});
+    } else {
+        BossDetail::Fail("weapon_unlock must be start or object");
+    }
+    return Unlocks;
+}
+
 SchedulePlan BuildSchedule(const SchedulePlan& Input, int64_t NowMicros) {
     const SchedulePlan Plan = BossDetail::MergedPlan(DefaultSchedulePlan(), Input);
     const int64_t Hours = BossDetail::ToInt(Plan["phase_hours"], "phase_hours");
@@ -181,47 +228,12 @@ SchedulePlan BuildSchedule(const SchedulePlan& Input, int64_t NowMicros) {
     SchedulePlan Phases = SchedulePlan::array();
     for (int64_t I = 0; I < Count; ++I) {
         const int64_t G = First + I;
-        SchedulePlan P;
-        if (Fixed) {
-            P = Rotation[size_t(((G % int64_t(Rotation.size())) + int64_t(Rotation.size())) %
-                                int64_t(Rotation.size()))];
-            if (!P.is_object()) BossDetail::Fail("rotation entries must be objects");
-        } else {
-            const int64_t PerCycle = int64_t(Pool.size() / 4);
-            const int64_t Cycle = BossDetail::FloorDiv(G, PerCycle), Slot = G - Cycle * PerCycle;
-            const auto& Deck = Decks.Get(Cycle);
-            const auto RuleIdx =
-                size_t(((G % int64_t(RankedRules.size())) + int64_t(RankedRules.size())) % int64_t(RankedRules.size()));
-            P = {{"regular", {Deck[size_t(4 * Slot)], Deck[size_t(4 * Slot + 1)]}},
-                 {"ranked_rule", RankedRules[RuleIdx]},
-                 {"ranked", {Deck[size_t(4 * Slot + 2)], Deck[size_t(4 * Slot + 3)]}}};
-        }
-        SchedulePlan Regular = SchedulePlan::array(), Ranked = SchedulePlan::array();
-        for (const auto& M : P.value("regular", SchedulePlan::array()))
-            Regular.push_back({{"MapID", BossDetail::MapId(M)}});
-        for (const auto& M : P.value("ranked", SchedulePlan::array()))
-            Ranked.push_back({{"MapID", BossDetail::MapId(M)}});
-        if (Regular.empty() || Regular.size() > 3 || Ranked.size() > 3) BossDetail::Fail("phase map count invalid");
-        Phases.push_back(
-            {{"Time", Hours},
-             {"RegularRule", "cPnt"},
-             {"RegularStages", Regular},
-             {"GachiRule", BossDetail::RuleName(P.contains("ranked_rule") ? P["ranked_rule"] : SchedulePlan("cVar"))},
-             {"GachiStages", Ranked}});
+        const SchedulePlan P = Fixed ? RotationPhase(Rotation, G) : GeneratedPhase(Decks, Pool, RankedRules, G);
+        Phases.push_back(BuildPhase(P, Hours));
     }
     const std::string Past = FormatIsoDate(
         std::min(ParseIsoDate(BossDetail::DateText(Plan["available_since"])), Start - 86400 * BossDetail::SecondUs));
-    SchedulePlan Unlocks = SchedulePlan::array();
-    const auto& Unlock = Plan["weapon_unlock"];
-    if (Unlock == "start") {
-        for (int Set : BossDetail::WeaponSets()) Unlocks.push_back({{"WeaponSetID", Set}, {"Date", Past}});
-    } else if (Unlock.is_object()) {
-        for (const auto& [Set, Date] : Unlock.items())
-            Unlocks.push_back({{"WeaponSetID", BossDetail::ToInt(SchedulePlan(Set), "weapon set id")},
-                               {"Date", FormatIsoDate(ParseIsoDate(BossDetail::DateText(Date)))}});
-    } else {
-        BossDetail::Fail("weapon_unlock must be start or object");
-    }
+    const SchedulePlan Unlocks = BuildUnlocks(Plan, Past);
     SchedulePlan Open = SchedulePlan::array(), FirstRules = SchedulePlan::array();
     for (const auto& M : Plan["maps_open"]) Open.push_back({{"MapID", BossDetail::MapId(M)}, {"Date", Past}});
     for (const char* R : {"cVar", "cVlf", "cVgl"}) FirstRules.push_back({{"GachiRule", R}, {"Date", Past}});

@@ -71,6 +71,17 @@ private:
     };
 
     Slot* FindLocked(uint32_t Fd);
+    bool SnapshotGenerations(int Nfds, uint32_t All, uint64_t* Generations);
+    int PollReady(int Nfds, uint32_t Read, uint32_t Write, uint32_t Except, uint32_t All, const uint64_t* Generations,
+                  uint32_t& ReadOut, uint32_t& WriteOut, uint32_t& ExceptOut, int& OutHostRc);
+    bool FillFdSets(int Nfds, uint32_t Read, uint32_t Write, uint32_t Except, uint32_t All, const uint64_t* Generations,
+                    uint32_t& ReadOut, fd_set& ReadSet, fd_set& WriteSet, fd_set& ExceptSet, int& Rc, int& MaxHost);
+    int CollectHostReady(int Nfds, uint32_t Read, uint32_t Write, uint32_t Except, uint32_t All, uint32_t& ReadOut,
+                         uint32_t& WriteOut, uint32_t& ExceptOut, fd_set& ReadSet, fd_set& WriteSet, fd_set& ExceptSet);
+    bool InboxChanged(int Nfds, uint32_t Read, uint32_t All, const uint64_t* Generations);
+    bool MarkSlotFlags(uint32_t Fd, bool UsedVirtualRouter, bool IsNncsSocket);
+    bool IsWarmupProbe(const uint8_t* Data, size_t Length, const SocketEndpoint& Dest, bool& OutIsNatWarmup);
+    void MarkDirectSendFlags(Slot& Entry, const SocketEndpoint& Dest, const uint8_t* Data, size_t Length);
     Slot* SelectRouterTargetLocked(bool IsNexPacket);
     int Finish(int Rc, uint32_t& OutGuestErr) const;
     int Fail(uint32_t GuestErr, uint32_t& OutGuestErr) const;

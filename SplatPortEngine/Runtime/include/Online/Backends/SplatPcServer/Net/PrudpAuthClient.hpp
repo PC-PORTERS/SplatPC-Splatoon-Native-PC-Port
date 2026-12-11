@@ -89,6 +89,12 @@ private:
 
     std::vector<uint8_t> BuildPacket(const Frame& Pkt, std::span<const uint8_t> ConnSig) const;
     bool VerifyAndDecode(std::span<const uint8_t> Raw, std::span<const uint8_t> ExpectedSig, Frame& Out) const;
+    bool ParsePrudpHeader(std::span<const uint8_t> Raw, Frame& Out, size_t& OutOptSize, size_t& OutPaySize) const;
+    bool ParsePrudpOptions(std::span<const uint8_t> Opts, Frame& Out) const;
+    bool ReceiveExpectedReply(std::vector<uint8_t>& Raw, Frame& Reply, std::chrono::milliseconds Wait);
+    int HandleAuthReply(Frame& Reply, uint16_t SentSeq, bool& Acked, std::vector<uint8_t>& OutMsg,
+                        std::string& OutError);
+    void ApplyPrudpOption(uint8_t Id, std::span<const uint8_t> Body, Frame& Out) const;
     bool AwaitHandshakeReply(std::span<const uint8_t> Outbound, std::span<const uint8_t> ExpectedSig,
                              uint8_t ExpectedType, std::chrono::steady_clock::time_point Deadline, Frame& OutReply);
     bool SendBytes(std::span<const uint8_t> Bytes);

@@ -39,6 +39,83 @@ int64_t ToInt(const SchedulePlan& V, const char* What) {
     Fail(std::string(What) + ": not a whole number");
 }
 
+bool ReadDigits(const char*& S, int Count, int& Val) {
+    Val = 0;
+    for (int I = 0; Count > I; ++I) {
+        if ('0' > *S || *S > '9') return false;
+        Val = Val * 10 + (*S++ - '0');
+    }
+    return true;
+}
+
+void ParseTimeOfDay(const char*& S, const std::string& Raw, int& Hour, int& Minute, int& Second, int64_t& Micros) {
+    if (!BossDetail::ReadDigits(S, 2, Hour)) Fail("bad date " + Raw);
+    if (*S == ':') {
+        ++S;
+        if (!BossDetail::ReadDigits(S, 2, Minute)) Fail("bad date " + Raw);
+        if (*S == ':') {
+            ++S;
+            if (!BossDetail::ReadDigits(S, 2, Second)) Fail("bad date " + Raw);
+            if (*S == '.' || *S == ',') {
+                ++S;
+                int Count = 0;
+                int64_t Frac = 0;
+                while (*S >= '0' && !(*S > '9') && 6 > Count) Frac = Frac * 10 + (*S++ - '0'), ++Count;
+                if (Count != 3 && Count != 6) Fail("bad date " + Raw);
+                while (6 > Count++) Frac *= 10;
+                Micros = Frac;
+            }
+        }
+    }
+}
+
+void ParseZone(const char*& S, const std::string& Raw, bool& HasZone, int64_t& Offset) {
+    if (*S == 'Z' || *S == '+' || *S == '-') {
+        HasZone = true;
+        const int Sign = *S == '-' ? -1 : 1;
+        if (*S++ != 'Z') {
+            int Zh = 0, Zm = 0;
+            if (!BossDetail::ReadDigits(S, 2, Zh)) Fail("bad date " + Raw);
+            if (*S == ':') ++S;
+            if (*S && !BossDetail::ReadDigits(S, 2, Zm)) Fail("bad date " + Raw);
+            Offset = Sign * (int64_t(Zh) * 3600 + Zm * 60) * SecondUs;
+        }
+    }
+}
+
+void ValidateDateFields(int Year, int Month, int Day, int Hour, int Minute, int Second, const std::string& Raw) {
+    if (1 > Month || Month > 12 || 1 > Day || Day > 31 || Hour > 23 || Minute > 59 || Second > 59)
+        Fail("bad date " + Raw);
+    static const int DaysInMonth[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const bool Leap = (Year % 4 == 0 && Year % 100 != 0) || Year % 400 == 0;
+    if (Day > DaysInMonth[Month - 1] || (Month == 2 && Day == 29 && !Leap)) Fail("bad date " + Raw);
+}
+
+int64_t LocalToMicros(int Year, int Month, int Day, int Hour, int Minute, int Second, int64_t Micros,
+                      const std::string& Raw) {
+    std::tm Local{};
+    Local.tm_year = Year - 1900;
+    Local.tm_mon = Month - 1;
+    Local.tm_mday = Day;
+    Local.tm_hour = Hour;
+    Local.tm_min = Minute;
+    Local.tm_sec = Second;
+    Local.tm_isdst = -1;
+    const std::time_t T = std::mktime(&Local);
+    if (T == -1) Fail("bad date " + Raw);
+    return int64_t(T) * SecondUs + Micros;
+}
+
+int64_t CivilToMicros(int Year, int Month, int Day, int Hour, int Minute, int Second, int64_t Micros, int64_t Offset) {
+    const int Y = Year - (Month > 2 ? 0 : 1);
+    const int Era = (Y >= 0 ? Y : Y - 399) / 400;
+    const unsigned Yoe = unsigned(Y - Era * 400);
+    const unsigned Doy = (153 * (Month + (Month > 2 ? -3 : 9)) + 2) / 5 + Day - 1;
+    const unsigned Doe = Yoe * 365 + Yoe / 4 - Yoe / 100 + Doy;
+    const int64_t Days = int64_t(Era) * 146097 + int64_t(Doe) - 719468;
+    return ((Days * 24 + Hour) * 3600 + Minute * 60 + Second) * SecondUs + Micros - Offset;
+}
+
 } // namespace BossDetail
 
 int64_t UnixMicrosNow() {
@@ -48,78 +125,22 @@ int64_t UnixMicrosNow() {
 
 int64_t ParseIsoDate(const std::string& Raw) {
     const char* S = Raw.c_str();
-    auto Digits = [&](int Count, int& Val) {
-        Val = 0;
-        for (int I = 0; I < Count; ++I) {
-            if (*S < '0' || *S > '9') return false;
-            Val = Val * 10 + (*S++ - '0');
-        }
-        return true;
-    };
     int Year = 0, Month = 0, Day = 0, Hour = 0, Minute = 0, Second = 0;
     int64_t Micros = 0;
-    if (!Digits(4, Year) || *S++ != '-' || !Digits(2, Month) || *S++ != '-' || !Digits(2, Day))
+    if (!BossDetail::ReadDigits(S, 4, Year) || *S++ != '-' || !BossDetail::ReadDigits(S, 2, Month) || *S++ != '-' ||
+        !BossDetail::ReadDigits(S, 2, Day))
         BossDetail::Fail("bad date " + Raw);
     bool HasZone = false;
     int64_t Offset = 0;
     if (*S) {
         ++S;
-        if (!Digits(2, Hour)) BossDetail::Fail("bad date " + Raw);
-        if (*S == ':') {
-            ++S;
-            if (!Digits(2, Minute)) BossDetail::Fail("bad date " + Raw);
-            if (*S == ':') {
-                ++S;
-                if (!Digits(2, Second)) BossDetail::Fail("bad date " + Raw);
-                if (*S == '.' || *S == ',') {
-                    ++S;
-                    int Count = 0;
-                    int64_t Frac = 0;
-                    while (*S >= '0' && *S <= '9' && Count < 6) Frac = Frac * 10 + (*S++ - '0'), ++Count;
-                    if (Count != 3 && Count != 6) BossDetail::Fail("bad date " + Raw);
-                    while (Count++ < 6) Frac *= 10;
-                    Micros = Frac;
-                }
-            }
-        }
-        if (*S == 'Z' || *S == '+' || *S == '-') {
-            HasZone = true;
-            const int Sign = *S == '-' ? -1 : 1;
-            if (*S++ != 'Z') {
-                int Zh = 0, Zm = 0;
-                if (!Digits(2, Zh)) BossDetail::Fail("bad date " + Raw);
-                if (*S == ':') ++S;
-                if (*S && !Digits(2, Zm)) BossDetail::Fail("bad date " + Raw);
-                Offset = Sign * (int64_t(Zh) * 3600 + Zm * 60) * BossDetail::SecondUs;
-            }
-        }
+        BossDetail::ParseTimeOfDay(S, Raw, Hour, Minute, Second, Micros);
+        BossDetail::ParseZone(S, Raw, HasZone, Offset);
         if (*S) BossDetail::Fail("bad date " + Raw);
     }
-    if (Month < 1 || Month > 12 || Day < 1 || Day > 31 || Hour > 23 || Minute > 59 || Second > 59)
-        BossDetail::Fail("bad date " + Raw);
-    static const int DaysInMonth[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    const bool Leap = (Year % 4 == 0 && Year % 100 != 0) || Year % 400 == 0;
-    if (Day > DaysInMonth[Month - 1] || (Month == 2 && Day == 29 && !Leap)) BossDetail::Fail("bad date " + Raw);
-    if (!HasZone) {
-        std::tm Local{};
-        Local.tm_year = Year - 1900;
-        Local.tm_mon = Month - 1;
-        Local.tm_mday = Day;
-        Local.tm_hour = Hour;
-        Local.tm_min = Minute;
-        Local.tm_sec = Second;
-        Local.tm_isdst = -1;
-        const std::time_t T = std::mktime(&Local);
-        if (T == -1) BossDetail::Fail("bad date " + Raw);
-        return int64_t(T) * BossDetail::SecondUs + Micros;
-    }
-    const int Y = Year - (Month <= 2);
-    const int Era = (Y >= 0 ? Y : Y - 399) / 400;
-    const unsigned Yoe = unsigned(Y - Era * 400);
-    const unsigned Doy = (153 * (Month + (Month > 2 ? -3 : 9)) + 2) / 5 + Day - 1;
-    const unsigned Doe = Yoe * 365 + Yoe / 4 - Yoe / 100 + Doy;
-    const int64_t Days = int64_t(Era) * 146097 + int64_t(Doe) - 719468;
-    return ((Days * 24 + Hour) * 3600 + Minute * 60 + Second) * BossDetail::SecondUs + Micros - Offset;
+    BossDetail::ValidateDateFields(Year, Month, Day, Hour, Minute, Second, Raw);
+    if (!HasZone) return BossDetail::LocalToMicros(Year, Month, Day, Hour, Minute, Second, Micros, Raw);
+    return BossDetail::CivilToMicros(Year, Month, Day, Hour, Minute, Second, Micros, Offset);
 }
 
 std::string FormatIsoDate(int64_t Micros) {

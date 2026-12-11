@@ -58,6 +58,64 @@ bool ParseRmcReply(std::span<const uint8_t> Msg, uint16_t ExpectedProto, uint32_
 
 } // namespace PrudpRmcDetail
 
+std::vector<uint8_t> BuildCallPlaintext(uint16_t Proto, uint32_t Method, uint32_t CallId,
+                                        std::span<const uint8_t> Params) {
+    NexStreamWriter Inner;
+    if (Proto < 0x7Fu) {
+        Inner.WriteU8(static_cast<uint8_t>(Proto | 0x80u));
+    } else {
+        Inner.WriteU8(0xFFu);
+        Inner.WriteU16(Proto);
+    }
+    Inner.WriteU32(CallId);
+    Inner.WriteU32(Method);
+    NexStreamWriter Outer;
+    Outer.WriteU32(static_cast<uint32_t>(Inner.Bytes().size() + Params.size()));
+    std::vector<uint8_t> Plain = Outer.Bytes();
+    Plain.insert(Plain.end(), Inner.Bytes().begin(), Inner.Bytes().end());
+    Plain.insert(Plain.end(), Params.begin(), Params.end());
+    return Plain;
+}
+
+bool PrudpAuthClient::ReceiveExpectedReply(std::vector<uint8_t>& Raw, Frame& Reply, std::chrono::milliseconds Wait) {
+    if (!ReceiveDatagram(Raw, Wait)) return false;
+    if (!VerifyAndDecode(Raw, ClientConnSig, Reply)) return false;
+    return Reply.SrcPort == PrudpRmcDetail::AuthServerPort && Reply.DstPort == SrcPort &&
+           Reply.Session == ServerSession;
+}
+
+int PrudpAuthClient::HandleAuthReply(Frame& Reply, uint16_t SentSeq, bool& Acked, std::vector<uint8_t>& OutMsg,
+                                     std::string& OutError) {
+    if ((Reply.Flags & PrudpRmcDetail::FlagAck) != 0u) {
+        if (Reply.Type == PrudpRmcDetail::TypeData && Reply.Seq == SentSeq) Acked = true;
+        return 0;
+    }
+    if (Reply.Type == PrudpRmcDetail::TypeDisconnect) {
+        Disconnect();
+        OutError = "Server closed the auth connection.";
+        return -1;
+    }
+    if ((Reply.Flags & PrudpRmcDetail::FlagNeedAck) != 0u) {
+        Frame Ack{};
+        Ack.SrcPort = SrcPort;
+        Ack.DstPort = PrudpRmcDetail::AuthServerPort;
+        Ack.Type = Reply.Type;
+        Ack.Flags = PrudpRmcDetail::FlagAck;
+        Ack.Session = ClientSession;
+        Ack.Seq = Reply.Seq;
+        Ack.Frag = Reply.Frag;
+        SendBytes(BuildPacket(Ack, ServerConnSig));
+    }
+    if (Reply.Type != PrudpRmcDetail::TypeData || Reply.Seq != NextRecvSeq) return 0;
+    ++NextRecvSeq;
+    RxCipher->Transform(Reply.Payload);
+    RxReassembly.insert(RxReassembly.end(), Reply.Payload.begin(), Reply.Payload.end());
+    if (Reply.Frag != 0u) return 0;
+    OutMsg = std::move(RxReassembly);
+    RxReassembly.clear();
+    return 1;
+}
+
 bool PrudpAuthClient::Call(uint16_t Proto, uint32_t Method, std::span<const uint8_t> Params, uint32_t& OutResultCode,
                            std::vector<uint8_t>& OutBody, std::chrono::milliseconds Timeout, std::string& OutError) {
     OutResultCode = 0u;
@@ -69,21 +127,7 @@ bool PrudpAuthClient::Call(uint16_t Proto, uint32_t Method, std::span<const uint
     }
 
     const uint32_t CallId = NextCallId++;
-    NexStreamWriter Inner;
-    if (Proto < 0x7Fu) {
-        Inner.WriteU8(static_cast<uint8_t>(Proto | 0x80u));
-    } else {
-        Inner.WriteU8(0xFFu);
-        Inner.WriteU16(Proto);
-    }
-    Inner.WriteU32(CallId);
-    Inner.WriteU32(Method);
-
-    NexStreamWriter Outer;
-    Outer.WriteU32(static_cast<uint32_t>(Inner.Bytes().size() + Params.size()));
-    std::vector<uint8_t> Plain = Outer.Bytes();
-    Plain.insert(Plain.end(), Inner.Bytes().begin(), Inner.Bytes().end());
-    Plain.insert(Plain.end(), Params.begin(), Params.end());
+    std::vector<uint8_t> Plain = BuildCallPlaintext(Proto, Method, CallId, Params);
     TxCipher->Transform(Plain);
 
     const uint16_t SentSeq = NextSendSeq++;
@@ -108,43 +152,13 @@ bool PrudpAuthClient::Call(uint16_t Proto, uint32_t Method, std::span<const uint
         const auto Remaining = std::min(std::chrono::milliseconds(50),
                                         std::chrono::duration_cast<std::chrono::milliseconds>(Deadline - Now));
         std::vector<uint8_t> Raw;
-        if (!ReceiveDatagram(Raw, std::max(Remaining, std::chrono::milliseconds(1)))) continue;
-
         Frame Reply{};
-        if (!VerifyAndDecode(Raw, ClientConnSig, Reply) || Reply.SrcPort != PrudpRmcDetail::AuthServerPort ||
-            Reply.DstPort != SrcPort || Reply.Session != ServerSession) {
-            continue;
-        }
-        if ((Reply.Flags & PrudpRmcDetail::FlagAck) != 0u) {
-            if (Reply.Type == PrudpRmcDetail::TypeData && Reply.Seq == SentSeq) Acked = true;
-            continue;
-        }
-        if (Reply.Type == PrudpRmcDetail::TypeDisconnect) {
-            Disconnect();
-            OutError = "Server closed the auth connection.";
-            return false;
-        }
-        if ((Reply.Flags & PrudpRmcDetail::FlagNeedAck) != 0u) {
-            Frame Ack{};
-            Ack.SrcPort = SrcPort;
-            Ack.DstPort = PrudpRmcDetail::AuthServerPort;
-            Ack.Type = Reply.Type;
-            Ack.Flags = PrudpRmcDetail::FlagAck;
-            Ack.Session = ClientSession;
-            Ack.Seq = Reply.Seq;
-            Ack.Frag = Reply.Frag;
-            SendBytes(BuildPacket(Ack, ServerConnSig));
-        }
-        if (Reply.Type != PrudpRmcDetail::TypeData || Reply.Seq != NextRecvSeq) continue;
-
-        ++NextRecvSeq;
-        RxCipher->Transform(Reply.Payload);
-        RxReassembly.insert(RxReassembly.end(), Reply.Payload.begin(), Reply.Payload.end());
-        if (Reply.Frag != 0u) continue;
-
-        std::vector<uint8_t> Msg = std::move(RxReassembly);
-        RxReassembly.clear();
-        return PrudpRmcDetail::ParseRmcReply(Msg, Proto, Method, CallId, OutResultCode, OutBody, OutError);
+        if (!ReceiveExpectedReply(Raw, Reply, std::max(Remaining, std::chrono::milliseconds(1)))) continue;
+        std::vector<uint8_t> Msg;
+        const int Handled = HandleAuthReply(Reply, SentSeq, Acked, Msg, OutError);
+        if (Handled == 1)
+            return PrudpRmcDetail::ParseRmcReply(Msg, Proto, Method, CallId, OutResultCode, OutBody, OutError);
+        if (Handled < 0) return false;
     }
 
     OutError = "Auth request timed out.";

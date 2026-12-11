@@ -11,7 +11,7 @@
 
 namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer {
 
-namespace {
+namespace FriendsDetail {
 
 constexpr uint8_t KindLogin = 1;
 constexpr uint8_t KindLoginOk = 2;
@@ -113,7 +113,7 @@ std::string StatusMessage(int Status, const std::string& Payload) {
     return Buf;
 }
 
-} // namespace
+} // namespace FriendsDetail
 
 FriendsClient::FriendsClient() = default;
 
@@ -178,6 +178,67 @@ void FriendsClient::CloseSocket() {
     }
 }
 
+namespace FriendsDetail {
+std::string BuildFrame(uint8_t Kind, uint32_t Pid, const std::string& Token, const std::string& Payload) {
+    std::string Frame;
+    Frame += "SFRD";
+    Frame += char(Kind);
+    FriendsDetail::AppendU32LE(Frame, Pid);
+    if (Kind >= 10) {
+        std::string Tok = Token;
+        if (Tok.size() > 32) Tok.resize(32);
+        while (Tok.size() != 32) Tok += '\0';
+        Frame += Tok;
+    }
+    Frame += Payload;
+    return Frame;
+}
+
+bool WaitReadable(Net::HostSocket Socket) {
+    fd_set Fds;
+    FD_ZERO(&Fds);
+    FD_SET(Socket, &Fds);
+    timeval Tv{};
+    Tv.tv_sec = 3;
+    Tv.tv_usec = 0;
+    return select(int(Socket) + 1, &Fds, nullptr, nullptr, &Tv) > 0;
+}
+
+bool ParseReplyHeader(const char* Buffer, int Got, const sockaddr_in& Addr, const sockaddr_in& From, uint32_t Pid,
+                      uint8_t& OutKind, size_t& OutHeaderSize) {
+    if (From.sin_addr.s_addr != Addr.sin_addr.s_addr || From.sin_port != Addr.sin_port) return false;
+    if (9 > Got) return false;
+    if (Buffer[0] != 'S' || Buffer[1] != 'F' || Buffer[2] != 'R' || Buffer[3] != 'D') return false;
+    OutKind = uint8_t(Buffer[4]);
+    uint32_t RespPid = uint8_t(Buffer[5]);
+    RespPid += uint32_t(uint8_t(Buffer[6])) * 256u;
+    RespPid += uint32_t(uint8_t(Buffer[7])) * 65536u;
+    RespPid += uint32_t(uint8_t(Buffer[8])) * 16777216u;
+    if (RespPid != Pid) return false;
+    OutHeaderSize = OutKind >= 10 ? 41 : 9;
+    return true;
+}
+
+bool ReceiveReply(Net::HostSocket Socket, const sockaddr_in& Addr, uint32_t Pid, uint8_t& OutKind,
+                  std::string& OutPayload, int& OutStatus) {
+    if (!FriendsDetail::WaitReadable(Socket)) return false;
+
+    char Buffer[16384];
+    sockaddr_in From{};
+    socklen_t FromLen = socklen_t(sizeof(From));
+    const int Got = recvfrom(Socket, Buffer, int(sizeof(Buffer)), 0, (sockaddr*)&From, &FromLen);
+    if (Got == 0 || 0 > Got) return false;
+    size_t HeaderSize = 0;
+    if (!FriendsDetail::ParseReplyHeader(Buffer, Got, Addr, From, Pid, OutKind, HeaderSize)) return false;
+    if (HeaderSize > size_t(Got)) return false;
+    OutPayload.assign(Buffer + HeaderSize, size_t(Got) - HeaderSize);
+    if (OutKind == FriendsDetail::KindError && OutPayload.size() >= 2)
+        OutStatus = int(uint8_t(OutPayload[0])) + int(uint8_t(OutPayload[1])) * 256;
+    return true;
+}
+
+} // namespace FriendsDetail
+
 bool FriendsClient::Call(uint8_t Kind, const std::string& Payload, uint8_t& OutKind, std::string& OutPayload,
                          int& OutStatus) {
     OutKind = 0;
@@ -190,54 +251,14 @@ bool FriendsClient::Call(uint8_t Kind, const std::string& Payload, uint8_t& OutK
     Addr.sin_port = htons(ServerPortHost);
     Addr.sin_addr.s_addr = htonl(ServerAddrHost);
 
-    std::string Frame;
-    Frame += "SFRD";
-    Frame += char(Kind);
-    AppendU32LE(Frame, Pid);
-    if (Kind >= 10) {
-        std::string Tok = Token;
-        if (Tok.size() > 32) Tok.resize(32);
-        while (Tok.size() != 32) Tok += '\0';
-        Frame += Tok;
-    }
-    Frame += Payload;
+    const std::string Frame = FriendsDetail::BuildFrame(Kind, Pid, Token, Payload);
 
     const int SentCount = sendto(Socket, Frame.data(), int(Frame.size()), 0, (sockaddr*)&Addr, int(sizeof(Addr)));
     if (SentCount != int(Frame.size())) {
         CloseSocket();
         return false;
     }
-
-    fd_set Fds;
-    FD_ZERO(&Fds);
-    FD_SET(Socket, &Fds);
-    timeval Tv{};
-    Tv.tv_sec = 3;
-    Tv.tv_usec = 0;
-    const int Ready = select(int(Socket) + 1, &Fds, nullptr, nullptr, &Tv);
-    if (Ready == 0 || 0 > Ready) return false;
-
-    char Buffer[16384];
-    sockaddr_in From{};
-    socklen_t FromLen = socklen_t(sizeof(From));
-    const int Got = recvfrom(Socket, Buffer, int(sizeof(Buffer)), 0, (sockaddr*)&From, &FromLen);
-    if (Got == 0 || 0 > Got) return false;
-    if (From.sin_addr.s_addr != Addr.sin_addr.s_addr || From.sin_port != Addr.sin_port) return false;
-    if (9 > Got) return false;
-    if (Buffer[0] != 'S' || Buffer[1] != 'F' || Buffer[2] != 'R' || Buffer[3] != 'D') return false;
-    OutKind = uint8_t(Buffer[4]);
-    uint32_t RespPid = uint8_t(Buffer[5]);
-    RespPid += uint32_t(uint8_t(Buffer[6])) * 256u;
-    RespPid += uint32_t(uint8_t(Buffer[7])) * 65536u;
-    RespPid += uint32_t(uint8_t(Buffer[8])) * 16777216u;
-    if (RespPid != Pid) return false;
-    size_t HeaderSize = 9;
-    if (OutKind >= 10) HeaderSize = 41;
-    if (HeaderSize > size_t(Got)) return false;
-    OutPayload.assign(Buffer + HeaderSize, size_t(Got) - HeaderSize);
-    if (OutKind == KindError && OutPayload.size() >= 2)
-        OutStatus = int(uint8_t(OutPayload[0])) + int(uint8_t(OutPayload[1])) * 256;
-    return true;
+    return FriendsDetail::ReceiveReply(Socket, Addr, Pid, OutKind, OutPayload, OutStatus);
 }
 
 bool FriendsClient::Login(std::string& Error) {
@@ -250,11 +271,11 @@ bool FriendsClient::Login(std::string& Error) {
     uint8_t OutKind = 0;
     std::string Out;
     int Status = 0;
-    if (!Call(KindLogin, Payload, OutKind, Out, Status)) {
+    if (!Call(FriendsDetail::KindLogin, Payload, OutKind, Out, Status)) {
         Error = "server unreachable";
         return false;
     }
-    if (OutKind != KindLoginOk || Out.size() != 32) {
+    if (OutKind != FriendsDetail::KindLoginOk || Out.size() != 32) {
         Error = "sign-in refused";
         return false;
     }
@@ -279,7 +300,7 @@ bool FriendsClient::CallAuthed(uint8_t Kind, const std::string& Payload, uint8_t
     OutStatus = 0;
     if (!EnsureSession()) return false;
     const bool Ok = Call(Kind, Payload, OutKind, OutPayload, OutStatus);
-    if (Ok && OutKind == KindError && OutStatus == 401) Token.clear();
+    if (Ok && OutKind == FriendsDetail::KindError && OutStatus == 401) Token.clear();
     return Ok;
 }
 
@@ -321,187 +342,63 @@ std::string FriendsClient::TakeCommand(const char* Name) const {
 
 void FriendsClient::Answer(const char* Name, const std::string& Code, const std::string& Pseudo,
                            const std::string& Text) const {
-    WriteAtomicFile(Dir / Name, Code + "|" + Pseudo + "|" + Utils::CleanOneLine(Text) + "\n");
+    FriendsDetail::WriteAtomicFile(Dir / Name, Code + "|" + Pseudo + "|" + Utils::CleanOneLine(Text) + "\n");
 }
 
-void FriendsClient::HandleAdd(const std::string& Text) {
-    const std::string Pseudo = Utils::Trim(Text);
-    if (!ValidPseudo(Pseudo)) {
-        Answer("add.res", "invalid", Pseudo, "2 to 10 characters: letters, digits, space, _ - .");
-        return;
-    }
-    if (!EnsureSession()) {
-        Answer("add.res", "error", Pseudo, Message);
-        return;
-    }
+int FriendsClient::LookupTarget(const std::string& Pseudo, uint32_t& Target, std::string& Name, uint8_t& Flags,
+                                std::string& Error) {
     uint8_t OutKind = 0;
     std::string Out;
     int Status = 0;
-    if (!CallAuthed(KindLookup, Pseudo, OutKind, Out, Status)) {
-        Answer("add.res", "error", Pseudo, "server unreachable");
-        return;
+    if (!CallAuthed(FriendsDetail::KindLookup, Pseudo, OutKind, Out, Status)) {
+        Error = "server unreachable";
+        return -1;
     }
-    if (OutKind == KindError) {
-        Answer("add.res", "error", Pseudo, StatusMessage(Status, Out));
-        return;
+    if (OutKind == FriendsDetail::KindError) {
+        Error = FriendsDetail::StatusMessage(Status, Out);
+        return -1;
     }
-    if (OutKind != KindLookupOk) {
-        Answer("add.res", "error", Pseudo, "server unreachable");
-        return;
+    if (OutKind != FriendsDetail::KindLookupOk) {
+        Error = "server unreachable";
+        return -1;
     }
-    Reader R;
+    FriendsDetail::Reader R;
     R.Data = (const uint8_t*)Out.data();
     R.Size = Out.size();
     const uint8_t Found = R.U8();
     if (!R.Ok) {
-        Answer("add.res", "error", Pseudo, "server unreachable");
-        return;
+        Error = "server unreachable";
+        return -1;
     }
-    if (Found == 0) {
-        Answer("add.res", "notfound", Pseudo, "no player has this pseudo");
-        return;
-    }
-    const uint32_t Target = R.U32();
-    const std::string Name = R.LenPrefixed();
-    const uint8_t Flags = R.U8();
+    if (Found == 0) return 1;
+    Target = R.U32();
+    Name = R.LenPrefixed();
+    Flags = R.U8();
     if (!R.Ok) {
-        Answer("add.res", "error", Pseudo, "server unreachable");
-        return;
+        Error = "server unreachable";
+        return -1;
     }
-    if ((Flags & 2) != 0) {
-        Answer("add.res", "self", Name, "this is you");
-        return;
-    }
-    std::string Req;
-    AppendU32LE(Req, Target);
-    OutKind = 0;
-    Out.clear();
-    Status = 0;
-    if (!CallAuthed(KindRequest, Req, OutKind, Out, Status)) {
-        Answer("add.res", "error", Name, "server unreachable");
-        return;
-    }
-    if (OutKind == KindError) {
-        Answer("add.res", "error", Name, StatusMessage(Status, Out));
-        return;
-    }
-    if (OutKind != KindRequestOk) {
-        Answer("add.res", "error", Name, "server unreachable");
-        return;
-    }
-    const bool FriendsNow = !Out.empty() && Out[0] == 1;
-    const std::string State = (Flags & 1) != 0 ? "online now" : "not online now";
-    const std::string Follow = FriendsNow ? "you are friends now" : "request sent, they must accept";
-    Answer("add.res", "ok", Name, "added (" + State + "); " + Follow);
+    if ((Flags & 2) != 0) return 2;
+    return 0;
 }
 
-void FriendsClient::HandleRemove(const std::string& Text) {
-    const std::string Wanted = Utils::ToLower(Utils::Trim(Text));
-    bool Found = false;
-    uint32_t Target = 0;
-    std::string Name;
-    for (int I = 0; ListCount > I; ++I) {
-        if (List[I].PidHex == Wanted || Utils::ToLower(List[I].Name) == Wanted) {
-            Found = true;
-            Target = List[I].Pid;
-            Name = List[I].Name;
-            break;
-        }
-    }
-    if (!Found) {
-        Answer("remove.res", "notfound", Utils::Trim(Text), "not in your list");
-        return;
-    }
-    std::string Req;
-    AppendU32LE(Req, Target);
-    uint8_t OutKind = 0;
-    std::string Out;
-    int Status = 0;
-    if (!CallAuthed(KindCancel, Req, OutKind, Out, Status)) {
-        Answer("remove.res", "error", Name, "server unreachable");
-        return;
-    }
-    if (OutKind == KindError) {
-        Answer("remove.res", "error", Name, StatusMessage(Status, Out));
-        return;
-    }
-    Answer("remove.res", "ok", Name, "removed");
-}
-
-void FriendsClient::HandleAnswer(const std::string& Text, bool Accept) {
-    const char* File = Accept ? "accept.res" : "decline.res";
-    const std::string Wanted = Utils::ToLower(Utils::Trim(Text));
-    bool Found = false;
-    uint32_t Target = 0;
-    std::string Name;
-    for (int I = 0; RequestCount > I; ++I) {
-        if (Requests[I].PidHex == Wanted || Utils::ToLower(Requests[I].Name) == Wanted) {
-            Found = true;
-            Target = Requests[I].Pid;
-            Name = Requests[I].Name;
-            break;
-        }
-    }
-    if (!Found) {
-        Answer(File, "notfound", Utils::Trim(Text), "no such request");
-        return;
-    }
-    std::string Req;
-    AppendU32LE(Req, Target);
-    Req += char(Accept ? 1 : 0);
-    uint8_t OutKind = 0;
-    std::string Out;
-    int Status = 0;
-    if (!CallAuthed(KindAnswer, Req, OutKind, Out, Status)) {
-        Answer(File, "error", Name, "server unreachable");
-        return;
-    }
-    if (OutKind == KindError) {
-        if (Status == 404)
-            Answer(File, "gone", Name, "this request is gone");
-        else
-            Answer(File, "error", Name, StatusMessage(Status, Out));
-        return;
-    }
-    Answer(File, "ok", Name, Accept ? "accepted, you are friends now" : "declined");
-}
-
-void FriendsClient::SyncFromServer() {
-    const std::string Mode = ReadOwnMode();
-    uint8_t OutKind = 0;
-    std::string Out;
-    int Status = 0;
-    bool Ok = CallAuthed(KindPresence, Mode, OutKind, Out, Status);
-    if (Ok && OutKind == KindError && Status == 401) {
+bool FriendsClient::CallPresenceWithRetry(const std::string& Mode, uint8_t& OutKind, std::string& Out, int& Status) {
+    bool Ok = CallAuthed(FriendsDetail::KindPresence, Mode, OutKind, Out, Status);
+    if (Ok && OutKind == FriendsDetail::KindError && Status == 401) {
         Token.clear();
         std::string Error;
         if (Login(Error)) {
             OutKind = 0;
             Out.clear();
             Status = 0;
-            Ok = Call(KindPresence, Mode, OutKind, Out, Status);
+            Ok = Call(FriendsDetail::KindPresence, Mode, OutKind, Out, Status);
         }
     }
-    if (!Ok) {
-        if (Message.empty()) Message = "server unreachable";
-        ListCount = 0;
-        RequestCount = 0;
-        return;
-    }
-    if (OutKind == KindError) {
-        Message = Status == 401 ? "session expired" : StatusMessage(Status, Out);
-        if (Status == 401) Token.clear();
-        ListCount = 0;
-        RequestCount = 0;
-        return;
-    }
-    if (OutKind != KindPresenceOk) {
-        Message = "server unreachable";
-        ListCount = 0;
-        RequestCount = 0;
-        return;
-    }
-    Reader R;
+    return Ok;
+}
+
+bool FriendsClient::ParsePresence(const std::string& Out) {
+    FriendsDetail::Reader R;
     R.Data = (const uint8_t*)Out.data();
     R.Size = Out.size();
     const uint16_t CountList = R.U16();
@@ -530,19 +427,165 @@ void FriendsClient::SyncFromServer() {
         Message = "server unreachable";
         ListCount = 0;
         RequestCount = 0;
-        return;
+        return false;
     }
     Message.clear();
+    return true;
 }
 
-void FriendsClient::WriteFriendFiles() {
-    const std::string ZeroMode(88, '0');
-    for (int I = 0; ListCount > I; ++I) {
-        if (!List[I].Online || !List[I].Mutual) continue;
-        const std::string Mode = Utils::IsHexOfLength(List[I].Mode, 88) ? List[I].Mode : ZeroMode;
-        WriteAtomicFile(Dir / (List[I].PidHex + ".txt"),
-                        "pid=" + List[I].PidHex + "\nname=" + List[I].Name + "\nmode=" + Mode + "\n");
+void FriendsClient::HandleAdd(const std::string& Text) {
+    const std::string Pseudo = Utils::Trim(Text);
+    if (!FriendsDetail::ValidPseudo(Pseudo)) {
+        Answer("add.res", "invalid", Pseudo, "2 to 10 characters: letters, digits, space, _ - .");
+        return;
     }
+    if (!EnsureSession()) {
+        Answer("add.res", "error", Pseudo, Message);
+        return;
+    }
+    uint32_t Target = 0;
+    std::string Name;
+    uint8_t Flags = 0;
+    std::string Error;
+    const int Lookup = LookupTarget(Pseudo, Target, Name, Flags, Error);
+    if (Lookup == 1) {
+        Answer("add.res", "notfound", Pseudo, "no player has this pseudo");
+        return;
+    }
+    if (Lookup == 2) {
+        Answer("add.res", "self", Name, "this is you");
+        return;
+    }
+    if (Lookup != 0) {
+        Answer("add.res", "error", Pseudo, Error);
+        return;
+    }
+    uint8_t OutKind = 0;
+    std::string Out;
+    int Status = 0;
+    std::string Req;
+    FriendsDetail::AppendU32LE(Req, Target);
+    OutKind = 0;
+    Out.clear();
+    Status = 0;
+    if (!CallAuthed(FriendsDetail::KindRequest, Req, OutKind, Out, Status)) {
+        Answer("add.res", "error", Name, "server unreachable");
+        return;
+    }
+    if (OutKind == FriendsDetail::KindError) {
+        Answer("add.res", "error", Name, FriendsDetail::StatusMessage(Status, Out));
+        return;
+    }
+    if (OutKind != FriendsDetail::KindRequestOk) {
+        Answer("add.res", "error", Name, "server unreachable");
+        return;
+    }
+    const bool FriendsNow = !Out.empty() && Out[0] == 1;
+    const std::string State = (Flags & 1) != 0 ? "online now" : "not online now";
+    const std::string Follow = FriendsNow ? "you are friends now" : "request sent, they must accept";
+    Answer("add.res", "ok", Name, "added (" + State + "); " + Follow);
+}
+
+void FriendsClient::HandleRemove(const std::string& Text) {
+    const std::string Wanted = Utils::ToLower(Utils::Trim(Text));
+    bool Found = false;
+    uint32_t Target = 0;
+    std::string Name;
+    for (int I = 0; ListCount > I; ++I) {
+        if (List[I].PidHex == Wanted || Utils::ToLower(List[I].Name) == Wanted) {
+            Found = true;
+            Target = List[I].Pid;
+            Name = List[I].Name;
+            break;
+        }
+    }
+    if (!Found) {
+        Answer("remove.res", "notfound", Utils::Trim(Text), "not in your list");
+        return;
+    }
+    std::string Req;
+    FriendsDetail::AppendU32LE(Req, Target);
+    uint8_t OutKind = 0;
+    std::string Out;
+    int Status = 0;
+    if (!CallAuthed(FriendsDetail::KindCancel, Req, OutKind, Out, Status)) {
+        Answer("remove.res", "error", Name, "server unreachable");
+        return;
+    }
+    if (OutKind == FriendsDetail::KindError) {
+        Answer("remove.res", "error", Name, FriendsDetail::StatusMessage(Status, Out));
+        return;
+    }
+    Answer("remove.res", "ok", Name, "removed");
+}
+
+void FriendsClient::HandleAnswer(const std::string& Text, bool Accept) {
+    const char* File = Accept ? "accept.res" : "decline.res";
+    const std::string Wanted = Utils::ToLower(Utils::Trim(Text));
+    bool Found = false;
+    uint32_t Target = 0;
+    std::string Name;
+    for (int I = 0; RequestCount > I; ++I) {
+        if (Requests[I].PidHex == Wanted || Utils::ToLower(Requests[I].Name) == Wanted) {
+            Found = true;
+            Target = Requests[I].Pid;
+            Name = Requests[I].Name;
+            break;
+        }
+    }
+    if (!Found) {
+        Answer(File, "notfound", Utils::Trim(Text), "no such request");
+        return;
+    }
+    std::string Req;
+    FriendsDetail::AppendU32LE(Req, Target);
+    Req += char(Accept ? 1 : 0);
+    uint8_t OutKind = 0;
+    std::string Out;
+    int Status = 0;
+    if (!CallAuthed(FriendsDetail::KindAnswer, Req, OutKind, Out, Status)) {
+        Answer(File, "error", Name, "server unreachable");
+        return;
+    }
+    if (OutKind == FriendsDetail::KindError) {
+        if (Status == 404)
+            Answer(File, "gone", Name, "this request is gone");
+        else
+            Answer(File, "error", Name, FriendsDetail::StatusMessage(Status, Out));
+        return;
+    }
+    Answer(File, "ok", Name, Accept ? "accepted, you are friends now" : "declined");
+}
+
+void FriendsClient::SyncFromServer() {
+    const std::string Mode = ReadOwnMode();
+    uint8_t OutKind = 0;
+    std::string Out;
+    int Status = 0;
+    const bool Ok = CallPresenceWithRetry(Mode, OutKind, Out, Status);
+    if (!Ok) {
+        if (Message.empty()) Message = "server unreachable";
+        ListCount = 0;
+        RequestCount = 0;
+        return;
+    }
+    if (OutKind == FriendsDetail::KindError) {
+        Message = Status == 401 ? "session expired" : FriendsDetail::StatusMessage(Status, Out);
+        if (Status == 401) Token.clear();
+        ListCount = 0;
+        RequestCount = 0;
+        return;
+    }
+    if (OutKind != FriendsDetail::KindPresenceOk) {
+        Message = "server unreachable";
+        ListCount = 0;
+        RequestCount = 0;
+        return;
+    }
+    ParsePresence(Out);
+}
+
+void FriendsClient::RemoveStaleFriendFiles() {
     const std::string Own = FormatPid(Pid);
     std::error_code Ec;
     for (const auto& Item : std::filesystem::directory_iterator(Dir, Ec)) {
@@ -561,6 +604,17 @@ void FriendsClient::WriteFriendFiles() {
     }
 }
 
+void FriendsClient::WriteFriendFiles() {
+    const std::string ZeroMode(88, '0');
+    for (int I = 0; ListCount > I; ++I) {
+        if (!List[I].Online || !List[I].Mutual) continue;
+        const std::string Mode = Utils::IsHexOfLength(List[I].Mode, 88) ? List[I].Mode : ZeroMode;
+        FriendsDetail::WriteAtomicFile(Dir / (List[I].PidHex + ".txt"),
+                                       "pid=" + List[I].PidHex + "\nname=" + List[I].Name + "\nmode=" + Mode + "\n");
+    }
+    RemoveStaleFriendFiles();
+}
+
 void FriendsClient::WriteState() {
     std::sort(List, List + ListCount,
               [](const Entry& A, const Entry& B) { return Utils::ToLower(B.Name) > Utils::ToLower(A.Name); });
@@ -573,7 +627,7 @@ void FriendsClient::WriteState() {
         State += "request|" + Requests[I].PidHex + "|" + Requests[I].Name + "\n";
     }
     State += "msg|" + Utils::CleanOneLine(Message) + "\n";
-    WriteAtomicFile(Dir / "state.res", State);
+    FriendsDetail::WriteAtomicFile(Dir / "state.res", State);
 }
 
 void FriendsClient::Step() {

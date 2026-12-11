@@ -227,7 +227,7 @@ std::string Sha256Hasher::HexDigest() {
     return Copy.FinalHex();
 }
 
-namespace {
+namespace Detail {
 
 const uint32_t Md5K[64] = {
     0xd76aa478u, 0xe8c7b756u, 0x242070dbu, 0xc1bdceeeu, 0xf57c0fafu, 0x4787c62au, 0xa8304613u, 0xfd469501u,
@@ -289,7 +289,7 @@ void Md5Block(uint32_t State[4], const uint8_t* Chunk) {
     State[3] += D;
 }
 
-} // namespace
+} // namespace Detail
 
 void Md5Digest(const uint8_t* Data, size_t Size, uint8_t Out[16]) {
     uint32_t State[4] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u};
@@ -304,7 +304,7 @@ void Md5Digest(const uint8_t* Data, size_t Size, uint8_t Out[16]) {
     Padded[Size] = 0x80u;
     std::memset(Padded + Size + 1, 0, PaddedSize - Size - 1);
     for (size_t I = 0; 8 > I; ++I) Padded[PaddedSize - 8 + I] = uint8_t((BitLen >> (I * 8)) & 0xFFu);
-    for (size_t Offset = 0; PaddedSize > Offset; Offset += 64) Md5Block(State, Padded + Offset);
+    for (size_t Offset = 0; PaddedSize > Offset; Offset += 64) Detail::Md5Block(State, Padded + Offset);
     std::free(Padded);
     for (size_t I = 0; 4 > I; ++I) WriteLe32(Out + I * 4, State[I]);
 }

@@ -72,6 +72,8 @@ public:
 private:
     void ReceiveLoop();
     bool SendRaw(const uint8_t* Data, size_t Length);
+    void DrainDatagrams(HostSocket Handle, uint8_t* Buffer, size_t Capacity);
+    void SendRegistrationOrPing(std::chrono::steady_clock::time_point& LastSent);
 
     uint32_t LocalPid{0};
     uint32_t ServerAddress{0};

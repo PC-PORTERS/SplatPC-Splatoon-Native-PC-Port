@@ -104,6 +104,58 @@ private:
                  reinterpret_cast<const sockaddr*>(&Dst), Len);
     }
 
+    void HandleRouterPacket(const Net::DecodedRouterPacket& Sprt, const sockaddr_in& Src, socklen_t Len) {
+        if (Sprt.Type != Net::RouterTypeRegister) return;
+        RouterRegistered.store(true);
+        SendToPeer(Net::EncodeRouterControl(Net::RouterTypeAck, Sprt.FirstId), Src, Len);
+    }
+
+    void HandleSynConnect(const uint8_t* Buf, size_t OptLen, uint8_t ClientPort, const sockaddr_in& Src, socklen_t Len,
+                          Net::Rc4Cipher& Enc, Net::Rc4Cipher& Dec, std::array<uint8_t, 16>& ClientSig,
+                          const std::array<uint8_t, 16>& ServerSig, uint16_t& ServerSeq,
+                          const std::array<uint8_t, 5>& Rc4Key) {
+        if (OptLen >= 24u) std::memcpy(ClientSig.data(), Buf + 38, 16u);
+        Enc = Net::Rc4Cipher(Rc4Key);
+        Dec = Net::Rc4Cipher(Rc4Key);
+        ServerSeq = 1u;
+        SendToPeer(SignAndEncode(ClientPort, 1u, 0x009u, 0x77u, 1u, SynConnectOpts(1u, {}), {}, ClientSig), Src, Len);
+    }
+
+    void HandleDataPacket(const uint8_t* Buf, size_t OptLen, size_t PayLen, uint8_t ClientPort, uint16_t Seq,
+                          const sockaddr_in& Src, socklen_t Len, Net::Rc4Cipher& Dec, Net::Rc4Cipher& Enc,
+                          const std::array<uint8_t, 16>& ClientSig, uint16_t& ServerSeq) {
+        SendToPeer(SignAndEncode(ClientPort, 2u, 0x001u, 0x77u, Seq, {2u, 1u, 0u}, {}, ClientSig), Src, Len);
+        std::vector<uint8_t> Pay(Buf + 30 + OptLen, Buf + 30 + OptLen + PayLen);
+        Dec.Transform(Pay);
+        Net::NexStreamReader In(Pay);
+        (void)In.ReadU32();
+        const uint16_t Proto = In.ReadU8() & 0x7Fu;
+        const uint32_t CallId = In.ReadU32(), Method = In.ReadU32();
+
+        Net::NexStreamWriter Body;
+        Body.WriteU8(static_cast<uint8_t>(Proto));
+        Body.WriteU8(1u);
+        Body.WriteU32(CallId);
+        Body.WriteU32(Method | 0x8000u);
+        Body.WriteU32(Net::RmcResultOk);
+        if (Proto == Net::NexProtoVersion && Method == 1u) {
+            VersionChecked.store(true);
+            Body.WriteU8(AllowVersion ? 1u : 0u);
+            Body.WriteText(AllowVersion ? "0.2.0" : "outdated, latest is 0.2.0");
+        } else if (Proto == Net::NexProtoAuth && Method == 10u) {
+            SignedUpPid.store(In.ReadU32());
+            SignedUp.store(true);
+            Body.WriteText("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+            Body.WriteText("tok_mock");
+        }
+        Net::NexStreamWriter Frame;
+        Frame.WriteU32(static_cast<uint32_t>(Body.Bytes().size()));
+        std::vector<uint8_t> Clear = Frame.Bytes();
+        Clear.insert(Clear.end(), Body.Bytes().begin(), Body.Bytes().end());
+        Enc.Transform(Clear);
+        SendToPeer(SignAndEncode(ClientPort, 2u, 0x00Eu, 0x77u, ServerSeq++, {2u, 1u, 0u}, Clear, ClientSig), Src, Len);
+    }
+
     void Run() {
         Net::SetNonBlocking(Sock);
         const std::array<uint8_t, 5> Rc4Key{'C', 'D', '&', 'M', 'L'};
@@ -127,10 +179,7 @@ private:
             }
             Net::DecodedRouterPacket Sprt{};
             if (Net::DecodeRouterPacket(Buf, static_cast<size_t>(N), Sprt)) {
-                if (Sprt.Type == Net::RouterTypeRegister) {
-                    RouterRegistered.store(true);
-                    SendToPeer(Net::EncodeRouterControl(Net::RouterTypeAck, Sprt.FirstId), Src, socklen_t(Len));
-                }
+                HandleRouterPacket(Sprt, Src, Len);
                 continue;
             }
             if (N < 30 || Buf[0] != 0xEAu || Buf[1] != 0xD0u) continue;
@@ -141,45 +190,9 @@ private:
                 SendToPeer(SignAndEncode(ClientPort, 0u, 0x001u, 0u, 0u, SynConnectOpts(0u, ServerSig), {}, {}), Src,
                            socklen_t(Len));
             } else if (Type == 1u) {
-                if (OptLen >= 24u) std::memcpy(ClientSig.data(), Buf + 38, 16u);
-                Enc = Net::Rc4Cipher(Rc4Key);
-                Dec = Net::Rc4Cipher(Rc4Key);
-                ServerSeq = 1u;
-                SendToPeer(SignAndEncode(ClientPort, 1u, 0x009u, 0x77u, 1u, SynConnectOpts(1u, {}), {}, ClientSig), Src,
-                           socklen_t(Len));
+                HandleSynConnect(Buf, OptLen, ClientPort, Src, Len, Enc, Dec, ClientSig, ServerSig, ServerSeq, Rc4Key);
             } else if (Type == 2u && (Flags & 0x001u) == 0u && 30u + OptLen + PayLen <= static_cast<size_t>(N)) {
-                SendToPeer(SignAndEncode(ClientPort, 2u, 0x001u, 0x77u, Seq, {2u, 1u, 0u}, {}, ClientSig), Src,
-                           socklen_t(Len));
-                std::vector<uint8_t> Pay(Buf + 30 + OptLen, Buf + 30 + OptLen + PayLen);
-                Dec.Transform(Pay);
-                Net::NexStreamReader In(Pay);
-                (void)In.ReadU32();
-                const uint16_t Proto = In.ReadU8() & 0x7Fu;
-                const uint32_t CallId = In.ReadU32(), Method = In.ReadU32();
-
-                Net::NexStreamWriter Body;
-                Body.WriteU8(static_cast<uint8_t>(Proto));
-                Body.WriteU8(1u);
-                Body.WriteU32(CallId);
-                Body.WriteU32(Method | 0x8000u);
-                Body.WriteU32(Net::RmcResultOk);
-                if (Proto == Net::NexProtoVersion && Method == 1u) {
-                    VersionChecked.store(true);
-                    Body.WriteU8(AllowVersion ? 1u : 0u);
-                    Body.WriteText(AllowVersion ? "0.2.0" : "outdated, latest is 0.2.0");
-                } else if (Proto == Net::NexProtoAuth && Method == 10u) {
-                    SignedUpPid.store(In.ReadU32());
-                    SignedUp.store(true);
-                    Body.WriteText("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
-                    Body.WriteText("tok_mock");
-                }
-                Net::NexStreamWriter Frame;
-                Frame.WriteU32(static_cast<uint32_t>(Body.Bytes().size()));
-                std::vector<uint8_t> Clear = Frame.Bytes();
-                Clear.insert(Clear.end(), Body.Bytes().begin(), Body.Bytes().end());
-                Enc.Transform(Clear);
-                SendToPeer(SignAndEncode(ClientPort, 2u, 0x00Eu, 0x77u, ServerSeq++, {2u, 1u, 0u}, Clear, ClientSig),
-                           Src, socklen_t(Len));
+                HandleDataPacket(Buf, OptLen, PayLen, ClientPort, Seq, Src, Len, Dec, Enc, ClientSig, ServerSeq);
             }
         }
     }
@@ -229,7 +242,8 @@ TEST_CASE("SplatPcServerBackend completes UDP version check, signup, and SPRT ro
     Runtime::Online::OnlineManager::Boot(SettingsPath);
     REQUIRE(Runtime::Online::OnlineManager::IsOnline());
     auto& Backend = Runtime::Online::OnlineManager::ActiveBackend();
-    REQUIRE_FALSE(Backend.SupportsFriends());
+    REQUIRE(Backend.SupportsFriends());
+    REQUIRE_FALSE(Backend.GetFriendsDirectory().empty());
     REQUIRE(Backend.ResolveHost("nncs1.app.nintendowifi.net") == AuthTestsDetail::Net::VirtualNncs1Address);
 
     Runtime::Online::Backends::NexAuthToken Token;

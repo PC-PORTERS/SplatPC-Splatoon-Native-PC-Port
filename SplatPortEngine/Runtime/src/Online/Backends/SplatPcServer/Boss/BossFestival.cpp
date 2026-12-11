@@ -66,8 +66,7 @@ SchedulePlan DefaultFestivalPlan() {
             {"countries", SchedulePlan::array()}};
 }
 
-SchedulePlan BuildFestival(const SchedulePlan& Input) {
-    const SchedulePlan Plan = BossDetail::MergedPlan(DefaultFestivalPlan(), Input);
+static std::vector<int64_t> FestivalDates(const SchedulePlan& Plan) {
     std::vector<int64_t> Dates;
     for (const char* Key : {"announce", "start", "end", "result"}) {
         if (!Plan[Key].is_string()) BossDetail::Fail("festival dates must be ISO strings");
@@ -76,9 +75,10 @@ SchedulePlan BuildFestival(const SchedulePlan& Input) {
     for (size_t I = 0; I + 1 < Dates.size(); ++I) {
         if (!(Dates[I] < Dates[I + 1])) BossDetail::Fail("dates must satisfy announce < start < end < result");
     }
-    SchedulePlan Stages = SchedulePlan::array();
-    for (const auto& M : Plan["stages"]) Stages.push_back({{"MapID", BossDetail::MapId(M)}});
-    if (Stages.empty() || Stages.size() > 3) BossDetail::Fail("1-3 stages");
+    return Dates;
+}
+
+static SchedulePlan BuildTeams(const SchedulePlan& Plan) {
     const auto& TeamsIn = Plan["teams"];
     if (!TeamsIn.is_array() || TeamsIn.size() != 2) BossDetail::Fail("exactly 2 teams required");
     SchedulePlan Teams = SchedulePlan::array();
@@ -90,6 +90,10 @@ SchedulePlan BuildFestival(const SchedulePlan& Input) {
                          {"Color", ParseColorStr(Team["color"])}});
     }
     Teams.push_back({{"Color", ParseColorStr(Plan["neutral_color"])}});
+    return Teams;
+}
+
+static SchedulePlan BuildNews() {
     SchedulePlan News = SchedulePlan::array();
     for (const char* Type : {"Announce", "Start", "ResultA", "ResultB"}) {
         SchedulePlan Item = {{"NewsType", Type}};
@@ -98,6 +102,17 @@ SchedulePlan BuildFestival(const SchedulePlan& Input) {
         }
         News.push_back(Item);
     }
+    return News;
+}
+
+SchedulePlan BuildFestival(const SchedulePlan& Input) {
+    const SchedulePlan Plan = BossDetail::MergedPlan(DefaultFestivalPlan(), Input);
+    const std::vector<int64_t> Dates = FestivalDates(Plan);
+    SchedulePlan Stages = SchedulePlan::array();
+    for (const auto& M : Plan["stages"]) Stages.push_back({{"MapID", BossDetail::MapId(M)}});
+    if (Stages.empty() || Stages.size() > 3) BossDetail::Fail("1-3 stages");
+    const SchedulePlan Teams = BuildTeams(Plan);
+    const SchedulePlan News = BuildNews();
     SchedulePlan Data = {{"Version", 0},
                          {"FestivalId", BossDetail::ToInt(Plan["id"], "id")},
                          {"Teams", Teams},

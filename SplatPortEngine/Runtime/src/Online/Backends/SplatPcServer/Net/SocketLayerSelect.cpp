@@ -36,6 +36,26 @@ int MapSocketOption(int WiiOpt) {
     }
 }
 
+bool IsGuestModeOption(int Level, uint32_t GuestOpt) {
+    return Level == SOL_SOCKET && GuestOpt >= 0x1014u && GuestOpt <= 0x1016u;
+}
+
+bool GuestModeLengthValid(uint32_t GuestOpt, uint32_t ValLen) {
+    return GuestOpt == 0x1016u ? ValLen == 4u : (ValLen == 0u || ValLen == 4u);
+}
+
+bool SockOptLengthValid(bool IsLinger, uint32_t ValLen) {
+    return ValLen == 4u || (IsLinger && ValLen == 8u);
+}
+
+int ResolveSockOpt(int Level, uint32_t GuestOpt, bool IsTtl) {
+    if (Level == SOL_SOCKET) return MapSocketOption(static_cast<int>(GuestOpt));
+    return IsTtl ? IP_TTL : static_cast<int>(GuestOpt);
+}
+
+int GuestTtlValue(bool IsTtl, int Value) {
+    return IsTtl && Value == 0 ? DefaultTtl : Value;
+}
 } // namespace SelectDetail
 
 int SocketLayer::SetSockOpt(uint32_t Fd, int GuestLevel, uint32_t GuestOpt, uint32_t Word0, uint32_t Word1,
@@ -47,8 +67,8 @@ int SocketLayer::SetSockOpt(uint32_t Fd, int GuestLevel, uint32_t GuestOpt, uint
     if (!Entry) return Fail(SocketErr::BadFd, OutGuestErr);
 
     // 0x1014 / 0x1015 / 0x1016 switch the descriptor to blocking or non-blocking mode.
-    if (Level == SOL_SOCKET && GuestOpt >= 0x1014u && GuestOpt <= 0x1016u) {
-        const bool BadLength = GuestOpt == 0x1016u ? ValLen != 4u : (ValLen != 0u && ValLen != 4u);
+    if (SelectDetail::IsGuestModeOption(Level, GuestOpt)) {
+        const bool BadLength = !SelectDetail::GuestModeLengthValid(GuestOpt, ValLen);
         if (BadLength) return Fail(SocketErr::Invalid, OutGuestErr);
 
         Entry->Nonblocking = GuestOpt == 0x1014u || (GuestOpt == 0x1016u && Word0 != 0u);
@@ -57,15 +77,14 @@ int SocketLayer::SetSockOpt(uint32_t Fd, int GuestLevel, uint32_t GuestOpt, uint
     }
 
     const bool IsLinger = Level == SOL_SOCKET && GuestOpt == SelectDetail::GuestOptLinger;
-    if (ValLen != 4u && !(IsLinger && ValLen == 8u)) return Fail(SocketErr::Invalid, OutGuestErr);
+    if (!SelectDetail::SockOptLengthValid(IsLinger, ValLen)) return Fail(SocketErr::Invalid, OutGuestErr);
 
     const bool IsTtl = Level == IPPROTO_IP && GuestOpt == static_cast<uint32_t>(SelectDetail::WiiIpTtl);
-    const int Option = Level == SOL_SOCKET ? SelectDetail::MapSocketOption(static_cast<int>(GuestOpt))
-                                           : (IsTtl ? IP_TTL : static_cast<int>(GuestOpt));
+    const int Option = SelectDetail::ResolveSockOpt(Level, GuestOpt, IsTtl);
     int Value = static_cast<int>(Word0);
 
     // PIA restores the TTL after low-TTL NAT probes with 0 (the Wii U default); hosts reject that value.
-    if (IsTtl && Value == 0) Value = SelectDetail::DefaultTtl;
+    Value = SelectDetail::GuestTtlValue(IsTtl, Value);
 
     if (IsLinger) {
         if (Word1 > 65535u) return Fail(SocketErr::Invalid, OutGuestErr);
@@ -82,9 +101,104 @@ int SocketLayer::SetSockOpt(uint32_t Fd, int GuestLevel, uint32_t GuestOpt, uint
                   OutGuestErr);
 }
 
+bool SocketLayer::SnapshotGenerations(int Nfds, uint32_t All, uint64_t* Generations) {
+    for (int I = 0; Nfds > I; ++I) {
+        if (!(All & (1u << I))) continue;
+        const Slot* Entry = FindLocked(static_cast<uint32_t>(I));
+        if (!Entry) return false;
+        Generations[I] = Entry->Generation;
+    }
+    return true;
+}
+
+int SocketLayer::CollectHostReady(int Nfds, uint32_t Read, uint32_t Write, uint32_t Except, uint32_t All,
+                                  uint32_t& ReadOut, uint32_t& WriteOut, uint32_t& ExceptOut, fd_set& ReadSet,
+                                  fd_set& WriteSet, fd_set& ExceptSet) {
+    int Added = 0;
+    for (int I = 0; Nfds > I; ++I) {
+        if (!(All & (1u << I))) continue;
+        const HostSocket Handle = Slots[I].Handle;
+        if (FD_ISSET(Handle, &ReadSet) && !(ReadOut & (1u << I))) {
+            ReadOut |= 1u << I;
+            ++Added;
+        }
+        if (FD_ISSET(Handle, &WriteSet)) {
+            WriteOut |= 1u << I;
+            ++Added;
+        }
+        if (FD_ISSET(Handle, &ExceptSet)) {
+            ExceptOut |= 1u << I;
+            ++Added;
+        }
+    }
+    return Added;
+}
+
+bool SocketLayer::FillFdSets(int Nfds, uint32_t Read, uint32_t Write, uint32_t Except, uint32_t All,
+                             const uint64_t* Generations, uint32_t& ReadOut, fd_set& ReadSet, fd_set& WriteSet,
+                             fd_set& ExceptSet, int& Rc, int& MaxHost) {
+    for (int I = 0; Nfds > I; ++I) {
+        if (!(All & (1u << I))) continue;
+        const Slot* Entry = FindLocked(static_cast<uint32_t>(I));
+        if (!Entry || Entry->Generation != Generations[I]) return false;
+        if ((Read & (1u << I)) && !Entry->Inbox.empty()) {
+            ReadOut |= 1u << I;
+            ++Rc;
+        }
+#if !defined(_WIN32)
+        if (Entry->Handle >= FD_SETSIZE) return false;
+        MaxHost = std::max(MaxHost, static_cast<int>(Entry->Handle));
+#endif
+        if (Read & (1u << I)) FD_SET(Entry->Handle, &ReadSet);
+        if (Write & (1u << I)) FD_SET(Entry->Handle, &WriteSet);
+        if (Except & (1u << I)) FD_SET(Entry->Handle, &ExceptSet);
+    }
+    return true;
+}
+
+int SocketLayer::PollReady(int Nfds, uint32_t Read, uint32_t Write, uint32_t Except, uint32_t All,
+                           const uint64_t* Generations, uint32_t& ReadOut, uint32_t& WriteOut, uint32_t& ExceptOut,
+                           int& OutHostRc) {
+    fd_set ReadSet;
+    fd_set WriteSet;
+    fd_set ExceptSet;
+    FD_ZERO(&ReadSet);
+    FD_ZERO(&WriteSet);
+    FD_ZERO(&ExceptSet);
+
+    int Rc = 0;
+    int MaxHost = -1;
+    if (!FillFdSets(Nfds, Read, Write, Except, All, Generations, ReadOut, ReadSet, WriteSet, ExceptSet, Rc, MaxHost))
+        return -1;
+
+    if (All) {
+        timeval Zero{};
+        const int HostRc = ::select(MaxHost + 1, Read ? &ReadSet : nullptr, Write ? &WriteSet : nullptr,
+                                    Except ? &ExceptSet : nullptr, &Zero);
+        if (0 > HostRc) {
+            OutHostRc = HostRc;
+            return -2;
+        }
+        if (HostRc > 0)
+            Rc += CollectHostReady(Nfds, Read, Write, Except, All, ReadOut, WriteOut, ExceptOut, ReadSet, WriteSet,
+                                   ExceptSet);
+    }
+    return Rc;
+}
+
+bool SocketLayer::InboxChanged(int Nfds, uint32_t Read, uint32_t All, const uint64_t* Generations) {
+    for (int I = 0; Nfds > I; ++I) {
+        if (!(All & (1u << I))) continue;
+        const Slot* Entry = FindLocked(static_cast<uint32_t>(I));
+        if (!Entry || Entry->Generation != Generations[I]) return true;
+        if ((Read & (1u << I)) && !Entry->Inbox.empty()) return true;
+    }
+    return false;
+}
+
 int SocketLayer::Select(int Nfds, uint32_t& ReadBits, uint32_t& WriteBits, uint32_t& ExceptBits, int64_t TimeoutUs,
                         uint32_t& OutGuestErr) {
-    if (Nfds < 0 || Nfds > SlotCount) return Fail(SocketErr::Invalid, OutGuestErr);
+    if (0 > Nfds || Nfds > SlotCount) return Fail(SocketErr::Invalid, OutGuestErr);
 
     const uint32_t Mask = Nfds == SlotCount ? ~0u : ((1u << Nfds) - 1u);
     const uint32_t Read = ReadBits & Mask;
@@ -92,95 +206,28 @@ int SocketLayer::Select(int Nfds, uint32_t& ReadBits, uint32_t& WriteBits, uint3
     const uint32_t Except = ExceptBits & Mask;
     const uint32_t All = Read | Write | Except;
 
-    std::array<uint64_t, SlotCount> Generations{};
+    uint64_t Generations[SlotCount]{};
     std::unique_lock Lock(Mutex);
-    for (int I = 0; I < Nfds; ++I) {
-        if (!(All & (1u << I))) continue;
-
-        const Slot* Entry = FindLocked(static_cast<uint32_t>(I));
-        if (!Entry) return Fail(SocketErr::BadFd, OutGuestErr);
-        Generations[I] = Entry->Generation;
-    }
+    if (!SnapshotGenerations(Nfds, All, Generations)) return Fail(SocketErr::BadFd, OutGuestErr);
 
     const auto Started = std::chrono::steady_clock::now();
     while (true) {
-        fd_set ReadSet;
-        fd_set WriteSet;
-        fd_set ExceptSet;
-        FD_ZERO(&ReadSet);
-        FD_ZERO(&WriteSet);
-        FD_ZERO(&ExceptSet);
-
-        uint32_t ReadOut = 0;
-        uint32_t WriteOut = 0;
-        uint32_t ExceptOut = 0;
-        int Rc = 0;
-        int MaxHost = -1;
-
-        for (int I = 0; I < Nfds; ++I) {
-            if (!(All & (1u << I))) continue;
-
-            const Slot* Entry = FindLocked(static_cast<uint32_t>(I));
-            if (!Entry || Entry->Generation != Generations[I]) return Fail(SocketErr::BadFd, OutGuestErr);
-            if ((Read & (1u << I)) && !Entry->Inbox.empty()) {
-                ReadOut |= 1u << I;
-                ++Rc;
-            }
-#if !defined(_WIN32)
-            if (Entry->Handle >= FD_SETSIZE) return Fail(SocketErr::BadFd, OutGuestErr);
-            MaxHost = std::max(MaxHost, static_cast<int>(Entry->Handle));
-#endif
-            if (Read & (1u << I)) FD_SET(Entry->Handle, &ReadSet);
-            if (Write & (1u << I)) FD_SET(Entry->Handle, &WriteSet);
-            if (Except & (1u << I)) FD_SET(Entry->Handle, &ExceptSet);
-        }
-
-        if (All) {
-            timeval Zero{};
-            const int HostRc = ::select(MaxHost + 1, Read ? &ReadSet : nullptr, Write ? &WriteSet : nullptr,
-                                        Except ? &ExceptSet : nullptr, &Zero);
-            if (HostRc < 0) return Finish(HostRc, OutGuestErr);
-            if (HostRc > 0) {
-                for (int I = 0; I < Nfds; ++I) {
-                    if (!(All & (1u << I))) continue;
-
-                    const HostSocket Handle = Slots[I].Handle;
-                    if (FD_ISSET(Handle, &ReadSet) && !(ReadOut & (1u << I))) {
-                        ReadOut |= 1u << I;
-                        ++Rc;
-                    }
-                    if (FD_ISSET(Handle, &WriteSet)) {
-                        WriteOut |= 1u << I;
-                        ++Rc;
-                    }
-                    if (FD_ISSET(Handle, &ExceptSet)) {
-                        ExceptOut |= 1u << I;
-                        ++Rc;
-                    }
-                }
-            }
-        }
-
+        uint32_t ReadOut = 0, WriteOut = 0, ExceptOut = 0;
+        int HostRc = 0;
+        const int Rc = PollReady(Nfds, Read, Write, Except, All, Generations, ReadOut, WriteOut, ExceptOut, HostRc);
+        if (Rc == -2) return Finish(HostRc, OutGuestErr);
+        if (0 > Rc) return Fail(SocketErr::BadFd, OutGuestErr);
         const auto Elapsed =
             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Started).count();
         const bool Expired = TimeoutUs >= 0 && Elapsed >= TimeoutUs;
-
-        if (Rc > 0 || Expired || (!All && TimeoutUs < 0)) {
+        if (Rc > 0 || Expired || (!All && 0 > TimeoutUs)) {
             ReadBits = ReadOut;
             WriteBits = WriteOut;
             ExceptBits = ExceptOut;
             return Finish(Rc, OutGuestErr);
         }
-
-        InboxCv.wait_for(Lock, std::chrono::milliseconds(1), [&] {
-            for (int I = 0; I < Nfds; ++I) {
-                if (!(All & (1u << I))) continue;
-                const Slot* Entry = FindLocked(static_cast<uint32_t>(I));
-                if (!Entry || Entry->Generation != Generations[I]) return true;
-                if ((Read & (1u << I)) && !Entry->Inbox.empty()) return true;
-            }
-            return false;
-        });
+        InboxCv.wait_for(Lock, std::chrono::milliseconds(1),
+                         [&] { return InboxChanged(Nfds, Read, All, Generations); });
     }
 }
 

@@ -141,15 +141,15 @@ std::vector<uint8_t> PrudpAuthClient::BuildPacket(const Frame& Pkt, std::span<co
     return Out;
 }
 
-bool PrudpAuthClient::VerifyAndDecode(std::span<const uint8_t> Raw, std::span<const uint8_t> ExpectedSig,
-                                      Frame& Out) const {
+bool PrudpAuthClient::ParsePrudpHeader(std::span<const uint8_t> Raw, Frame& Out, size_t& OutOptSize,
+                                       size_t& OutPaySize) const {
     if (Raw.size() < PrudpCodecDetail::HeadSize || Raw[0] != PrudpCodecDetail::Magic0 ||
         Raw[1] != PrudpCodecDetail::Magic1 || Raw[2] != 1u) {
         return false;
     }
-    const size_t OptSize = Raw[3];
-    const size_t PaySize = Utils::ReadLe16(Raw.data() + 4u);
-    if (Raw.size() < PrudpCodecDetail::HeadSize + OptSize + PaySize) return false;
+    OutOptSize = Raw[3];
+    OutPaySize = Utils::ReadLe16(Raw.data() + 4u);
+    if (Raw.size() < PrudpCodecDetail::HeadSize + OutOptSize + OutPaySize) return false;
 
     const uint16_t Kind = Utils::ReadLe16(Raw.data() + 8u);
     Out = {};
@@ -162,9 +162,26 @@ bool PrudpAuthClient::VerifyAndDecode(std::span<const uint8_t> Raw, std::span<co
     Out.Session = Raw[10];
     Out.Sub = Raw[11];
     Out.Seq = Utils::ReadLe16(Raw.data() + 12u);
+    return true;
+}
 
-    const auto Opts = Raw.subspan(PrudpCodecDetail::HeadSize, OptSize);
-    const auto Payload = Raw.subspan(PrudpCodecDetail::HeadSize + OptSize, PaySize);
+void PrudpAuthClient::ApplyPrudpOption(uint8_t Id, std::span<const uint8_t> Body, Frame& Out) const {
+    if (Id == PrudpCodecDetail::OptSupport && Body.size() == 4u) {
+        const uint32_t Support = Utils::ReadLe32(Body.data());
+        Out.Minor = static_cast<uint8_t>(Support & 0xFFu);
+        Out.Funcs = Support >> 8;
+    } else if (Id == PrudpCodecDetail::OptConnSig && Body.size() == 16u) {
+        std::memcpy(Out.ConnSig.data(), Body.data(), 16u);
+    } else if (Id == PrudpCodecDetail::OptFragId && Body.size() == 1u) {
+        Out.Frag = Body[0];
+    } else if (Id == PrudpCodecDetail::OptUnrelSeq && Body.size() == 2u) {
+        Out.Unrel = Utils::ReadLe16(Body.data());
+    } else if (Id == PrudpCodecDetail::OptMaxStream && Body.size() == 1u) {
+        Out.MaxSub = Body[0];
+    }
+}
+
+bool PrudpAuthClient::ParsePrudpOptions(std::span<const uint8_t> Opts, Frame& Out) const {
     size_t Pos = 0;
     while (Pos < Opts.size()) {
         if (Pos + 2u > Opts.size()) return false;
@@ -172,22 +189,20 @@ bool PrudpAuthClient::VerifyAndDecode(std::span<const uint8_t> Raw, std::span<co
         const size_t Len = Opts[Pos + 1u];
         Pos += 2u;
         if (Pos + Len > Opts.size()) return false;
-        const auto Body = Opts.subspan(Pos, Len);
+        ApplyPrudpOption(Id, Opts.subspan(Pos, Len), Out);
         Pos += Len;
-        if (Id == PrudpCodecDetail::OptSupport && Len == 4u) {
-            const uint32_t Support = Utils::ReadLe32(Body.data());
-            Out.Minor = static_cast<uint8_t>(Support & 0xFFu);
-            Out.Funcs = Support >> 8;
-        } else if (Id == PrudpCodecDetail::OptConnSig && Len == 16u) {
-            std::memcpy(Out.ConnSig.data(), Body.data(), 16u);
-        } else if (Id == PrudpCodecDetail::OptFragId && Len == 1u) {
-            Out.Frag = Body[0];
-        } else if (Id == PrudpCodecDetail::OptUnrelSeq && Len == 2u) {
-            Out.Unrel = Utils::ReadLe16(Body.data());
-        } else if (Id == PrudpCodecDetail::OptMaxStream && Len == 1u) {
-            Out.MaxSub = Body[0];
-        }
     }
+    return true;
+}
+
+bool PrudpAuthClient::VerifyAndDecode(std::span<const uint8_t> Raw, std::span<const uint8_t> ExpectedSig,
+                                      Frame& Out) const {
+    size_t OptSize = 0, PaySize = 0;
+    if (!ParsePrudpHeader(Raw, Out, OptSize, PaySize)) return false;
+
+    const auto Opts = Raw.subspan(PrudpCodecDetail::HeadSize, OptSize);
+    const auto Payload = Raw.subspan(PrudpCodecDetail::HeadSize + OptSize, PaySize);
+    if (!ParsePrudpOptions(Opts, Out)) return false;
 
     std::vector<uint8_t> SignInput;
     SignInput.reserve(8u + AccessSum.size() + ExpectedSig.size() + Opts.size() + Payload.size());

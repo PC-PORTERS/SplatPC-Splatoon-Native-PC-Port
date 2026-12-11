@@ -11,6 +11,20 @@ constexpr size_t MaxDatagram = 2048u;
 constexpr auto RegisterRetryInterval = std::chrono::milliseconds(500);
 constexpr auto KeepaliveInterval = std::chrono::seconds(25);
 
+bool PollReadable(HostSocket Handle) {
+    fd_set ReadSet;
+    FD_ZERO(&ReadSet);
+    FD_SET(Handle, &ReadSet);
+    timeval Wait{};
+    Wait.tv_usec = 50000;
+#if defined(_WIN32)
+    const int Ready = ::select(0, &ReadSet, nullptr, nullptr, &Wait);
+#else
+    const int Ready = ::select(static_cast<int>(Handle) + 1, &ReadSet, nullptr, nullptr, &Wait);
+#endif
+    return Ready > 0;
+}
+
 } // namespace RouterDetail
 
 RouterClient::~RouterClient() {
@@ -112,69 +126,62 @@ bool RouterClient::SendRaw(const uint8_t* Data, size_t Length) {
     return Sent == static_cast<int>(Length);
 }
 
+void RouterClient::DrainDatagrams(HostSocket Handle, uint8_t* Buffer, size_t Capacity) {
+    while (!StopRequested.load(std::memory_order_acquire)) {
+        sockaddr_in Src{};
+#if defined(_WIN32)
+        int Size = int(sizeof(Src));
+#else
+        socklen_t Size = socklen_t(sizeof(Src));
+#endif
+        const int Received =
+            static_cast<int>(::recvfrom(Handle, reinterpret_cast<char*>(Buffer), static_cast<int>(Capacity), 0,
+                                        reinterpret_cast<sockaddr*>(&Src), &Size));
+        if (Received <= 0) break;
+
+        if (ntohl(Src.sin_addr.s_addr) != ServerAddress || ntohs(Src.sin_port) != RouterPort) continue;
+
+        DecodedRouterPacket Packet{};
+        if (!DecodeRouterPacket(Buffer, static_cast<size_t>(Received), Packet)) continue;
+
+        if (Packet.Type == RouterTypeAck && Packet.FirstId == LocalPid) {
+            const bool First = !Registered.exchange(true, std::memory_order_acq_rel);
+            if (First) {
+                Utils::TraceLog(Utils::LogLevel::Info, "online", "UDP router registered (pid %08x)", LocalPid);
+                AckCv.notify_all();
+            }
+        } else if (Packet.Type == RouterTypeRelayPeer && Packet.SecondId == LocalPid && Packet.FirstId != 0u &&
+                   OnPacket) {
+            OnPacket(VirtualEndpointForPid(Packet.FirstId), Packet.Payload, Packet.PayloadSize);
+        }
+    }
+}
+
+void RouterClient::SendRegistrationOrPing(std::chrono::steady_clock::time_point& LastSent) {
+    const auto Now = std::chrono::steady_clock::now();
+    if (!Registered.load(std::memory_order_acquire)) {
+        if (Now - LastSent >= RouterDetail::RegisterRetryInterval) {
+            const auto Reg = EncodeRouterControl(RouterTypeRegister, LocalPid);
+            SendRaw(Reg.data(), Reg.size());
+            LastSent = Now;
+        }
+    } else if (Now - LastSent >= RouterDetail::KeepaliveInterval) {
+        const auto Ping = EncodeRouterControl(RouterTypePing, LocalPid);
+        SendRaw(Ping.data(), Ping.size());
+        LastSent = Now;
+    }
+}
+
 void RouterClient::ReceiveLoop() {
     auto LastSent = std::chrono::steady_clock::now();
     std::array<uint8_t, RouterDetail::MaxDatagram> Buffer{};
-
     while (!StopRequested.load(std::memory_order_acquire)) {
         const HostSocket Handle = Socket;
         if (Handle == InvalidHostSocket) break;
-
-        fd_set ReadSet;
-        FD_ZERO(&ReadSet);
-        FD_SET(Handle, &ReadSet);
-        timeval Wait{};
-        Wait.tv_usec = 50000;
-#if defined(_WIN32)
-        const int Ready = ::select(0, &ReadSet, nullptr, nullptr, &Wait);
-#else
-        const int Ready = ::select(static_cast<int>(Handle) + 1, &ReadSet, nullptr, nullptr, &Wait);
-#endif
+        const bool Ready = RouterDetail::PollReadable(Handle);
         if (StopRequested.load(std::memory_order_acquire)) break;
-
-        if (Ready > 0 && FD_ISSET(Handle, &ReadSet)) {
-            while (!StopRequested.load(std::memory_order_acquire)) {
-                sockaddr_in Src{};
-#if defined(_WIN32)
-                int Size = sizeof(Src);
-#else
-                socklen_t Size = sizeof(Src);
-#endif
-                const int Received = static_cast<int>(::recvfrom(Handle, reinterpret_cast<char*>(Buffer.data()),
-                                                                 static_cast<int>(Buffer.size()), 0,
-                                                                 reinterpret_cast<sockaddr*>(&Src), &Size));
-                if (Received <= 0) break;
-
-                if (ntohl(Src.sin_addr.s_addr) != ServerAddress || ntohs(Src.sin_port) != RouterPort) continue;
-
-                DecodedRouterPacket Packet{};
-                if (!DecodeRouterPacket(Buffer.data(), static_cast<size_t>(Received), Packet)) continue;
-
-                if (Packet.Type == RouterTypeAck && Packet.FirstId == LocalPid) {
-                    const bool First = !Registered.exchange(true, std::memory_order_acq_rel);
-                    if (First) {
-                        Utils::TraceLog(Utils::LogLevel::Info, "online", "UDP router registered (pid %08x)", LocalPid);
-                        AckCv.notify_all();
-                    }
-                } else if (Packet.Type == RouterTypeRelayPeer && Packet.SecondId == LocalPid && Packet.FirstId != 0u &&
-                           OnPacket) {
-                    OnPacket(VirtualEndpointForPid(Packet.FirstId), Packet.Payload, Packet.PayloadSize);
-                }
-            }
-        }
-
-        const auto Now = std::chrono::steady_clock::now();
-        if (!Registered.load(std::memory_order_acquire)) {
-            if (Now - LastSent >= RouterDetail::RegisterRetryInterval) {
-                const auto Reg = EncodeRouterControl(RouterTypeRegister, LocalPid);
-                SendRaw(Reg.data(), Reg.size());
-                LastSent = Now;
-            }
-        } else if (Now - LastSent >= RouterDetail::KeepaliveInterval) {
-            const auto Ping = EncodeRouterControl(RouterTypePing, LocalPid);
-            SendRaw(Ping.data(), Ping.size());
-            LastSent = Now;
-        }
+        if (Ready) DrainDatagrams(Handle, Buffer.data(), Buffer.size());
+        SendRegistrationOrPing(LastSent);
     }
 }
 
