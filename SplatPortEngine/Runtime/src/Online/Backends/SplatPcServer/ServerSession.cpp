@@ -2,13 +2,21 @@
 #include "Online/Backends/SplatPcServer/LoginFlow.hpp"
 #include "Utils.hpp"
 
+#include <algorithm>
+#include <optional>
+
 namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer {
 
 namespace SessionDetail {
 
 constexpr int AuthTimeoutMs = 6000;
 constexpr auto RouterAckTimeout = std::chrono::seconds(5);
-constexpr auto RetryInterval = std::chrono::seconds(30);
+constexpr auto RetryDelayMin = std::chrono::seconds(1);
+constexpr auto RetryDelayMax = std::chrono::seconds(10);
+constexpr auto WatchdogPoll = std::chrono::seconds(2);
+// The router re-registers itself after ~30s of silence; only restart the whole
+// session if it stays unregistered well past that self-recovery window.
+constexpr auto RouterLostFor = std::chrono::seconds(45);
 
 } // namespace SessionDetail
 
@@ -109,35 +117,57 @@ void ServerSession::DetachRouter() {
 }
 
 void ServerSession::Run() {
+    auto RetryDelay = SessionDetail::RetryDelayMin;
     while (!StopRequested) {
-        SetState(Phase::Connecting, "Signing in to server...");
-        SignInResult Result;
-        {
-            auto Transport = MakePrudpAuthTransport(ServerAddrHost, ServerPortHost, SessionDetail::AuthTimeoutMs);
-            Result = SignIn(*Transport, Config, Id, GameDir);
+        while (!StopRequested) {
+            SetState(Phase::Connecting, "Signing in to server...");
+            SignInResult Result;
+            {
+                auto Transport = MakePrudpAuthTransport(ServerAddrHost, ServerPortHost, SessionDetail::AuthTimeoutMs);
+                Result = SignIn(*Transport, Config, Id, GameDir);
+            }
+
+            if (Result.Ok) {
+                SetState(Phase::Connecting, "Connecting to UDP router...");
+                std::string RouterErr;
+                if (StartAndWaitRouter(ServerPortHost, RouterErr)) break;
+                Result.Ok = false;
+                Result.Error = std::move(RouterErr);
+            }
+
+            Utils::TraceLog(Utils::LogLevel::Warning, "online", "sign-in failed: %s", Result.Error.c_str());
+            SetState(Phase::Failed, Result.Error);
+            if (WaitOrStop(RetryDelay)) return;
+            RetryDelay = std::min(RetryDelay * 2, SessionDetail::RetryDelayMax);
         }
 
-        if (Result.Ok) {
-            SetState(Phase::Connecting, "Connecting to UDP router...");
-            std::string RouterErr;
-            if (StartAndWaitRouter(ServerPortHost, RouterErr)) break;
-            Result.Ok = false;
-            Result.Error = std::move(RouterErr);
-        }
+        if (StopRequested) return;
+        RetryDelay = SessionDetail::RetryDelayMin;
 
-        Utils::TraceLog(Utils::LogLevel::Warning, "online", "sign-in failed: %s", Result.Error.c_str());
-        SetState(Phase::Failed, Result.Error);
-        if (WaitOrStop(SessionDetail::RetryInterval)) return;
+        SetState(Phase::SignedIn, "Signed in as " + Config.Pseudo + " (routed).");
+        Utils::TraceLog(Utils::LogLevel::Info, "online", "signed in as %s (pid %08x, port %u)", Config.Pseudo.c_str(),
+                        Id.Pid, unsigned(ServerPortHost));
+
+        std::optional<std::chrono::steady_clock::time_point> UnregisteredSince;
+        while (!WaitOrStop(SessionDetail::WatchdogPoll)) {
+            Net::RouterClient* ActiveRouter = nullptr;
+            {
+                std::lock_guard Lock(Mutex);
+                ActiveRouter = Router;
+            }
+            if (ActiveRouter && ActiveRouter->IsRegistered()) {
+                UnregisteredSince.reset();
+                continue;
+            }
+            const auto Now = std::chrono::steady_clock::now();
+            if (!UnregisteredSince) UnregisteredSince = Now;
+            if (Now - *UnregisteredSince >= SessionDetail::RouterLostFor) break;
+        }
+        if (StopRequested) return;
+
+        Utils::TraceLog(Utils::LogLevel::Warning, "online", "UDP router lost, reconnecting...");
+        DetachRouter();
     }
-
-    if (StopRequested) return;
-
-    SetState(Phase::SignedIn, "Signed in as " + Config.Pseudo + " (routed).");
-    Utils::TraceLog(Utils::LogLevel::Info, "online", "signed in as %s (pid %08x, port %u)", Config.Pseudo.c_str(),
-                    Id.Pid, unsigned(ServerPortHost));
-
-    while (!WaitOrStop(std::chrono::hours(24))) {}
-    DetachRouter();
 }
 
 } // namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer

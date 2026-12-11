@@ -55,6 +55,8 @@ public:
 
     uint16_t Port() const { return BoundPort; }
     bool SawRelay() const { return Relayed.load(); }
+    int Registers() const { return RegisterCount.load(); }
+    void SetAnswerPing(bool Answer) { AnswerPing.store(Answer); }
 
 private:
     void Run() {
@@ -77,8 +79,14 @@ private:
             if (!Net::DecodeRouterPacket(Buf, static_cast<size_t>(N), Pkt)) continue;
 
             if (Pkt.Type == Net::RouterTypeRegister) {
+                RegisterCount.fetch_add(1);
                 const auto Ack = Net::EncodeRouterControl(Net::RouterTypeAck, Pkt.FirstId);
                 ::sendto(Sock, reinterpret_cast<const char*>(Ack.data()), static_cast<int>(Ack.size()), 0,
+                         reinterpret_cast<sockaddr*>(&Src), Len);
+            } else if (Pkt.Type == Net::RouterTypePing) {
+                if (!AnswerPing.load()) continue;
+                const auto Pong = Net::EncodeRouterControl(Net::RouterTypePing, Pkt.FirstId);
+                ::sendto(Sock, reinterpret_cast<const char*>(Pong.data()), static_cast<int>(Pong.size()), 0,
                          reinterpret_cast<sockaddr*>(&Src), Len);
             } else if (Pkt.Type == Net::RouterTypeRelayPeer && Pkt.SecondId == PeerPid) {
                 Relayed.store(true);
@@ -95,6 +103,8 @@ private:
     uint16_t BoundPort{0};
     std::atomic<bool> Stop{false};
     std::atomic<bool> Relayed{false};
+    std::atomic<bool> AnswerPing{true};
+    std::atomic<int> RegisterCount{0};
     std::thread Worker;
 };
 
@@ -212,6 +222,31 @@ TEST_CASE("SplatPcServer SocketLayer blocks direct P2P and tunnels peer + NNCS t
     REQUIRE(ReportedIp == LocalVirtual.AddressHost);
 
     Sockets.SetRouter(nullptr);
+    Router.Stop();
+}
+
+TEST_CASE("SplatPcServer RouterClient re-registers when the router stops answering pings", "[online][splatpc-server]") {
+    using namespace RouterTestsDetail::Net;
+
+    RouterTestsDetail::MockSprtServer Mock(0x5EEA2492u);
+    RouterClient Router(std::chrono::milliseconds(200));
+    std::string Err;
+    REQUIRE(Router.Start(
+        0x5EEA2491u, LoopbackAddress, Mock.Port(),
+        [](const Runtime::Online::Backends::SocketEndpoint&, const uint8_t*, size_t) {}, Err));
+    REQUIRE(Router.WaitRegistered(std::chrono::seconds(2), Err));
+    const int RegistersBefore = Mock.Registers();
+    REQUIRE(RegistersBefore >= 1);
+
+    // Router lost our peer entry (e.g. it restarted): it ignores pings but would
+    // accept a fresh registration. The client must notice and re-register on its own.
+    Mock.SetAnswerPing(false);
+    const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < Deadline && Mock.Registers() <= RegistersBefore)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    REQUIRE(Mock.Registers() > RegistersBefore);
+    REQUIRE(Router.WaitRegistered(std::chrono::seconds(2), Err));
+
     Router.Stop();
 }
 

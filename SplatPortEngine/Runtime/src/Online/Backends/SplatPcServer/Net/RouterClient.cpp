@@ -9,7 +9,6 @@ namespace RouterDetail {
 
 constexpr size_t MaxDatagram = 2048u;
 constexpr auto RegisterRetryInterval = std::chrono::milliseconds(500);
-constexpr auto KeepaliveInterval = std::chrono::seconds(25);
 
 bool PollReadable(HostSocket Handle) {
     fd_set ReadSet;
@@ -26,6 +25,8 @@ bool PollReadable(HostSocket Handle) {
 }
 
 } // namespace RouterDetail
+
+RouterClient::RouterClient(std::chrono::milliseconds Interval) : PingInterval(Interval) {}
 
 RouterClient::~RouterClient() {
     Stop();
@@ -72,6 +73,7 @@ bool RouterClient::Start(uint32_t Pid, uint32_t ServerAddr, uint16_t Port, Packe
     Socket = Handle;
     StopRequested.store(false, std::memory_order_release);
     Registered.store(false, std::memory_order_release);
+    LastReply = std::chrono::steady_clock::now();
 
     const std::vector<uint8_t> Reg = EncodeRouterControl(RouterTypeRegister, LocalPid);
     SendRaw(Reg.data(), Reg.size());
@@ -145,11 +147,14 @@ void RouterClient::DrainDatagrams(HostSocket Handle, uint8_t* Buffer, size_t Cap
         if (!DecodeRouterPacket(Buffer, static_cast<size_t>(Received), Packet)) continue;
 
         if (Packet.Type == RouterTypeAck && Packet.FirstId == LocalPid) {
+            LastReply = std::chrono::steady_clock::now();
             const bool First = !Registered.exchange(true, std::memory_order_acq_rel);
             if (First) {
                 Utils::TraceLog(Utils::LogLevel::Info, "online", "UDP router registered (pid %08x)", LocalPid);
                 AckCv.notify_all();
             }
+        } else if (Packet.Type == RouterTypePing && Packet.FirstId == LocalPid) {
+            LastReply = std::chrono::steady_clock::now();
         } else if (Packet.Type == RouterTypeRelayPeer && Packet.SecondId == LocalPid && Packet.FirstId != 0u &&
                    OnPacket) {
             OnPacket(VirtualEndpointForPid(Packet.FirstId), Packet.Payload, Packet.PayloadSize);
@@ -159,13 +164,20 @@ void RouterClient::DrainDatagrams(HostSocket Handle, uint8_t* Buffer, size_t Cap
 
 void RouterClient::SendRegistrationOrPing(std::chrono::steady_clock::time_point& LastSent) {
     const auto Now = std::chrono::steady_clock::now();
+    // Three unanswered pings means the router lost us (restart, NAT remap): drop the
+    // registration so the retry loop below re-registers instead of pinging into the void.
+    if (Registered.load(std::memory_order_acquire) && Now - LastReply >= PingInterval * 3) {
+        Registered.store(false, std::memory_order_release);
+        Utils::TraceLog(Utils::LogLevel::Warning, "online", "UDP router unresponsive, re-registering (pid %08x)",
+                        LocalPid);
+    }
     if (!Registered.load(std::memory_order_acquire)) {
         if (Now - LastSent >= RouterDetail::RegisterRetryInterval) {
             const auto Reg = EncodeRouterControl(RouterTypeRegister, LocalPid);
             SendRaw(Reg.data(), Reg.size());
             LastSent = Now;
         }
-    } else if (Now - LastSent >= RouterDetail::KeepaliveInterval) {
+    } else if (Now - LastSent >= PingInterval) {
         const auto Ping = EncodeRouterControl(RouterTypePing, LocalPid);
         SendRaw(Ping.data(), Ping.size());
         LastSent = Now;

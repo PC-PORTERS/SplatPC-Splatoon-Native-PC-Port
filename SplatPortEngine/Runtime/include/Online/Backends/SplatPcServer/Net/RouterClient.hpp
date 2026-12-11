@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -54,7 +55,7 @@ class RouterClient {
 public:
     using PacketCallback = std::function<void(const SocketEndpoint& Src, const uint8_t* Data, size_t Size)>;
 
-    RouterClient() = default;
+    explicit RouterClient(std::chrono::milliseconds PingInterval = std::chrono::seconds(10));
     ~RouterClient();
 
     RouterClient(const RouterClient&) = delete;
@@ -86,6 +87,9 @@ private:
     std::condition_variable AckCv;
     std::atomic<bool> StopRequested{false};
     std::atomic<bool> Registered{false};
+    const std::chrono::milliseconds PingInterval;
+    // Written only by the receive thread (and by Start before it spawns).
+    std::chrono::steady_clock::time_point LastReply{};
     std::thread Worker;
 };
 
