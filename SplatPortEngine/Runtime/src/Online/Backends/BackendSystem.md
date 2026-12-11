@@ -2,7 +2,10 @@
 
 Each online/offline backend is self-contained inside its own dedicated folder and owns its complete implementation (session/auth, config/UI, and packet/socket routing).
 
-Currently, **only the `Offline` backend is registered**, which disables all online services and network communication.
+Currently registered built-in backends:
+
+- `offline`: disables all online services and network communication.
+- `splatpc-server`: connects to a [SplatPc-Server](https://github.com/lgicbd/SplatPc-Server) instance using its mandatory `SPRT` UDP router (no direct P2P), NEX sign-in, matchmaking, virtual NAT check, BOSS schedules, and HTTP friends/presence.
 
 ### Selection & Configuration
 

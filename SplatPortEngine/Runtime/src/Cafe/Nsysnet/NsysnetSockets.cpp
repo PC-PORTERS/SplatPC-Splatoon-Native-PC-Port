@@ -1,6 +1,8 @@
 #include "Addresses/StubsAddrs.hpp"
 #include "Cafe/Nsysnet/NsysnetDetail.hpp"
+#include "Core/Dispatch.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "GameRevision.hpp"
 #include "Online/OnlineManager.hpp"
 #include "Utils.hpp"
 
@@ -167,6 +169,37 @@ void RegisterSockets(CPUState* Cpu) {
 #endif
 #ifdef ADDR_getsockname
     SPLAT_NET_REG(Cpu, ADDR_getsockname, "getsockname", SocketGetSockName);
+#endif
+}
+
+#if SPLATPORT_GAME_REVISION == 288
+static HostFunc OriginalPrudpBind = nullptr;
+
+// Override the port reported by PRUDPSocket::Bind with the router's virtual endpoint port
+// while leaving the host OS socket bound to its collision-free ephemeral port.
+static void PrudpBindHook(CPUState* Cpu) {
+    const uint32_t PortPtr = Arg(Cpu, 1);
+    if (OriginalPrudpBind) OriginalPrudpBind(Cpu);
+    if (Ret(Cpu) == 0u || !PortPtr || !GuestBuffer(Cpu, PortPtr, 2u)) return;
+
+    const auto& Backend = Online::OnlineManager::ActiveBackend();
+    const uint16_t VirtualPort = Backend.IsOnline() ? Backend.VirtualLocalPort() : 0u;
+    if (VirtualPort != 0u) {
+        Write16(Cpu->mem, PortPtr, VirtualPort);
+    }
+}
+#endif
+
+void InstallSocketVirtualPortHook(CPUState* Cpu) {
+#if SPLATPORT_GAME_REVISION == 288
+    constexpr uint32_t PrudpBindAddr = 0x02B62348u;
+    const uint32_t Index = PrudpBindAddr >> 2;
+    if (!Cpu || !Cpu->dispatch_table || Index >= Cpu->dispatch_size) return;
+
+    OriginalPrudpBind = Cpu->dispatch_table[Index];
+    if (OriginalPrudpBind) RegisterFunc(Cpu, PrudpBindAddr, &PrudpBindHook);
+#else
+    (void)Cpu;
 #endif
 }
 

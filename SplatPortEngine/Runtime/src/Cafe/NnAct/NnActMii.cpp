@@ -59,13 +59,9 @@ FflStoreData ActDefaultMii(std::u16string_view Name) {
 
     // Halfwords are stored little-endian after byte-swapping the authored big-endian words.
     FflStoreData Mii{};
-    auto PutLe16 = [&](size_t Offset, uint16_t Value) {
-        Mii[Offset] = static_cast<uint8_t>(Value);
-        Mii[Offset + 1] = static_cast<uint8_t>(Value >> 8);
-    };
-    for (size_t Offset = 0; Offset < Mii.size(); Offset += 2) PutLe16(Offset, 1u);
-    PutLe16(0x02u, 1u | (1u << 12));
-    PutLe16(0x3Au, 1u | (3u << 9));
+    for (size_t Offset = 0; Offset < Mii.size(); Offset += 2) Utils::WriteLe16(Mii.data() + Offset, 1u);
+    Utils::WriteLe16(Mii.data() + 0x02u, 1u | (1u << 12));
+    Utils::WriteLe16(Mii.data() + 0x3Au, 1u | (3u << 9));
 
     // Big-endian 0x00033334 halfword-swapped at +0x08..+0x0B.
     Mii[0x08] = 0x03u;
@@ -74,14 +70,11 @@ FflStoreData ActDefaultMii(std::u16string_view Name) {
     Mii[0x0B] = 0x33u;
 
     for (size_t I = 0; I < ActMiiNameMax; ++I) {
-        PutLe16(0x1Au + I * 2u, I < Name.size() ? static_cast<uint16_t>(Name[I]) : 0u);
+        Utils::WriteLe16(Mii.data() + 0x1Au + I * 2u, I < Name.size() ? static_cast<uint16_t>(Name[I]) : 0u);
     }
 
     for (uint32_t Counter = 0;; ++Counter) {
-        Mii[4] = static_cast<uint8_t>(Counter >> 24);
-        Mii[5] = static_cast<uint8_t>(Counter >> 16);
-        Mii[6] = static_cast<uint8_t>(Counter >> 8);
-        Mii[7] = static_cast<uint8_t>(Counter);
+        Utils::WriteBe32(Mii.data() + 4u, Counter);
         if (FflCrc16(Mii.data(), Mii.size()) == 0u) return Mii;
         if (Counter == UINT32_MAX) throw std::runtime_error("No CRC-valid default Mii exists");
     }

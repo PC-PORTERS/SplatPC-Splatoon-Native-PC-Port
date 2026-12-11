@@ -100,6 +100,7 @@ public:
     virtual std::optional<uint32_t> ResolveHost(const std::string& Name) const = 0;
     virtual uint32_t AssignedAddress() const = 0;
     virtual uint32_t AssignedSubnet() const = 0;
+    virtual uint16_t VirtualLocalPort() const { return 0u; }
 
 protected:
     OnlineBackend() = default;

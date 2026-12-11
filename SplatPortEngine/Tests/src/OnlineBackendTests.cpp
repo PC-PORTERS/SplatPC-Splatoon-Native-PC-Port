@@ -38,15 +38,17 @@ struct ScopedOnlineReset {
 
 } // namespace OfflineBackendTestsDetail
 
-TEST_CASE("OnlineBackendRegistry registers Offline only by default and prevents duplicates", "[online][registry]") {
+TEST_CASE("OnlineBackendRegistry registers built-in backends and prevents duplicates", "[online][registry]") {
     OfflineBackendTestsDetail::ScopedOnlineReset Guard("splatport_online_registry_test");
     auto& Registry = Runtime::Online::OnlineBackendRegistry::Instance();
 
     Registry.EnsureBuiltInsRegistered();
     const auto List = Registry.List();
-    REQUIRE(List.size() == 1u);
+    REQUIRE(List.size() == 2u);
     REQUIRE(List[0].Id == "offline");
     REQUIRE(List[0].DisplayName == "Offline");
+    REQUIRE(List[1].Id == "splatpc-server");
+    REQUIRE(List[1].DisplayName == "SplatPC Server");
 
     REQUIRE_FALSE(Registry.Register(
         {"", "Bad", "Empty"}, []() -> std::unique_ptr<Runtime::Online::Backends::OnlineBackend> { return nullptr; }));

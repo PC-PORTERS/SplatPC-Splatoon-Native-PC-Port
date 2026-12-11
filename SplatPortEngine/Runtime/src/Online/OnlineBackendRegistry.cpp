@@ -1,5 +1,6 @@
 #include "Online/OnlineBackendRegistry.hpp"
 #include "Online/Backends/Offline/OfflineBackend.hpp"
+#include "Online/Backends/SplatPcServer/SplatPcServerBackend.hpp"
 
 #include <algorithm>
 
@@ -16,6 +17,7 @@ void OnlineBackendRegistry::EnsureBuiltInsRegistered() {
     BuiltInsRegistered = true;
 
     RegisterLocked<Backends::Offline::OfflineBackend>();
+    RegisterLocked<Backends::SplatPcServer::SplatPcServerBackend>();
 }
 
 bool OnlineBackendRegistry::RegisterLocked(const Backends::BackendDescriptor& Descriptor,

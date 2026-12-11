@@ -1,12 +1,10 @@
 #include "Gx2/ShaderProgram.hpp"
+#include "Utils/Binary.hpp"
 
 namespace SplatPortEngine::Renderer::Gx2 {
 
 ShaderProgramInfo ReadShaderProgramInfo(std::span<const uint8_t> Mem, uint32_t Addr, bool Pixel) {
-    auto ReadBe32 = [&](uint32_t Off) -> uint32_t {
-        const auto* Ptr = Mem.data() + Addr + Off;
-        return (uint32_t(Ptr[0]) << 24) | (uint32_t(Ptr[1]) << 16) | (uint32_t(Ptr[2]) << 8) | Ptr[3];
-    };
+    auto ReadBe32 = [&](uint32_t Off) -> uint32_t { return Utils::ReadBe32(Mem, size_t(Addr) + Off); };
     if (Addr == 0u || uint64_t(Addr) + (Pixel ? 0xE8u : 0x134u) > Mem.size()) return {};
 
     ShaderProgramInfo Out{};
