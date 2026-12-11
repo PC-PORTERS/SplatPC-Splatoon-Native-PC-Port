@@ -1,11 +1,5 @@
 #pragma once
 
-// Strict full-router confinement of the guest: direct P2P is forbidden.
-//
-// Real host UDP/TCP packets may only reach the NEX server itself (and configured NNCS ports
-// when external NAT checks are used). All peer traffic uses 10.x.y.z virtual endpoints
-// tunnelled through SplatPc-Server's SPRT UDP router.
-
 #include "Online/Backends/OnlineBackend.hpp"
 #include "Online/Backends/SplatPcServer/Net/RouterClient.hpp"
 
@@ -25,6 +19,7 @@ inline constexpr uint16_t NncsPortAlt = 10125u;
 inline constexpr uint16_t NncsPortWarmup = 33334u;
 inline constexpr uint16_t NncsPortPiaDummy = 33335u;
 
+// Strict full-router confinement of the guest: direct P2P is forbidden.
 class NetPolicy {
 public:
     struct Options {
