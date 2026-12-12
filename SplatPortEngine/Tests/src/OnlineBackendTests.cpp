@@ -1,4 +1,5 @@
 #include "Cafe/NnAct.hpp"
+#include "GameRevision.hpp"
 #include "Online/Backends/Offline/OfflineBackend.hpp"
 #include "Online/OnlineBackendRegistry.hpp"
 #include "Online/OnlineManager.hpp"
@@ -44,11 +45,17 @@ TEST_CASE("OnlineBackendRegistry registers built-in backends and prevents duplic
 
     Registry.EnsureBuiltInsRegistered();
     const auto List = Registry.List();
-    REQUIRE(List.size() == 2u);
+    REQUIRE(List.size() >= 1u);
     REQUIRE(List[0].Id == "offline");
     REQUIRE(List[0].DisplayName == "Offline");
+#if SPLATPORT_GAME_REVISION == 288
+    REQUIRE(List.size() == 2u);
     REQUIRE(List[1].Id == "splatpc-server");
     REQUIRE(List[1].DisplayName == "SplatPC Server");
+#else
+    REQUIRE(List.size() == 1u);
+    REQUIRE_FALSE(Registry.Contains("splatpc-server"));
+#endif
 
     REQUIRE_FALSE(Registry.Register(
         {"", "Bad", "Empty"}, []() -> std::unique_ptr<Runtime::Online::Backends::OnlineBackend> { return nullptr; }));
