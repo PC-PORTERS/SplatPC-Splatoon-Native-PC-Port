@@ -1,6 +1,10 @@
 #include "Online/OnlineBackendRegistry.hpp"
 #include "Online/Backends/Offline/OfflineBackend.hpp"
+#include "GameRevision.hpp"
+
+#if SPLATPORT_GAME_REVISION == 288
 #include "Online/Backends/SplatPcServer/SplatPcServerBackend.hpp"
+#endif
 
 #include <algorithm>
 
@@ -17,7 +21,9 @@ void OnlineBackendRegistry::EnsureBuiltInsRegistered() {
     BuiltInsRegistered = true;
 
     RegisterLocked<Backends::Offline::OfflineBackend>();
+#if SPLATPORT_GAME_REVISION == 288
     RegisterLocked<Backends::SplatPcServer::SplatPcServerBackend>();
+#endif
 }
 
 bool OnlineBackendRegistry::RegisterLocked(const Backends::BackendDescriptor& Descriptor,

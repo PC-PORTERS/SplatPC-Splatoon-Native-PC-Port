@@ -44,7 +44,7 @@ The `Splatoon` target is only added when `${SPLATPORT_GENERATED_DIR}/Gambit_data
 
 | Macro | Description |
 | --- | --- |
-| `SPLATPORT_GAME_REVISION` | Game revision emitted in the generated manifest header; gates the revision-288 hooks and control defaults. Guarded with `#ifndef`, so it can be overridden with `-D`. |
+| `SPLATPORT_GAME_REVISION` | Game revision emitted in the generated manifest header; gates the revision-288 hooks and control defaults, and is required for the SplatPcServer backend (only compiled into revision-288 builds). Guarded with `#ifndef`, so it can be overridden with `-D`. |
 | `SPLATPORT_HAS_GLOBAL_<NAME>` | One macro per manifest global, used by generated code to test that a global exists. |
 
 ### Set by CMake

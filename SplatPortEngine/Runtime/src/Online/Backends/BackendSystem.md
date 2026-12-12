@@ -5,7 +5,7 @@ Each online/offline backend is self-contained inside its own dedicated folder an
 Currently registered built-in backends:
 
 - `offline`: disables all online services and network communication.
-- `splatpc-server`: connects to a SplatPC server see https://github.com/PC-PORTERS/SplatRecompServer
+- `splatpc-server`: connects to a SplatPC server see https://github.com/PC-PORTERS/SplatRecompServer (only compiled into revision-288 builds)
 
 ### Selection & Configuration
 

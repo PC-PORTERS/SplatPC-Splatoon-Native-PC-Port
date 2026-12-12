@@ -1,6 +1,19 @@
 file(GLOB_RECURSE RuntimeSources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 list(REMOVE_ITEM RuntimeSources "${CMAKE_CURRENT_SOURCE_DIR}/src/Main.cpp")
 
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_BINARY_DIR}/generated/Manifest/GameRevision.hpp")
+if(SPLATPORT_MANIFEST AND EXISTS "${SPLATPORT_MANIFEST}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SPLATPORT_MANIFEST}")
+endif()
+
+if(NOT SPLATPORT_SELECTED_GAME_REVISION STREQUAL "288")
+    file(GLOB_RECURSE _splatpcserver_sources CONFIGURE_DEPENDS
+         "${CMAKE_CURRENT_SOURCE_DIR}/src/Online/Backends/SplatPcServer/*.cpp")
+    list(REMOVE_ITEM RuntimeSources ${_splatpcserver_sources})
+    message(STATUS "SplatPortRuntime: SplatPcServer backend excluded (not revision 288)")
+endif()
+
 add_library(SplatPortRuntime STATIC ${RuntimeSources})
 SplatPortSetCompilerOptions(SplatPortRuntime)
 target_include_directories(SplatPortRuntime

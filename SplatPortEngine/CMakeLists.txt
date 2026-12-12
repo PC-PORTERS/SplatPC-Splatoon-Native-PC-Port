@@ -38,6 +38,24 @@ set(SPLATPORT_TITLE_METADATA "" CACHE FILEPATH "Optional meta.xml override for c
 set(SPLATPORT_APP_VERSION "" CACHE STRING "Client release version injected from release tag")
 set(SPLATPORT_BUILD_VERSION "" CACHE STRING "Build version string displayed in the window title")
 
+set(SPLATPORT_SELECTED_GAME_REVISION "")
+if(EXISTS "${CMAKE_BINARY_DIR}/generated/Manifest/GameRevision.hpp")
+    file(STRINGS "${CMAKE_BINARY_DIR}/generated/Manifest/GameRevision.hpp" _splatport_revision_lines
+         REGEX "#define SPLATPORT_GAME_REVISION [0-9]+")
+    if(_splatport_revision_lines)
+        list(GET _splatport_revision_lines 0 _splatport_revision_line)
+        string(REGEX REPLACE ".*#define SPLATPORT_GAME_REVISION ([0-9]+).*" "\\1"
+               SPLATPORT_SELECTED_GAME_REVISION "${_splatport_revision_line}")
+    endif()
+endif()
+if(NOT SPLATPORT_SELECTED_GAME_REVISION AND SPLATPORT_MANIFEST AND EXISTS "${SPLATPORT_MANIFEST}")
+    file(STRINGS "${SPLATPORT_MANIFEST}" _splatport_app_version_lines REGEX "^[ ]*app_version[ ]*=")
+    if(_splatport_app_version_lines)
+        list(GET _splatport_app_version_lines 0 _splatport_app_version_line)
+        string(REGEX REPLACE "^[ ]*app_version[ ]*=[ ]*([0-9]+).*$" "\\1"
+               SPLATPORT_SELECTED_GAME_REVISION "${_splatport_app_version_line}")
+    endif()
+endif()
 include(cmake/CompilerOptions.cmake)
 include(cmake/Dependencies.cmake)
 
