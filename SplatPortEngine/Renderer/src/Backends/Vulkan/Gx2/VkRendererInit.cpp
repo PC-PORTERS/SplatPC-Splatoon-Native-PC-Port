@@ -8,6 +8,7 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Ui/DisplaySettings.hpp"
 #include "Utils.hpp"
+#include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkShader.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -54,8 +55,7 @@ void WriteGuestMemory(uint8_t* Mem, uint32_t Addr, const void* Bytes, uint32_t S
 }
 
 uint32_t ReadDescriptorWord(const uint8_t* Data, uint32_t Offset) {
-    return (uint32_t(Data[Offset]) << 24) | (uint32_t(Data[Offset + 1]) << 16) | (uint32_t(Data[Offset + 2]) << 8) |
-           uint32_t(Data[Offset + 3]);
+    return Utils::ReadBe32(Data + Offset);
 }
 
 uint32_t ReadGuestU32(const uint8_t* Mem, uint32_t Addr) {

@@ -9,6 +9,26 @@
 
 namespace SplatPortEngine::Runtime::Cafe::NsysnetDetail {
 
+static int SendSingleDatagram(const CPUState* Cpu, uint32_t Fd, uint32_t Buffer, uint32_t Length, uint32_t Flags,
+                              uint32_t AddrPtr, const char* LogTag, const char* BlockedLogTag, uint32_t& OutGuestErr) {
+    sockaddr_in Sa{};
+    GuestToHostSockaddr(Cpu->mem, AddrPtr, &Sa);
+    if (Sa.sin_family != AF_INET) {
+        OutGuestErr = Online::Backends::SocketErr::Family;
+        return -1;
+    }
+
+    const Online::Backends::SocketEndpoint Dest{ntohl(Sa.sin_addr.s_addr), ntohs(Sa.sin_port)};
+    const int Sent =
+        Online::OnlineManager::ActiveBackend().SendTo(Fd, Cpu->mem + Buffer, Length, Flags, Dest, OutGuestErr);
+    if (Sent < 0 && OutGuestErr == Online::Backends::SocketErr::Blocked) {
+        NetPacketLog(BlockedLogTag, Fd, Dest.AddressHost, Dest.PortHost, Cpu->mem + Buffer, static_cast<int>(Length));
+    } else {
+        NetPacketLog(LogTag, Fd, Dest.AddressHost, Dest.PortHost, Cpu->mem + Buffer, Sent);
+    }
+    return Sent;
+}
+
 static void SocketSend(CPUState* Cpu) {
     const uint32_t Fd = Arg(Cpu, 0);
     const uint32_t Buffer = Arg(Cpu, 1);
@@ -51,23 +71,8 @@ static void SocketSendTo(CPUState* Cpu) {
         return;
     }
 
-    sockaddr_in Sa{};
-    GuestToHostSockaddr(Cpu->mem, AddrPtr, &Sa);
-    if (Sa.sin_family != AF_INET) {
-        NetFailGuest(Cpu, Online::Backends::SocketErr::Family);
-        return;
-    }
-
-    const Online::Backends::SocketEndpoint Dest{ntohl(Sa.sin_addr.s_addr), ntohs(Sa.sin_port)};
     uint32_t GuestErr = 0u;
-    const int Sent =
-        Online::OnlineManager::ActiveBackend().SendTo(Fd, Cpu->mem + Buffer, Length, Flags, Dest, GuestErr);
-    if (Sent < 0 && GuestErr == Online::Backends::SocketErr::Blocked) {
-        NetPacketLog("sendto BLOCKED", Fd, Dest.AddressHost, Dest.PortHost, Cpu->mem + Buffer,
-                     static_cast<int>(Length));
-    } else {
-        NetPacketLog("sendto", Fd, Dest.AddressHost, Dest.PortHost, Cpu->mem + Buffer, Sent);
-    }
+    const int Sent = SendSingleDatagram(Cpu, Fd, Buffer, Length, Flags, AddrPtr, "sendto", "sendto BLOCKED", GuestErr);
     NetResultGuest(Cpu, Sent, GuestErr);
 }
 
@@ -115,7 +120,39 @@ static void SocketRecvFromEx(CPUState* Cpu) {
 }
 
 static void SocketSendToMulti(CPUState* Cpu) {
-    Ret(Cpu) = 0u;
+    const uint32_t Fd = Arg(Cpu, 0);
+    const uint32_t Buffer = Arg(Cpu, 1);
+    const uint32_t Length = Arg(Cpu, 2);
+    const uint32_t Flags = Arg(Cpu, 3);
+    const uint32_t AddrsPtr = Arg(Cpu, 4);
+    const uint32_t Count = Arg(Cpu, 5);
+    if (Count == 0u || Count > 32u) {
+        NetFailGuest(Cpu, Online::Backends::SocketErr::Invalid);
+        return;
+    }
+    if (Length > INT_MAX || !GuestBuffer(Cpu, Buffer, Length) || !GuestBuffer(Cpu, AddrsPtr, Count * 16u)) {
+        NetFailGuest(Cpu, Online::Backends::SocketErr::Fault);
+        return;
+    }
+
+    int FirstSent = -1;
+    uint32_t LastErr = 0u;
+    for (uint32_t I = 0u; I < Count; ++I) {
+        uint32_t Err = 0u;
+        const int Sent = SendSingleDatagram(Cpu, Fd, Buffer, Length, Flags, AddrsPtr + I * 16u, "sendto_multi",
+                                            "sendto_multi BLOCKED", Err);
+        if (Sent >= 0) {
+            if (FirstSent < 0) FirstSent = Sent;
+        } else {
+            LastErr = Err;
+        }
+    }
+
+    if (FirstSent >= 0) {
+        NetResultGuest(Cpu, FirstSent, 0u);
+    } else {
+        NetFailGuest(Cpu, LastErr);
+    }
 }
 
 void RegisterIo(CPUState* Cpu) {

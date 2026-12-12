@@ -45,27 +45,22 @@ struct SarcEntry {
 };
 
 inline uint16_t ReadU16Be(const uint8_t* P) {
-    return static_cast<uint16_t>((uint16_t(P[0]) << 8) | P[1]);
+    return Utils::ReadBe16(P);
 }
 inline uint16_t ReadU16Le(const uint8_t* P) {
-    return static_cast<uint16_t>((uint16_t(P[1]) << 8) | P[0]);
+    return Utils::ReadLe16(P);
 }
 inline uint32_t ReadU32Be(const uint8_t* P) {
-    return (uint32_t(P[0]) << 24) | (uint32_t(P[1]) << 16) | (uint32_t(P[2]) << 8) | P[3];
+    return Utils::ReadBe32(P);
 }
 inline int32_t ReadI32Be(const uint8_t* P) {
-    return static_cast<int32_t>(ReadU32Be(P));
+    return static_cast<int32_t>(Utils::ReadBe32(P));
 }
 inline uint32_t ReadU32Le(const uint8_t* P) {
-    uint32_t V = 0u;
-    std::memcpy(&V, P, 4u);
-    return V;
+    return Utils::ReadLe32(P);
 }
 inline void WriteU32Be(uint8_t* P, uint32_t V) {
-    P[0] = static_cast<uint8_t>(V >> 24);
-    P[1] = static_cast<uint8_t>(V >> 16);
-    P[2] = static_cast<uint8_t>(V >> 8);
-    P[3] = static_cast<uint8_t>(V);
+    Utils::WriteBe32(P, V);
 }
 
 std::string ReadCstr(std::span<const uint8_t> Buf, size_t Offset);

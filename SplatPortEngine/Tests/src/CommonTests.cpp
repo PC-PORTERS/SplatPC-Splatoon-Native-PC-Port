@@ -53,10 +53,16 @@ TEST_CASE("Common hashing and byte swaps", "[common][hash]") {
     REQUIRE(ByteSwap32(0x12345678u) == 0x78563412u);
     REQUIRE(ByteSwap64(0x0123456789ABCDEFull) == 0xEFCDAB8967452301ull);
 
-    uint8_t Buf[4]{};
+    uint8_t Buf[8]{};
     WriteBe32(Buf, 0xCAFEBABEu);
     REQUIRE(ReadBe32(Buf) == 0xCAFEBABEu);
     REQUIRE(ReadBe16(Buf) == 0xCAFEu);
+    WriteLe16(Buf, 0x1234u);
+    REQUIRE(ReadLe16(Buf) == 0x1234u);
+    WriteLe32(Buf, 0xDEADBEEFu);
+    REQUIRE(ReadLe32(Buf) == 0xDEADBEEFu);
+    WriteBe64(Buf, 0x0123456789ABCDEFull);
+    REQUIRE(ReadBe64(Buf) == 0x0123456789ABCDEFull);
     REQUIRE(Crc32("enable") == 0xF3A0C832u);
     const uint8_t CrcData[2] = {0x12u, 0x34u};
     REQUIRE(Crc16Ccitt(CrcData) == 0x1234u);

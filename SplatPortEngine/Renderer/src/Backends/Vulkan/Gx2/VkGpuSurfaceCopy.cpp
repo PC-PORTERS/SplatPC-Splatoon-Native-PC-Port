@@ -5,6 +5,7 @@
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
+#include "Utils/Binary.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,15 +21,9 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 static void FillTargetViewDescriptor(const uint8_t* Surf, uint32_t Mip, uint32_t Slice,
                                      std::array<uint8_t, SurfaceOffset::SizeOf + 0x28>& Out) {
     std::memcpy(Out.data(), Surf, SurfaceOffset::SizeOf);
-    auto WriteBe = [&Out](uint32_t Off, uint32_t V) {
-        Out[Off] = uint8_t(V >> 24);
-        Out[Off + 1] = uint8_t(V >> 16);
-        Out[Off + 2] = uint8_t(V >> 8);
-        Out[Off + 3] = uint8_t(V);
-    };
-    WriteBe(ColorBufferOffset::ViewMip, Mip);
-    WriteBe(ColorBufferOffset::ViewFirstSlice, Slice);
-    WriteBe(ColorBufferOffset::ViewNumSlices, 1u);
+    Utils::WriteBe32(Out, ColorBufferOffset::ViewMip, Mip);
+    Utils::WriteBe32(Out, ColorBufferOffset::ViewFirstSlice, Slice);
+    Utils::WriteBe32(Out, ColorBufferOffset::ViewNumSlices, 1u);
 }
 
 void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const uint8_t* Dst, uint32_t DstMip,

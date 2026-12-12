@@ -39,12 +39,28 @@ inline uint16_t ReadBe16(std::span<const uint8_t> Bytes, size_t Offset) {
     return ReadBe16(Bytes.data() + Offset);
 }
 
+inline uint16_t ReadLe16(const uint8_t* Ptr) {
+    return static_cast<uint16_t>((uint16_t(Ptr[1]) << 8) | Ptr[0]);
+}
+
+inline uint16_t ReadLe16(std::span<const uint8_t> Bytes, size_t Offset) {
+    return ReadLe16(Bytes.data() + Offset);
+}
+
 inline uint32_t ReadBe32(const uint8_t* Ptr) {
     return (uint32_t(Ptr[0]) << 24) | (uint32_t(Ptr[1]) << 16) | (uint32_t(Ptr[2]) << 8) | Ptr[3];
 }
 
 inline uint32_t ReadBe32(std::span<const uint8_t> Bytes, size_t Offset) {
     return ReadBe32(Bytes.data() + Offset);
+}
+
+inline uint64_t ReadBe64(const uint8_t* Ptr) {
+    return (uint64_t(ReadBe32(Ptr)) << 32) | ReadBe32(Ptr + 4u);
+}
+
+inline uint64_t ReadBe64(std::span<const uint8_t> Bytes, size_t Offset) {
+    return ReadBe64(Bytes.data() + Offset);
 }
 
 inline uint32_t ReadLe32(const uint8_t* Ptr) {
@@ -73,12 +89,42 @@ inline void WriteBe16(uint8_t* Ptr, uint16_t Value) {
     Ptr[1] = static_cast<uint8_t>(Value);
 }
 
+inline void WriteBe16(std::span<uint8_t> Bytes, size_t Offset, uint16_t Value) {
+    WriteBe16(Bytes.data() + Offset, Value);
+}
+
+inline void WriteLe16(uint8_t* Ptr, uint16_t Value) {
+    Ptr[0] = static_cast<uint8_t>(Value);
+    Ptr[1] = static_cast<uint8_t>(Value >> 8);
+}
+
+inline void WriteLe16(std::span<uint8_t> Bytes, size_t Offset, uint16_t Value) {
+    WriteLe16(Bytes.data() + Offset, Value);
+}
+
 inline void WriteBe32(uint8_t* Ptr, uint32_t Value) {
     for (unsigned I = 0u; I < 4u; ++I) Ptr[I] = static_cast<uint8_t>(Value >> (24u - I * 8u));
 }
 
 inline void WriteBe32(std::span<uint8_t> Bytes, size_t Offset, uint32_t Value) {
     WriteBe32(Bytes.data() + Offset, Value);
+}
+
+inline void WriteLe32(uint8_t* Ptr, uint32_t Value) {
+    std::memcpy(Ptr, &Value, sizeof(Value));
+}
+
+inline void WriteLe32(std::span<uint8_t> Bytes, size_t Offset, uint32_t Value) {
+    WriteLe32(Bytes.data() + Offset, Value);
+}
+
+inline void WriteBe64(uint8_t* Ptr, uint64_t Value) {
+    WriteBe32(Ptr, static_cast<uint32_t>(Value >> 32));
+    WriteBe32(Ptr + 4u, static_cast<uint32_t>(Value));
+}
+
+inline void WriteBe64(std::span<uint8_t> Bytes, size_t Offset, uint64_t Value) {
+    WriteBe64(Bytes.data() + Offset, Value);
 }
 
 inline uint64_t Fnv1a64Inline(const void* Data, size_t Size) {

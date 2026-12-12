@@ -10,6 +10,11 @@ set_target_properties(SplatPortTestMod PROPERTIES
 )
 
 file(GLOB_RECURSE TestSources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
+if(NOT SPLATPORT_SELECTED_GAME_REVISION STREQUAL "288")
+    file(GLOB_RECURSE _splatpcserver_test_sources CONFIGURE_DEPENDS
+         "${CMAKE_CURRENT_SOURCE_DIR}/src/SplatPcServer*Tests.cpp")
+    list(REMOVE_ITEM TestSources ${_splatpcserver_test_sources})
+endif()
 add_executable(SplatPortTests ${TestSources})
 SplatPortSetCompilerOptions(SplatPortTests)
 target_include_directories(SplatPortTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

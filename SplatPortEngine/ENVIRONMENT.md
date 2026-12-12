@@ -138,7 +138,9 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | `SPLATPORT_NEX_TOKEN` | unset | `stub` makes NEX token acquisition return without a token. |
 | `SPLATPORT_PLAYER_NAME` | `player_name` setting | Offline player / Mii name (max 10 chars). |
 | `SPLATPORT_MII_NAME` | `player_name` setting | Legacy alias for the offline Mii name. |
-| `SPLATPORT_BOSS_DIR` | `<settings dir>/boss` | Fallback BOSS task storage directory. |
+| `SPLATPORT_BOSS_DIR` | `<settings dir>/boss` | BOSS task storage directory. |
+| `SPLATPORT_PSEUDO` | `pseudo` setting | Online pseudo (`splatpc-server` backend, 2–10 characters). |
+| `SPLATPORT_ONLINE_SERVER` | `online_server` setting | UDP auth, NEX, and router server `IPv4:port` for `splatpc-server`. |
 | `SPLATPORT_DUO_NO_AFK` | off | `1` disables the idle kick in revision 288. |
 | `SPLATPORT_BROADCAST_GUARD` | on | `0` disables the revision-288 broadcast guard hooks. |
 

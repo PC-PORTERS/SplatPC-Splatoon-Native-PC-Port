@@ -2,6 +2,7 @@
 
 #include "Core/RpxMetadata.hpp"
 #include "Core/RpxTypes.hpp"
+#include "Utils/Binary.hpp"
 #include <optional>
 #include <string>
 #include <string_view>
@@ -38,7 +39,7 @@ struct RpxModule {
         if (!Sec) return std::nullopt;
         const uint8_t* Ptr = Sec->PtrAt(Addr);
         if (!Ptr) return std::nullopt;
-        return (uint32_t(Ptr[0]) << 24) | (uint32_t(Ptr[1]) << 16) | (uint32_t(Ptr[2]) << 8) | uint32_t(Ptr[3]);
+        return Utils::ReadBe32(Ptr);
     }
 
     bool IsCodeAddr(uint32_t Addr) const noexcept {
