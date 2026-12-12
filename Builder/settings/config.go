@@ -40,7 +40,7 @@ type Configuration struct {
 	LanguageID       int    // default 1 (English)
 	ConsoleRegion    string // "EUR", "USA", "JPN"
 	EnableOnline     bool   // default true (community multiplayer)
-	OnlineServer     string // e.g. "173.249.46.125:60000"
+	OnlineServer     string // e.g. "173.249.46.125:60010"
 	OnlineAccount    string // online_account: account server URL (PC account + NEX token), e.g. Protarium
 	OnlineBoss       string // online_boss: URL of the server's SpotPass files (rotation, Splatfest)
 	Resolution       string // "720p", "1080p", "1440p", "native"
@@ -74,7 +74,7 @@ type Configuration struct {
 	SelectedModIDs        []string
 }
 
-const FallbackOnlineServer = "173.249.46.125:60000"
+const FallbackOnlineServer = "173.249.46.125:60010"
 
 func DefaultOnlineServer(repoRoot string) string {
 	candidates := []string{

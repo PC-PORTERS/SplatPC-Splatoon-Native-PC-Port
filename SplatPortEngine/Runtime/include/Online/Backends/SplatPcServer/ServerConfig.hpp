@@ -11,7 +11,7 @@ namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer {
 // Community server proposed on a first launch. Every value can be replaced in the startup popup or settings.ini.
 namespace ServerDefaults {
 
-inline constexpr std::string_view Server = "173.249.46.125:60000";
+inline constexpr std::string_view Server = "173.249.46.125:60010";
 
 } // namespace ServerDefaults
 
