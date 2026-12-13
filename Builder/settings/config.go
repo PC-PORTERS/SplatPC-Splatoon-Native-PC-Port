@@ -43,10 +43,8 @@ type Configuration struct {
 	OnlineServer     string // e.g. "173.249.46.125:60010"
 	OnlineAccount    string // online_account: account server URL (PC account + NEX token), e.g. Protarium
 	OnlineBoss       string // online_boss: URL of the server's SpotPass files (rotation, Splatfest)
-	Resolution       string // "720p", "1080p", "1440p", "native"
 	FrameRate        int    // 30, 60, 120, 180
 	Plaza60FPS       bool
-	ShaderQuality    int  // 0: Off, 1: Low, 2: Balanced, 3: High
 	Fullscreen       bool // default false
 	GSync            bool // default false
 	FPSOverlay       bool
@@ -57,11 +55,6 @@ type Configuration struct {
 	MouseDirect      bool
 	DisableAutoPitch bool
 	Volume           int
-	CameraFOV        int
-	DayCycle         bool
-	Clouds           bool
-	SunRays          bool
-	Bloom            int
 	CreateAppImage   bool // Linux single AppImage
 	UpscaleTextures  bool // HD Texturing (Real-ESRGAN AI Upscaling)
 	HasNvidiaGPU     bool
@@ -111,10 +104,8 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		ConsoleRegion:    "EUR",
 		EnableOnline:     true,
 		OnlineServer:     server,
-		Resolution:       "1080p",
 		FrameRate:        60,
 		Plaza60FPS:       true,
-		ShaderQuality:    0, // Original clean game at 60 fps
 		Fullscreen:       false,
 		GSync:            false,
 		FPSOverlay:       false,
@@ -125,11 +116,6 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		MouseDirect:      true,
 		DisableAutoPitch: false,
 		Volume:           100,
-		CameraFOV:        55,
-		DayCycle:         false,
-		Clouds:           true,
-		SunRays:          true,
-		Bloom:            25,
 		CreateAppImage:   runtime.GOOS == "linux",
 		UpscaleTextures:  gpu.IsNvidia, // Automatically enabled on compatible NVIDIA GPUs!
 		HasNvidiaGPU:     gpu.IsNvidia,

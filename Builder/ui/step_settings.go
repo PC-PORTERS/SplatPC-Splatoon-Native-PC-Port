@@ -30,23 +30,19 @@ type StepSettingsView struct {
 	accountEntry      *widget.Entry
 	bossEntry         *widget.Entry
 	syncingServer     bool
-	onlineErrorLabel  *widget.Label
-	resSelect         *widget.Select
-	fpsSelect        *widget.Select
-	plaza60Check     *widget.Check
-	shaderSelect     *widget.Select
-	fullscreenCheck  *widget.Check
-	gsyncCheck       *widget.Check
+	onlineErrorLabel      *widget.Label
+	fpsSelect             *widget.Select
+	plaza60Check          *widget.Check
+	fullscreenCheck       *widget.Check
+	gsyncCheck            *widget.Check
 	gyroCheck             *widget.Check
 	mouseDirectCheck      *widget.Check
 	disableAutoPitchCheck *widget.Check
-	fovSlider             *widget.Slider
-	fovLabel         *widget.Label
-	volumeSlider     *widget.Slider
-	volumeLabel      *widget.Label
-	appImageCheck    *widget.Check
-	hdTexturesCheck  *widget.Check
-	hdTexturesStatus *widget.Label
+	volumeSlider          *widget.Slider
+	volumeLabel           *widget.Label
+	appImageCheck         *widget.Check
+	hdTexturesCheck       *widget.Check
+	hdTexturesStatus      *widget.Label
 
 	importBtn *widget.Button
 	prevBtn   *widget.Button
@@ -64,7 +60,7 @@ func NewStepSettingsView(w *Wizard) *StepSettingsView {
 
 func (v *StepSettingsView) initUI() {
 	title := widget.NewLabelWithStyle("Step 2: Settings, Profile & Gameplay Options", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	desc := widget.NewLabel("Customize your player nickname, language, resolution, controls, and PC port enhancements.")
+	desc := widget.NewLabel("Customize your player nickname, language, display, controls, and PC port options.")
 
 	cfg := &v.wizard.config
 
@@ -92,7 +88,7 @@ func (v *StepSettingsView) initUI() {
 	pseudoHelp := widget.NewLabelWithStyle("Name displayed in-game (replaces the default 'default' nickname)", fyne.TextAlignLeading, fyne.TextStyle{Italic: true})
 
 	var langNames []string
-	selectedIndex := 0
+	selectedIndex := 1
 	for i, l := range settings.SupportedLanguages {
 		langNames = append(langNames, l.Name)
 		if l.ID == cfg.LanguageID {
@@ -102,7 +98,7 @@ func (v *StepSettingsView) initUI() {
 	v.langSelect = widget.NewSelect(langNames, func(selected string) {
 		for _, l := range settings.SupportedLanguages {
 			if l.Name == selected {
-				cfg.LanguageID = l.ID
+				v.wizard.config.LanguageID = l.ID
 				break
 			}
 		}
@@ -212,11 +208,6 @@ func (v *StepSettingsView) initUI() {
 	)
 
 	// 3. Display & Graphics
-	v.resSelect = widget.NewSelect([]string{"720p", "1080p", "1440p", "native"}, func(s string) {
-		cfg.Resolution = s
-	})
-	v.resSelect.SetSelected(cfg.Resolution)
-
 	v.fpsSelect = widget.NewSelect([]string{"30 FPS", "60 FPS", "120 FPS", "180 FPS"}, func(s string) {
 		switch s {
 		case "30 FPS":
@@ -246,25 +237,6 @@ func (v *StepSettingsView) initUI() {
 	})
 	v.gsyncCheck.SetChecked(cfg.GSync)
 
-	v.shaderSelect = widget.NewSelect([]string{
-		"Off (Original clean game at 60 FPS)",
-		"Low (Lightweight enhanced shaders)",
-		"Balanced (Enhanced shaders)",
-		"High (Full volumetric clouds, sky and light shafts)",
-	}, func(s string) {
-		switch s {
-		case "Off (Original clean game at 60 FPS)":
-			cfg.ShaderQuality = 0
-		case "Low (Lightweight enhanced shaders)":
-			cfg.ShaderQuality = 1
-		case "Balanced (Enhanced shaders)":
-			cfg.ShaderQuality = 2
-		case "High (Full volumetric clouds, sky and light shafts)":
-			cfg.ShaderQuality = 3
-		}
-	})
-	v.shaderSelect.SetSelectedIndex(cfg.ShaderQuality)
-
 	v.hdTexturesCheck = widget.NewCheck("Enable HD Texturing (Real-ESRGAN AI Upscaling)", func(b bool) {
 		cfg.UpscaleTextures = b
 	})
@@ -281,15 +253,10 @@ func (v *StepSettingsView) initUI() {
 		v.hdTexturesStatus.SetText(fmt.Sprintf("ℹ️ GPU: %s - HD texturing disabled (NVIDIA CUDA recommended for fast upscaling)", gpuDesc))
 	}
 
-	graphicsCard := widget.NewCard("Graphics & Display Settings (README)", "",
+	graphicsCard := widget.NewCard("Graphics & Display Settings", "",
 		container.NewVBox(
-			container.NewGridWithColumns(2,
-				container.NewVBox(widget.NewLabelWithStyle("Render Resolution:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.resSelect),
-				container.NewVBox(widget.NewLabelWithStyle("Frame Rate Cap:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.fpsSelect),
-			),
-			widget.NewSeparator(),
-			widget.NewLabelWithStyle("Shader Graphics Preset:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-			v.shaderSelect,
+			widget.NewLabelWithStyle("Frame Rate Cap:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+			v.fpsSelect,
 			widget.NewSeparator(),
 			container.NewGridWithColumns(3,
 				v.plaza60Check,
@@ -319,14 +286,6 @@ func (v *StepSettingsView) initUI() {
 	})
 	v.disableAutoPitchCheck.SetChecked(cfg.DisableAutoPitch)
 
-	v.fovLabel = widget.NewLabel(fmt.Sprintf("%d° (Default: 55°)", cfg.CameraFOV))
-	v.fovSlider = widget.NewSlider(40, 90)
-	v.fovSlider.Value = float64(cfg.CameraFOV)
-	v.fovSlider.OnChanged = func(val float64) {
-		cfg.CameraFOV = int(val)
-		v.fovLabel.SetText(fmt.Sprintf("%d°", cfg.CameraFOV))
-	}
-
 	v.volumeLabel = widget.NewLabel(fmt.Sprintf("%d%%", cfg.Volume))
 	v.volumeSlider = widget.NewSlider(0, 100)
 	v.volumeSlider.Value = float64(cfg.Volume)
@@ -343,16 +302,8 @@ func (v *StepSettingsView) initUI() {
 			),
 			v.disableAutoPitchCheck,
 			widget.NewSeparator(),
-			container.NewGridWithColumns(2,
-				container.NewVBox(
-					container.NewHBox(widget.NewLabelWithStyle("Camera Field of View (FOV):", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.fovLabel),
-					v.fovSlider,
-				),
-				container.NewVBox(
-					container.NewHBox(widget.NewLabelWithStyle("Master Volume:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.volumeLabel),
-					v.volumeSlider,
-				),
-			),
+			container.NewHBox(widget.NewLabelWithStyle("Master Volume:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.volumeLabel),
+			v.volumeSlider,
 		),
 	)
 
@@ -439,19 +390,19 @@ func (v *StepSettingsView) SyncUIFromConfig() {
 	v.syncServerFields()
 	v.setOnlineFieldsEnabled(effectiveOnline)
 
+	langIdx := 1
 	for i, l := range settings.SupportedLanguages {
 		if l.ID == cfg.LanguageID {
-			v.langSelect.SetSelectedIndex(i)
+			langIdx = i
 			break
 		}
 	}
+	v.langSelect.SetSelectedIndex(langIdx)
 
-	v.resSelect.SetSelected(cfg.Resolution)
 	v.fpsSelect.SetSelected(fmt.Sprintf("%d FPS", cfg.FrameRate))
 	v.plaza60Check.SetChecked(cfg.Plaza60FPS)
 	v.fullscreenCheck.SetChecked(cfg.Fullscreen)
 	v.gsyncCheck.SetChecked(cfg.GSync)
-	v.shaderSelect.SetSelectedIndex(cfg.ShaderQuality)
 
 	v.hdTexturesCheck.SetChecked(cfg.UpscaleTextures)
 	if cfg.HasNvidiaGPU {
@@ -466,8 +417,6 @@ func (v *StepSettingsView) SyncUIFromConfig() {
 	v.gyroCheck.SetChecked(cfg.Gyro)
 	v.mouseDirectCheck.SetChecked(cfg.MouseDirect)
 	v.disableAutoPitchCheck.SetChecked(cfg.DisableAutoPitch)
-	v.fovSlider.SetValue(float64(cfg.CameraFOV))
-	v.fovLabel.SetText(fmt.Sprintf("%d°", cfg.CameraFOV))
 	v.volumeSlider.SetValue(float64(cfg.Volume))
 	v.volumeLabel.SetText(fmt.Sprintf("%d%%", cfg.Volume))
 	v.appImageCheck.SetChecked(cfg.CreateAppImage)

@@ -14,32 +14,15 @@ An unofficial native PC port of **Splatoon (Wii U)** for **Windows and Linux**, 
 
 ## Features
 
-- A complete mod loader and modding api
+SplatPC is intentionally kept simple and faithful to the original Wii U game for **preservation** : no built-in visual overhauls or gameplay alterations. Extra features belong in separate mods.
 
-**HD textures (optional, built on your PC)**
-- **SplatPC Builder** upscales the textures you saw while playing with Real-ESRGAN into `Game/textures`; nothing is downloaded or shared
-
-**Releases for Windows and Linux**
-- The [Releases page](https://github.com/NEVESYA/SPLATOON-1-PC-PORT/releases) provides standalone graphical builder tools for each release:
-  - **`SplatPC-Builder-Windows-x64.zip`** for Windows (unzip it and run `SplatPC-Builder.exe`)
-  - **`SplatPC-Builder-x86_64.AppImage`** for Linux
-  Simply download the builder tool from the release, follow the wizard steps, and build your game without dealing with manual scripts.
-
-**Settings menu (Esc / controller touchpad)**
-- Render resolution, Plaza 60 FPS on/off, frame rate (30 / 60 / 120 / 180), G-Sync / FreeSync, fullscreen, performance overlay
-- **Graphics preset (experimental):** Original (the clean game at 60 FPS, the default), Balanced, Realistic, Cinematic; pages for graphics, weather & time, camera & mouse, and cinema/photo/hacks, with a help line for every option
-- Gyro on/off, gyro and mouse sensitivity, invert gyro, volume
-- Rebind every button for keyboard/mouse and controller
-- HOME moved from Esc to H
-
-**Performance**
-- Plaza runs at 60 FPS with normal game speed (keeps NPCs)
-- New frame rates in the menu (experimental): 120 and 180 FPS with real extra frames between game steps (180 outside the plaza), 30 FPS for weak PCs; game speed stays normal in all
-- Fewer shader stutters, faster rendering in levels
-
----
-
-**Online:** Multiples backends for online servers
+- **The entire game works:** Boot, tutorial, Inkopolis Plaza, single-player (Octo Valley), Battle Dojo, and online multiplayer (v288).
+- **Native PC controls:** Keyboard & mouse (direct mouse aiming), SDL3 controllers with gyro support, and full key/button rebinding.
+- **Display & frame rate:** 30 / 60 / 120 / 180 FPS, optional 60 FPS Inkopolis Plaza, fullscreen/borderless, and VRR (G-Sync / FreeSync).
+- **Online multiplayer:** Built-in `SplatPcServer` backend (plus offline mode) and in-game friends menu (`F4`).
+- **Modding API & mod loader:** Standalone C/C++ plugin API (`SplatPortModSdk`) for external mods.
+- **Optional local HD textures:** Real-ESRGAN upscaling via **SplatPC Builder** into `Game/textures` (built locally from textures dumped while playing).
+- **Windows & Linux Builder:** Standalone graphical wizard (`SplatPC-Builder-Windows-x64.zip` / `SplatPC-Builder-x86_64.AppImage`) to compile the port locally from your own Wii U dump.
 
 ## Requirements
 
@@ -69,7 +52,7 @@ An unofficial native PC port of **Splatoon (Wii U)** for **Windows and Linux**, 
    - **Prerequisites:** Automatically checks for required tools and offers to install anything missing.
    - **Base ROM:** Select your official Splatoon v16 dump folder (`code`, `content`, `meta`).
    - **Updates & Mods:** Click **"Add update or mod..."** to layer an official update (e.g. v288) or resource mods.
-   - **Configuration:** Set your initial graphics preset, resolution, and output destination folder.
+   - **Configuration:** Set your player nickname, language, online options, frame rate, controls, and output destination folder.
    - **Build:** Click **Build** and let the tool compile your game. If it fails, attach `build/build.log` (in the builder's work folder) to your issue.
 3. Play: Launch **`Splatoon.exe`** (Windows) or **`./Splatoon`** (Linux) in your output directory.
 
@@ -100,11 +83,9 @@ Official game updates (such as EUR revision 288) and resource mods are handled d
 
 ## Controls
 
-**Esc** (or the touchpad button of a PlayStation controller) opens the port's settings menu (ImGui): render resolution (applies at the next start), the graphics preset, plaza 60 FPS on/off, frame rate, G-Sync / FreeSync, fullscreen, performance overlay, controller gyro on/off, gyro sensitivity, inverted gyro up/down, mouse sensitivity, volume and quit. Two pages show and rebind every GamePad input for keyboard & mouse and for the controller: select a row, press Enter/Cross, then the new key or button (a key already in use swaps with the old one; Delete/Square clears; "Reset to defaults" restores the layout below). The game keeps running but gets no input while the menu is open. Choices are saved in `settings.ini` next to the game executable (`Splatoon.exe` / `Splatoon`); an environment variable that is set (for example `SPLATPORT_PLAZA_60FPS`, `SPLATPORT_GYRO`, `SPLATPORT_RENDER_RESOLUTION`) still wins over the file.
+**Esc** (or the touchpad button of a PlayStation controller) opens the port's settings menu (ImGui): display options (fullscreen, borderless, 16:9 aspect lock, G-Sync / FreeSync, 120/180 FPS interpolation, anisotropic filtering, performance overlay, ImGui scale), controls & keybinds (direct mouse aim, gyro on/off and sensitivities, disable automatic downward camera tilt, volume, controller rumble, and full keyboard/mouse & controller rebinding), plus Amiibo, Online Account, Friends, and Mods (when mods are installed). The game keeps running but gets no input while the menu is open. Choices are saved in `settings.ini` next to the game executable (`Splatoon.exe` / `Splatoon`); an environment variable that is set (for example `SPLATPORT_PLAZA_60FPS`, `SPLATPORT_GYRO`, `SPLATPORT_FRAME_RATE`) still wins over the file.
 
-**Graphics (experimental).** The default is the original look at 60 FPS. The *Graphics preset* turns on the new lighting: the game's own lights follow a time of day (sunrise, sunset, night with moon and stars) and the weather (clear, overcast, rain, thunderstorm, after the rain, or live), a physically based sky with volumetric clouds and light shafts, contact shadows, ambient occlusion, bloom, edge smoothing and colour controls. This runs in the plaza, Octo Valley and the tutorial; story levels keep their own sky and lights and get the picture effects only. The *Camera & mouse* page has direct PC mouse aiming (needs the game's Motion Controls on), field of view, camera distance/height and a camera wiggle. *Cinema, photo & hacks* hides the HUD and frees the camera (mouse to look, WASD to fly, Space/Ctrl up/down, Shift faster, F7 back), takes photos (**F12**, saved to `Screenshots`), and saves/restores camera spots and character spawn points. Every new effect has an environment switch back to the original behaviour (see `docs/performance.md`).
-
-Controllers (Xbox, PlayStation or any SDL2 controller): buttons are mapped by position, like on the Wii U GamePad. The right stick controls the camera.
+Controllers (Xbox, PlayStation or any SDL3 controller): buttons are mapped by position, like on the Wii U GamePad. The right stick controls the camera.
 
 The tutorial keeps its original camera behavior, controlled with the **right stick or mouse**. Outside the tutorial, including the plaza, the port applies **neutral camera sensitivity (0)** automatically and uses the motion-control setting stored in your save (change it in the game options). It saves only the sensitivity and the updated checksum; progress, character data, camera inversion and other settings are preserved. The first edited save is backed up as `save.dat.before-control-defaults`. A new save is still created by the game normally.
 
@@ -123,9 +104,11 @@ Keyboard and mouse (default layout, rebindable in the menu):
 | G | Options (−) |
 | Esc | Settings menu |
 | H | Home |
-| Tab | GamePad view (the mouse becomes the touch screen) NOT WORKING YET|
-| F3 | Show/hide the debug overlay (ImGui windows: FPS, frame time, 1% low, frame-time graph, waits, RAM, shader compiles and diagnostics). |
-| F8 / F9 | Start/stop an extended diagnostic recording / save a diagnostic snapshot to `Game/Diagnostics` |
+| Tab | GamePad view (the mouse becomes the touch screen) |
+| F3 | Show/hide the performance overlay (FPS, frame time, 1% low, frame-time graph, waits, RAM, shader compiles and diagnostics) |
+| F4 | Open/close the Friends menu |
+| F11 | Toggle fullscreen |
+| F12 | Save a screenshot |
 
 ## Why this project is legal
 
@@ -159,6 +142,6 @@ CemuShader --> ShaderCache
 
 ## Credits and licenses
 
-Built with RebrewU (static recompiler), a Latte shader decompiler adapted from [Cemu](https://github.com/cemu-project/Cemu) (MPL-2.0), SDL2, glslang, volk, Vulkan-Headers, zlib, curl, miniaudio and nlohmann/json. Automatic replacement fonts are Noto Sans JP/SC/KR/TC Medium by Adobe, distributed with Cemu under SIL OFL 1.1. License texts are in `LICENSES/` and next to their sources.
+Built with RebrewU (static recompiler), a Latte shader decompiler adapted from [Cemu](https://github.com/cemu-project/Cemu) (MPL-2.0), SDL3, glslang, volk, Vulkan-Headers, zlib, curl, miniaudio and nlohmann/json. Automatic replacement fonts are Noto Sans JP/SC/KR/TC Medium by Adobe, distributed with Cemu under SIL OFL 1.1. License texts are in `LICENSES/` and next to their sources.
 
 *Splatoon is a trademark of Nintendo. This project is not affiliated with or endorsed by Nintendo.*

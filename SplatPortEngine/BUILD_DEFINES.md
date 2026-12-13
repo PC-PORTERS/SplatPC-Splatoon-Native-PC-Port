@@ -76,7 +76,6 @@ These exist for code structure and are defined by the headers themselves; they a
 - `SPLAT_NOINLINE`, `SPLAT_COVERAGE_FUNCTION`, `SPLAT_COVERAGE_PC`, `SPLAT_COVERAGE_EVENT` — codegen and coverage hooks.
 - `SPLAT_NET_REG`, `SPLAT_MAP_SOCK_ERR` — nsysnet registration and socket-error mapping helpers.
 - `SPLAT_DEFINE_GUEST_HOOK`, `SPLAT_DEFINE_NATIVE_HOOK`, `SPLATMOD_EXPORT` — mod SDK entry points.
-- `SPLATPORT_CINEMA_HAS_SDL` — detected per translation unit from the available SDL headers.
 
 ## Standard compiler flags applied to every target
 

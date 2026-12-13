@@ -60,8 +60,6 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | `SPLATPORT_SLEEP_TRACE` | `<file>` | Writes per-call-chain total sleep time to the file. |
 | `SPLATPORT_NET_TRACE` | `<file>` | Writes the nsysnet socket trace and enables the revision-288 error probe hooks. |
 | `SPLATPORT_NET_PROBE` | comma-separated guest addresses | Guest functions probed into the net trace (requires `SPLATPORT_NET_TRACE`). |
-| `SPLATPORT_WEATHER_LOG` | off | Camera-hook debug logging in the cinema camera mod. |
-| `SPLATPORT_ANIM_LOG` | `<file>` | Player animation trace from the idle look-around mod. |
 | `SPLAT_PERF` | `<file>` | Appends GX2 renderer performance samples to the file. |
 | `SPLATPORT_STOP_ON_UNHANDLED` | off | Any non-empty value stops on an unknown guest jump target instead of logging and continuing. |
 
@@ -103,14 +101,6 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | `SPLATPORT_AUTO_INPUT` | off | Any non-empty value plays a scripted demo input sequence (diagnostics). |
 | `SPLATPORT_BENCHMARK_ACTIONS` | off | Any non-empty value replaces scripted input with benchmark actions in scene type 6. |
 | `SPLATPORT_INPUT_SCRIPT` | unset | Reserved input-script path; scripted playback is currently a stub. |
-| `SPLATPORT_CAMERA_FOV` | menu value (40..90) | Camera field of view at start. |
-| `SPLATPORT_CAMERA_DISTANCE` | menu value (50..250) | Camera distance at start. |
-| `SPLATPORT_CAMERA_HEIGHT` | menu value (−20..60) | Camera height at start. |
-| `SPLATPORT_CINEMA` | off | `1` starts in cinema mode with the free camera active. |
-| `SPLATPORT_CAMERA_HOOK` | on | `0` disables all cinema-camera hooks. |
-| `SPLATPORT_CAMERA_HOOK_288` | on | `0` disables the revision-288 look-at hook only. |
-| `SPLATPORT_FLY_TEST` | off | `1`/`2` force the free camera in the plaza for testing. |
-| `SPLATPORT_SPAWN_TEST` | off | Swap count at which the spawn diagnostic runs. |
 
 ## Audio
 
