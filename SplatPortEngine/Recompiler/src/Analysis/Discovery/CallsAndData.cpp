@@ -1,6 +1,7 @@
 #include "Analysis/DiscoveryDetail.hpp"
 #include "Core/ElfConstants.hpp"
 #include "Ppc/Decoder.hpp"
+#include "Utils/Binary.hpp"
 #include <algorithm>
 
 namespace SplatPortEngine::Recompiler::Analysis {
@@ -53,9 +54,7 @@ void FunctionDiscovery::ScanDataPointers() {
         if (Sec.IsExecutable() || !Sec.IsAllocated() || Sec.Data.empty()) continue;
         const uint32_t ByteCount = static_cast<uint32_t>(Sec.Data.size());
         for (uint32_t Off = 0; Off + 4 <= ByteCount; Off += 4) {
-            const uint32_t Val =
-                (static_cast<uint32_t>(Sec.Data[Off]) << 24) | (static_cast<uint32_t>(Sec.Data[Off + 1]) << 16) |
-                (static_cast<uint32_t>(Sec.Data[Off + 2]) << 8) | static_cast<uint32_t>(Sec.Data[Off + 3]);
+            const uint32_t Val = Utils::ReadBe32(Sec.Data, Off);
             if ((Val & 3u) != 0 || !IsValidCodeAddr(Val)) continue;
             if (Candidates.find(Val) == Candidates.end()) {
                 AddCandidate(Val, {});

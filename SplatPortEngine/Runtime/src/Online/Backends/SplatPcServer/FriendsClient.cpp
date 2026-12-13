@@ -93,17 +93,6 @@ std::string ErrorText(const std::string& Payload) {
     return Payload.substr(3, Len);
 }
 
-bool WriteAtomicFile(const std::filesystem::path& Path, const std::string& Content) {
-    std::string Err;
-    std::filesystem::path Tmp = Path;
-    Tmp += ".tmp";
-    if (!Utils::WriteTextFile(Tmp.string(), Content, &Err)) return false;
-    std::error_code Ec;
-    std::filesystem::rename(Tmp, Path, Ec);
-    if (Ec) return Utils::WriteTextFile(Path.string(), Content, &Err);
-    return true;
-}
-
 std::string StatusMessage(int Status, const std::string& Payload) {
     if (Status == 401) return "session expired, try again";
     std::string Text = ErrorText(Payload);
@@ -324,7 +313,7 @@ std::string FriendsClient::ReadOwnMode() const {
         const std::string Line = Body.substr(Start, End - Start);
         if (Line.rfind("mode=", 0) == 0) {
             const std::string Value = Utils::Trim(Line.substr(5));
-            return Utils::IsHexOfLength(Value, 88) ? Value : std::string();
+            return Utils::IsHex(Value, 88) ? Value : std::string();
         }
         Start = End + 1;
     }
@@ -342,7 +331,7 @@ std::string FriendsClient::TakeCommand(const char* Name) const {
 
 void FriendsClient::Answer(const char* Name, const std::string& Code, const std::string& Pseudo,
                            const std::string& Text) const {
-    FriendsDetail::WriteAtomicFile(Dir / Name, Code + "|" + Pseudo + "|" + Utils::CleanOneLine(Text) + "\n");
+    Utils::WriteFileAtomic(Dir / Name, Code + "|" + Pseudo + "|" + Utils::CleanOneLine(Text) + "\n");
 }
 
 int FriendsClient::LookupTarget(const std::string& Pseudo, uint32_t& Target, std::string& Name, uint8_t& Flags,
@@ -592,7 +581,7 @@ void FriendsClient::RemoveStaleFriendFiles() {
         if (Ec) break;
         if (Item.path().extension().string() != ".txt") continue;
         const std::string Stem = Item.path().stem().string();
-        if (!Utils::IsHexOfLength(Stem, 8) || Stem == Own) continue;
+        if (!Utils::IsHex(Stem, 8) || Stem == Own) continue;
         bool Keep = false;
         for (int I = 0; ListCount > I; ++I) {
             if (List[I].Online && List[I].Mutual && List[I].PidHex == Stem) Keep = true;
@@ -608,9 +597,9 @@ void FriendsClient::WriteFriendFiles() {
     const std::string ZeroMode(88, '0');
     for (int I = 0; ListCount > I; ++I) {
         if (!List[I].Online || !List[I].Mutual) continue;
-        const std::string Mode = Utils::IsHexOfLength(List[I].Mode, 88) ? List[I].Mode : ZeroMode;
-        FriendsDetail::WriteAtomicFile(Dir / (List[I].PidHex + ".txt"),
-                                       "pid=" + List[I].PidHex + "\nname=" + List[I].Name + "\nmode=" + Mode + "\n");
+        const std::string Mode = Utils::IsHex(List[I].Mode, 88) ? List[I].Mode : ZeroMode;
+        Utils::WriteFileAtomic(Dir / (List[I].PidHex + ".txt"),
+                               "pid=" + List[I].PidHex + "\nname=" + List[I].Name + "\nmode=" + Mode + "\n");
     }
     RemoveStaleFriendFiles();
 }
@@ -627,7 +616,7 @@ void FriendsClient::WriteState() {
         State += "request|" + Requests[I].PidHex + "|" + Requests[I].Name + "\n";
     }
     State += "msg|" + Utils::CleanOneLine(Message) + "\n";
-    FriendsDetail::WriteAtomicFile(Dir / "state.res", State);
+    Utils::WriteFileAtomic(Dir / "state.res", State);
 }
 
 void FriendsClient::Step() {

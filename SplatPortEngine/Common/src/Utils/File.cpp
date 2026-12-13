@@ -122,4 +122,10 @@ bool GetEnvFlag(const char* Name, bool Fallback) {
     return Value == "1" || Value == "true" || Value == "on" || Value == "yes";
 }
 
+bool GetEnvFlag(std::initializer_list<const char*> Names, bool Fallback) {
+    const std::string Value = ToLower(Trim(Utils::GetEnv(Names)));
+    if (Value.empty()) return Fallback;
+    return Value == "1" || Value == "true" || Value == "on" || Value == "yes";
+}
+
 } // namespace SplatPortEngine::Utils

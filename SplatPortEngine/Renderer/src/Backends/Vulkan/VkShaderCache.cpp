@@ -132,16 +132,7 @@ void FlushShaderCache() {
     const VkResult Result = vkGetPipelineCacheData(Device, Detail::PipelineCacheHandle, &Size, Data.data());
     if ((Result != VK_SUCCESS && Result != VK_INCOMPLETE) || Size == 0u) return;
 
-    std::error_code Ignored;
-    std::filesystem::create_directories(Detail::GlobalCacheDir, Ignored);
-    const std::string TempPath = Detail::PipelineCachePath() + ".tmp";
-    {
-        std::ofstream File(TempPath, std::ios::binary | std::ios::trunc);
-        if (!File.write(reinterpret_cast<const char*>(Data.data()), std::streamsize(Size))) return;
-        File.close();
-        if (!File) return;
-    }
-    std::filesystem::rename(TempPath, Detail::PipelineCachePath(), Ignored);
+    Utils::WriteFileAtomic(Detail::PipelineCachePath(), Data.data(), Size);
 }
 
 void ShutdownShaderCache() {

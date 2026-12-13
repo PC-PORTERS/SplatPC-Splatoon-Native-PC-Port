@@ -1,5 +1,5 @@
 #include "Codegen/Naming.hpp"
-#include <cctype>
+#include "Utils.hpp"
 #include <cstdio>
 
 namespace SplatPortEngine::Recompiler::Codegen {
@@ -7,16 +7,7 @@ namespace SplatPortEngine::Recompiler::Codegen {
 NamingContext::NamingContext(std::string_view ModuleName) : ModulePrefix(ModuleName) {}
 
 std::string NamingContext::Sanitize(std::string_view Name) {
-    std::string Out;
-    Out.reserve(Name.size());
-    for (char C : Name) {
-        if (std::isalnum(static_cast<unsigned char>(C)) || C == '_')
-            Out += C;
-        else
-            Out += '_';
-    }
-    if (!Out.empty() && std::isdigit(static_cast<unsigned char>(Out[0]))) Out = "_" + Out;
-    return Out;
+    return Utils::SanitizeIdentifier(Name);
 }
 
 std::string NamingContext::FunctionName(uint32_t Addr, std::string_view Hint) const {

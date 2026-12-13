@@ -79,17 +79,6 @@ public:
     }
 };
 
-std::string ToHex(std::span<const uint8_t> Bytes) {
-    static constexpr char Hex[] = "0123456789abcdef";
-    std::string Out;
-    Out.reserve(Bytes.size() * 2u);
-    for (uint8_t B : Bytes) {
-        Out.push_back(Hex[B >> 4]);
-        Out.push_back(Hex[B & 0xFu]);
-    }
-    return Out;
-}
-
 } // namespace SplatPcTestsDetail
 
 TEST_CASE("SplatPcServer PrudpCrypto matches standard MD5, HMAC-MD5, and RC4 vectors", "[online][splatpc-server]") {
@@ -97,19 +86,19 @@ TEST_CASE("SplatPcServer PrudpCrypto matches standard MD5, HMAC-MD5, and RC4 vec
 
     const char* Msg = "abc";
     const auto Digest = Md5Digest({reinterpret_cast<const uint8_t*>(Msg), 3u});
-    REQUIRE(SplatPcTestsDetail::ToHex(Digest) == "900150983cd24fb0d6963f7d28e17f72");
+    REQUIRE(Utils::ToHex(Digest) == "900150983cd24fb0d6963f7d28e17f72");
 
     const char* Key = "Jefe";
     const char* HmacMsg = "what do ya want for nothing?";
     const auto Mac = HmacMd5({reinterpret_cast<const uint8_t*>(Key), 4u},
                              {reinterpret_cast<const uint8_t*>(HmacMsg), std::strlen(HmacMsg)});
-    REQUIRE(SplatPcTestsDetail::ToHex(Mac) == "750c783e6ab0b503eaa86e310a5db738");
+    REQUIRE(Utils::ToHex(Mac) == "750c783e6ab0b503eaa86e310a5db738");
 
     const char* Rc4Key = "Key";
     std::vector<uint8_t> Data{'P', 'l', 'a', 'i', 'n', 't', 'e', 'x', 't'};
     Rc4Cipher Enc({reinterpret_cast<const uint8_t*>(Rc4Key), 3u});
     Enc.Transform(Data);
-    REQUIRE(SplatPcTestsDetail::ToHex(Data) == "bbf316e8d940af0ad3");
+    REQUIRE(Utils::ToHex(Data) == "bbf316e8d940af0ad3");
     Rc4Cipher Dec({reinterpret_cast<const uint8_t*>(Rc4Key), 3u});
     Dec.Transform(Data);
     REQUIRE(std::string(Data.begin(), Data.end()) == "Plaintext");

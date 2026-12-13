@@ -65,28 +65,16 @@ const PackIndex& ActivePack() {
         if (!EnvVal.empty()) {
             Out.Dir = EnvVal;
         } else {
-#if defined(_WIN32)
-            wchar_t Exe[32768]{};
-            if (GetModuleFileNameW(nullptr, Exe, 32768)) {
-                Out.Dir = std::filesystem::path(Exe).parent_path() / "textures";
-            }
-#elif defined(__linux__)
-            std::error_code Error;
-            const auto Exe = std::filesystem::read_symlink("/proc/self/exe", Error);
-            Out.Dir = Error ? std::filesystem::path("textures") : Exe.parent_path() / "textures";
-#else
-            Out.Dir = "textures";
-#endif
+            Out.Dir = Utils::ExeDirectory() / "textures";
         }
         std::error_code Error;
         if (!std::filesystem::is_directory(Out.Dir, Error)) return Out;
         for (const auto& Entry : std::filesystem::directory_iterator(Out.Dir, Error)) {
             if (!Entry.is_regular_file(Error) || Entry.path().extension() != ".dds") continue;
             const std::string Stem = Entry.path().stem().string();
-            if (Stem.size() != 16u) continue;
-            char* End = nullptr;
-            const uint64_t Hash = std::strtoull(Stem.c_str(), &End, 16);
-            if (End && *End == '\0') Out.Files.emplace(Hash, Entry.path());
+            if (!Utils::IsHex(Stem, 16u)) continue;
+            uint64_t Hash = 0u;
+            if (Utils::ParseHex(Stem, Hash)) Out.Files.emplace(Hash, Entry.path());
         }
         if (!Out.Files.empty()) {
             Utils::TraceLog(Utils::LogLevel::Info, "texpack", "%zu replacement textures in %s", Out.Files.size(),

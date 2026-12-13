@@ -1,6 +1,7 @@
 #include "Analysis/DiscoveryDetail.hpp"
 #include "Core/ElfConstants.hpp"
 #include "Ppc/Decoder.hpp"
+#include "Utils/Binary.hpp"
 
 namespace SplatPortEngine::Recompiler::Analysis {
 namespace Detail {
@@ -87,8 +88,7 @@ void FunctionDiscovery::ScanPrologues() {
     for (const auto& Section : Module.Sections) {
         if (!Section.IsExecutable()) continue;
         for (size_t Off = 0; Off + 4 <= Section.Data.size(); Off += 4) {
-            const uint32_t Word = (uint32_t(Section.Data[Off]) << 24) | (uint32_t(Section.Data[Off + 1]) << 16) |
-                                  (uint32_t(Section.Data[Off + 2]) << 8) | Section.Data[Off + 3];
+            const uint32_t Word = Utils::ReadBe32(Section.Data, Off);
             if ((Word & 1u) || (Word >> 26 != 18 && Word >> 26 != 16)) continue;
             if (auto Branch = Ppc::Decode(Word, Section.Address + static_cast<uint32_t>(Off)))
                 LocalTargets.insert(Branch->Target);
@@ -101,8 +101,7 @@ void FunctionDiscovery::ScanPrologues() {
         const uint32_t ByteCount = static_cast<uint32_t>(Sec.Data.size());
 
         for (uint32_t Off = 0; Off + 4 <= ByteCount; Off += 4) {
-            const uint32_t Word = (uint32_t(Sec.Data[Off]) << 24) | (uint32_t(Sec.Data[Off + 1]) << 16) |
-                                  (uint32_t(Sec.Data[Off + 2]) << 8) | Sec.Data[Off + 3];
+            const uint32_t Word = Utils::ReadBe32(Sec.Data, Off);
 
             if ((Word & 0xFFFF8000u) == 0x94218000u) {
                 const uint32_t Addr = Detail::ResolveStackEntry(*this, Sec, EntryReferences, LocalTargets, Base + Off);
@@ -117,10 +116,7 @@ void FunctionDiscovery::ScanPrologues() {
             // Large-frame prologue: lis rX,-N / [mflr r0] / addi|ori rX,rX,imm / stwux r1,r1,rX.
             if ((Word & 0xFFFF07FFu) == 0x7C21016Eu && Off >= 12) {
                 const uint32_t Reg = (Word >> 11) & 31u;
-                auto At = [&](uint32_t O) {
-                    return (uint32_t(Sec.Data[O]) << 24) | (uint32_t(Sec.Data[O + 1]) << 16) |
-                           (uint32_t(Sec.Data[O + 2]) << 8) | Sec.Data[O + 3];
-                };
+                auto At = [&](uint32_t O) { return Utils::ReadBe32(Sec.Data, O); };
                 const uint32_t AddWord = At(Off - 4);
                 const bool Low = Reg != 0 && ((AddWord >> 26) == 14 || (AddWord >> 26) == 24) &&
                                  ((AddWord >> 21) & 31u) == Reg && ((AddWord >> 16) & 31u) == Reg;

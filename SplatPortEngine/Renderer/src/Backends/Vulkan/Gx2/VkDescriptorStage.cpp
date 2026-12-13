@@ -34,7 +34,7 @@ static ::SplatPortEngine::Renderer::Vulkan::UploadSpan GetZeroUbo() {
 }
 
 inline uint64_t MixHash64(uint64_t H, uint64_t V) {
-    return (H ^ (V + 0x9E3779B97F4A7C15ull + (H << 6) + (H >> 2))) * 0xBF58476D1CE4E5B9ull;
+    return Utils::HashCombine64(H, V) * 0xBF58476D1CE4E5B9ull;
 }
 } // namespace DescriptorDetail
 

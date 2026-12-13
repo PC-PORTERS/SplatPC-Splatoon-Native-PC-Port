@@ -1,6 +1,7 @@
 #include "Addresses/CoreInitAddrs.hpp"
 #include "Cafe/CoreInit/CoreInitDetail.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Utils/Binary.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -38,7 +39,7 @@ std::string ReadGuestU16Be(const CPUState* Cpu, uint32_t Addr, size_t MaxUnits =
         const uint64_t At = uint64_t(Addr) + I * 2u;
         if (At + 1u >= Cpu->guest_memory_size) break;
         if (!MemoryAccessible(Cpu->mem, static_cast<uint32_t>(At), 2u)) break;
-        const auto Unit = static_cast<uint16_t>((Cpu->mem[At] << 8) | Cpu->mem[At + 1u]);
+        const uint16_t Unit = Utils::ReadBe16(Cpu->mem + At);
         if (!Unit) break;
         if (Unit < 0x80u) {
             Out.push_back(static_cast<char>(Unit));
@@ -247,10 +248,6 @@ std::string FormatGuestVaList(const CPUState* Cpu, uint32_t FmtAddr, uint32_t Va
     return FormatGuest(&Copy, FmtAddr, 4u);
 }
 
-void TrimTrailingNewlines(std::string& Text) {
-    while (!Text.empty() && (Text.back() == '\n' || Text.back() == '\r')) Text.pop_back();
-}
-
 } // namespace
 
 static void OSReport(CPUState* Cpu) {
@@ -262,7 +259,7 @@ static void OSReport(CPUState* Cpu) {
             if (!MemoryAccessible(Cpu->mem, Addr, 1u)) return;
             Text = ReadGuestBytes(Cpu, Addr, 256u);
         }
-        TrimTrailingNewlines(Text);
+        Utils::TrimTrailingNewlines(Text);
         Utils::TraceLog(Utils::LogLevel::Info, "OSReport", "%s [r4=%08X r5=%08X]", Text.c_str(), Arg(Cpu, 1),
                         Arg(Cpu, 2));
     } catch (...) {
@@ -287,7 +284,7 @@ static void OSPanic(CPUState* Cpu) {
             Text = reinterpret_cast<const char*>(Cpu->mem + FmtAddr);
         }
     }
-    TrimTrailingNewlines(Text);
+    Utils::TrimTrailingNewlines(Text);
     Utils::TraceLog(Utils::LogLevel::Fatal, "OSPanic", "%s:%d %s (r6=%08X r7=%08X r8=%08X LR=%08X SP=%08X)",
                     File.c_str(), int(Line), Text.c_str(), Cpu->r[6], Cpu->r[7], Cpu->r[8], Cpu->lr, Cpu->r[1]);
     std::fflush(nullptr);
@@ -299,7 +296,7 @@ static void COSWarn(CPUState* Cpu) {
     if (!Addr) return;
     try {
         std::string Text = FormatGuest(Cpu, Addr, 4u);
-        TrimTrailingNewlines(Text);
+        Utils::TrimTrailingNewlines(Text);
         Utils::TraceLog(Utils::LogLevel::Warning, "OSReport", "%s", Text.c_str());
     } catch (...) {}
 }
@@ -309,7 +306,7 @@ static void OSVReport(CPUState* Cpu) {
     if (!FmtAddr) return;
     try {
         std::string Text = FormatGuestVaList(Cpu, FmtAddr, VaAddr);
-        TrimTrailingNewlines(Text);
+        Utils::TrimTrailingNewlines(Text);
         Utils::TraceLog(Utils::LogLevel::Info, "OSReport", "%s", Text.c_str());
     } catch (...) {}
 }
@@ -325,7 +322,7 @@ static void OSConsoleWrite(CPUState* Cpu) {
         } else {
             Text = ReadGuestBytes(Cpu, Addr, GuestStringCap);
         }
-        TrimTrailingNewlines(Text);
+        Utils::TrimTrailingNewlines(Text);
         if (!Text.empty()) Utils::TraceLog(Utils::LogLevel::Info, "OSReport", "%s", Text.c_str());
     } catch (...) {}
 }

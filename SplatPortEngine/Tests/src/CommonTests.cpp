@@ -3,6 +3,7 @@
 #include "Utils.hpp"
 #include "Utils/Binary.hpp"
 #include "Utils/CryptoHash.hpp"
+#include "Utils/Math.hpp"
 #include "Utils/ProgressReporter.hpp"
 
 #include <atomic>
@@ -18,8 +19,30 @@ TEST_CASE("Common string and hex helpers", "[common][utils]") {
     using namespace Utils;
     REQUIRE(Trim("  \t hello \r\n ") == "hello");
     REQUIRE(ToLower("SpLaToOn_288") == "splatoon_288");
+    REQUIRE(ToUpper("SpLaToOn_288") == "SPLATOON_288");
+    REQUIRE(ToPascalCase("entry_point-v1") == "EntryPointV1");
+    REQUIRE(SanitizeIdentifier("123foo-bar!") == "_123foo_bar_");
+    REQUIRE(StripComment("abc = 1 # comment") == "abc = 1 ");
+    REQUIRE(StripComment("abc = 1 // comment") == "abc = 1 ");
+    std::string Line = "hello\r\n\n";
+    TrimTrailingNewlines(Line);
+    REQUIRE(Line == "hello");
+    REQUIRE(IsHex("0123abcdEF"));
+    REQUIRE_FALSE(IsHex(""));
+    REQUIRE_FALSE(IsHex("0x12"));
+    REQUIRE(IsHex("deadbeef", 8u));
+    REQUIRE_FALSE(IsHex("deadbeef", 4u));
+    const uint8_t RawBytes[3] = {0x0Au, 0xBCu, 0xFFu};
+    REQUIRE(ToHex(RawBytes) == "0abcff");
     REQUIRE(FormatHex32(0x02D37254u) == "0x02D37254");
     REQUIRE(FormatHex64(0x123456789ABCDEF0ull) == "0x123456789ABCDEF0");
+    uint32_t Hex32 = 0u;
+    uint64_t Hex64 = 0u;
+    REQUIRE(ParseHex("0xCAFEBABEu", Hex32));
+    REQUIRE(Hex32 == 0xCAFEBABEu);
+    REQUIRE_FALSE(ParseHex("0x100000000", Hex32));
+    REQUIRE(ParseHex("0x100000000", Hex64));
+    REQUIRE(Hex64 == 0x100000000ull);
     REQUIRE(ParseHexU64("0xCAFEBABE") == 0xCAFEBABEull);
     REQUIRE(ParseHexU64("not_hex") == std::nullopt);
     const auto Parts = SplitWhitespace("one\t two   three");
@@ -67,6 +90,27 @@ TEST_CASE("Common hashing and byte swaps", "[common][hash]") {
     REQUIRE(ReadLe32(Buf) == 0xDEADBEEFu);
     WriteBe64(Buf, 0x0123456789ABCDEFull);
     REQUIRE(ReadBe64(Buf) == 0x0123456789ABCDEFull);
+    WriteLe64(Buf, 0x0123456789ABCDEFull);
+    REQUIRE(Buf[0] == 0xEFu);
+    REQUIRE(Buf[7] == 0x01u);
+    WriteBeFloat(Buf, 1.5f);
+    REQUIRE(ReadBeFloat(Buf) == 1.5f);
+    WriteLeFloat(Buf, 2.5f);
+    float ReadBack = 0.0f;
+    std::memcpy(&ReadBack, Buf, sizeof(ReadBack));
+    REQUIRE(ReadBack == 2.5f);
+    REQUIRE(FromBe(uint32_t(0x78563412u)) == 0x12345678u);
+    REQUIRE(ToBe(uint16_t(0x3412u)) == 0x1234u);
+    REQUIRE(SignExtend(0x800u, 12) == -2048);
+    REQUIRE(HashCombine64(0u, 1u) != 0u);
+    REQUIRE(IsPowerOfTwo(16u));
+    REQUIRE_FALSE(IsPowerOfTwo(12u));
+    REQUIRE(NextPow2(17u) == 32u);
+    REQUIRE(AlignUp(17u, 16u) == 32u);
+    REQUIRE(AlignDown(31u, 16u) == 16u);
+    REQUIRE(QuantizeUnorm(0.5f, 8u) > 0.49f);
+    REQUIRE_FALSE(ExeDirectory().empty());
+    REQUIRE(SteadyNowNs() > 0u);
     REQUIRE(Crc32("enable") == 0xF3A0C832u);
     const uint8_t CrcData[2] = {0x12u, 0x34u};
     REQUIRE(Crc16Ccitt(CrcData) == 0x1234u);

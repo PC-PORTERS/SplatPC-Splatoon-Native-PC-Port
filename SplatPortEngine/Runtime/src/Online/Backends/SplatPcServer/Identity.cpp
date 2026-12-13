@@ -1,5 +1,6 @@
 #include "Online/Backends/SplatPcServer/Identity.hpp"
 #include "Online/OnlineSettings.hpp"
+#include "Utils.hpp"
 
 #include <charconv>
 #include <cstdio>
@@ -24,13 +25,7 @@ namespace IdentityDetail {
 
 uint64_t NextSecureRandom() {
     uint64_t Value = 0;
-#if defined(_WIN32)
-    if (BCryptGenRandom(nullptr, reinterpret_cast<unsigned char*>(&Value), sizeof(Value), 2) < 0)
-        throw std::runtime_error("OS random generator failed");
-#else
-    std::random_device Device;
-    Value = (uint64_t(Device()) << 32) ^ Device();
-#endif
+    Utils::FillRandomBytes(reinterpret_cast<uint8_t*>(&Value), sizeof(Value));
     return Value;
 }
 

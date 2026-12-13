@@ -5,6 +5,7 @@
 #include "Backends/Vulkan/VkSwapchain.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 #include "Utils.hpp"
+#include "Utils/Binary.hpp"
 
 #include <algorithm>
 #include <array>
@@ -35,8 +36,8 @@ static bool DecodeTgaRgba(const std::filesystem::path& Path, std::vector<uint8_t
     const uint8_t IdLen = Raw[0];
     const uint8_t ColorMap = Raw[1];
     const uint8_t ImageType = Raw[2];
-    const uint16_t Width = static_cast<uint16_t>(Raw[12]) | (static_cast<uint16_t>(Raw[13]) << 8);
-    const uint16_t Height = static_cast<uint16_t>(Raw[14]) | (static_cast<uint16_t>(Raw[15]) << 8);
+    const uint16_t Width = Utils::ReadLe16(Raw.data() + 12u);
+    const uint16_t Height = Utils::ReadLe16(Raw.data() + 14u);
     const uint8_t Bpp = Raw[16];
     const uint8_t Desc = Raw[17];
     if (ColorMap != 0 || (ImageType != 2u && ImageType != 10u) || (Bpp != 24u && Bpp != 32u)) return false;

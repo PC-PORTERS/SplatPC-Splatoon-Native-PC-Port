@@ -1,4 +1,5 @@
 #include "Ppc/DecoderDetail.hpp"
+#include "Utils/Binary.hpp"
 #include <iomanip>
 #include <sstream>
 
@@ -228,8 +229,7 @@ std::vector<Instruction> DecodeBlock(std::span<const uint8_t> Bytes, uint32_t Ba
     std::vector<Instruction> Result;
     Result.reserve(Bytes.size() / 4);
     for (size_t I = 0; I + 4 <= Bytes.size(); I += 4) {
-        const uint32_t Word = (uint32_t(Bytes[I]) << 24) | (uint32_t(Bytes[I + 1]) << 16) |
-                              (uint32_t(Bytes[I + 2]) << 8) | uint32_t(Bytes[I + 3]);
+        const uint32_t Word = Utils::ReadBe32(Bytes, I);
         if (auto Insn = Decode(Word, BaseAddr + static_cast<uint32_t>(I))) {
             Result.push_back(*Insn);
         }

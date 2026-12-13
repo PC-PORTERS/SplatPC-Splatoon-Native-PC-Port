@@ -63,7 +63,7 @@ uint32_t ReadGuestU32(const uint8_t* Mem, uint32_t Addr) {
 }
 
 uint64_t ReadGuestU64(const uint8_t* Mem, uint32_t Addr) {
-    return (uint64_t(ReadGuestU32(Mem, Addr)) << 32) | ReadGuestU32(Mem, Addr + 4);
+    return Utils::ReadBe64(Mem + Addr);
 }
 
 ColorImageKey BuildColorImageKey(uint32_t Addr, uint8_t* Mem, const uint8_t* Descriptor) {
@@ -92,24 +92,8 @@ TextureKey BuildTextureImageKey(uint8_t* Mem, const uint8_t* Descriptor) {
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
 HostMemoryStats QueryHostMemoryStats() {
-    HostMemoryStats Stats{};
-#if defined(__linux__)
-    struct sysinfo Info{};
-    if (sysinfo(&Info) == 0) {
-        Stats.TotalBytes = uint64_t(Info.totalram) * Info.mem_unit;
-        Stats.AvailableBytes = uint64_t(Info.freeram) * Info.mem_unit;
-    }
-    if (FILE* File = std::fopen("/proc/self/statm", "r")) {
-        unsigned long long SizePages = 0, ResidentPages = 0;
-        if (std::fscanf(File, "%llu %llu", &SizePages, &ResidentPages) == 2) {
-            const uint64_t Page = static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
-            Stats.WorkingSetBytes = ResidentPages * Page;
-            Stats.PrivateBytes = SizePages * Page;
-        }
-        std::fclose(File);
-    }
-#endif
-    return Stats;
+    const Utils::HostMemoryStats Host = Utils::QueryHostMemoryStats();
+    return {Host.WorkingSetBytes, Host.PrivateBytes, Host.AvailableBytes, Host.TotalBytes};
 }
 
 bool SetDisplayResolution(uint32_t Width, uint32_t Height) {

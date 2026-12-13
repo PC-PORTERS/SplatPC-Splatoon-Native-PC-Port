@@ -76,7 +76,6 @@ void RecordPerfCount(PerfSlot Slot);
 void RecordPerfFunction(unsigned Table, const void* Fn, uint64_t Ns);
 void RegisterPerfName(const void* Fn, const char* Name);
 const char* PerfFunctionName(uintptr_t Key);
-uint64_t PerfNowNs();
 void SetPerfDetailCallback(void (*Callback)(FILE* File, unsigned Frames));
 void FlushPerfFrame();
 

@@ -30,24 +30,12 @@ inline constexpr uint32_t TutorialSensitivityBits = 0xBE4CCCCDu;
 
 enum class FileResult { Unchanged, Updated, Failed };
 
-inline uint32_t ReadBe32(const uint8_t* Bytes) {
-    return Utils::ReadBe32(Bytes);
-}
-
-inline void WriteBe32(uint8_t* Bytes, uint32_t Value) {
-    Utils::WriteBe32(Bytes, Value);
-}
-
-inline uint32_t ComputeCrc32(std::span<const uint8_t> Bytes) {
-    return Utils::Crc32(Bytes);
-}
-
 inline bool PatchImage(std::span<uint8_t> Image) {
-    if (Image.size() != SaveSize || ReadBe32(Image.data() + 4) != 6u) return false;
-    if (ReadBe32(Image.data() + SensitivityOffset) == NeutralSensitivityBits) return false;
-    if (ReadBe32(Image.data() + ChecksumOffset) != ComputeCrc32(Image.subspan(PayloadOffset))) return false;
-    WriteBe32(Image.data() + SensitivityOffset, NeutralSensitivityBits);
-    WriteBe32(Image.data() + ChecksumOffset, ComputeCrc32(Image.subspan(PayloadOffset)));
+    if (Image.size() != SaveSize || Utils::ReadBe32(Image.data() + 4) != 6u) return false;
+    if (Utils::ReadBe32(Image.data() + SensitivityOffset) == NeutralSensitivityBits) return false;
+    if (Utils::ReadBe32(Image.data() + ChecksumOffset) != Utils::Crc32(Image.subspan(PayloadOffset))) return false;
+    Utils::WriteBe32(Image.data() + SensitivityOffset, NeutralSensitivityBits);
+    Utils::WriteBe32(Image.data() + ChecksumOffset, Utils::Crc32(Image.subspan(PayloadOffset)));
     return true;
 }
 

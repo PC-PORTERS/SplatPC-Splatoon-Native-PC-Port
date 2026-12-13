@@ -1,6 +1,7 @@
 #include "Addresses/SndCoreAddrs.hpp"
 #include "Cafe/SndCore/SndCoreDetail.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Utils/Binary.hpp"
 
 #include <algorithm>
 
@@ -50,7 +51,7 @@ float DecodeAdpcm(const AxVoiceState& Voice, uint32_t Pos, int16_t& Hist1, int16
 static float ReadPcmSample(uint32_t Format, uint64_t Address) {
     uint8_t* Mem = GuestMemory();
     if (Format == static_cast<uint32_t>(VoiceFormat::Pcm16) && AudioBytes(Address, 2u)) {
-        const int16_t Raw = static_cast<int16_t>((uint16_t(Mem[Address]) << 8) | Mem[Address + 1u]);
+        const int16_t Raw = static_cast<int16_t>(Utils::ReadBe16(Mem + Address));
         return static_cast<float>(Raw) / 32768.0f;
     }
     if (Format == static_cast<uint32_t>(VoiceFormat::Pcm8) && AudioBytes(Address, 1u)) {

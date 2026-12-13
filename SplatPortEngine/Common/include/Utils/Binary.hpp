@@ -2,11 +2,13 @@
 
 #include "Utils.hpp"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 namespace SplatPortEngine::Utils {
 
@@ -125,6 +127,71 @@ inline void WriteBe64(uint8_t* Ptr, uint64_t Value) {
 
 inline void WriteBe64(std::span<uint8_t> Bytes, size_t Offset, uint64_t Value) {
     WriteBe64(Bytes.data() + Offset, Value);
+}
+
+inline void WriteLe64(uint8_t* Ptr, uint64_t Value) {
+    std::memcpy(Ptr, &Value, sizeof(Value));
+}
+
+inline void WriteLe64(std::span<uint8_t> Bytes, size_t Offset, uint64_t Value) {
+    WriteLe64(Bytes.data() + Offset, Value);
+}
+
+inline void WriteBeFloat(uint8_t* Ptr, float Value) {
+    uint32_t Bits = 0u;
+    std::memcpy(&Bits, &Value, sizeof(Bits));
+    WriteBe32(Ptr, Bits);
+}
+
+inline void WriteBeFloat(std::span<uint8_t> Bytes, size_t Offset, float Value) {
+    WriteBeFloat(Bytes.data() + Offset, Value);
+}
+
+inline void WriteLeFloat(uint8_t* Ptr, float Value) {
+    uint32_t Bits = 0u;
+    std::memcpy(&Bits, &Value, sizeof(Bits));
+    WriteLe32(Ptr, Bits);
+}
+
+inline void WriteLeFloat(std::span<uint8_t> Bytes, size_t Offset, float Value) {
+    WriteLeFloat(Bytes.data() + Offset, Value);
+}
+
+template <typename T>
+    requires std::is_integral_v<T>
+[[nodiscard]] constexpr T ByteSwap(T Value) noexcept {
+    if constexpr (sizeof(T) == 1)
+        return Value;
+    else if constexpr (sizeof(T) == 2)
+        return static_cast<T>(ByteSwap16(static_cast<uint16_t>(Value)));
+    else if constexpr (sizeof(T) == 4)
+        return static_cast<T>(ByteSwap32(static_cast<uint32_t>(Value)));
+    else if constexpr (sizeof(T) == 8)
+        return static_cast<T>(ByteSwap64(static_cast<uint64_t>(Value)));
+    else
+        static_assert(sizeof(T) <= 8, "Unsupported integer width");
+}
+
+template <typename T>
+    requires std::is_integral_v<T>
+[[nodiscard]] constexpr T FromBe(T Value) noexcept {
+    if constexpr (std::endian::native == std::endian::big) return Value;
+    return ByteSwap(Value);
+}
+
+template <typename T>
+    requires std::is_integral_v<T>
+[[nodiscard]] constexpr T ToBe(T Value) noexcept {
+    return FromBe(Value);
+}
+
+[[nodiscard]] constexpr int32_t SignExtend(uint32_t Val, int Bits) noexcept {
+    const uint32_t Mask = 1u << (Bits - 1);
+    return static_cast<int32_t>((Val ^ Mask) - Mask);
+}
+
+[[nodiscard]] constexpr uint64_t HashCombine64(uint64_t Seed, uint64_t Value) noexcept {
+    return Seed ^ (Value + GoldenRatio64 + (Seed << 6) + (Seed >> 2));
 }
 
 inline uint64_t Fnv1a64Inline(const void* Data, size_t Size) {

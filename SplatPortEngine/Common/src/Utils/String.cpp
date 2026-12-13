@@ -15,6 +15,10 @@ std::string Trim(std::string_view Text) {
     return std::string(Text.substr(Begin, End - Begin));
 }
 
+void TrimTrailingNewlines(std::string& Text) {
+    while (!Text.empty() && (Text.back() == '\n' || Text.back() == '\r')) Text.pop_back();
+}
+
 std::string ToLower(std::string_view Text) {
     std::string Out;
     Out.reserve(Text.size());
@@ -22,8 +26,52 @@ std::string ToLower(std::string_view Text) {
     return Out;
 }
 
-bool IsHexOfLength(std::string_view Text, size_t Len) {
-    if (Text.size() != Len) return false;
+std::string ToUpper(std::string_view Text) {
+    std::string Out;
+    Out.reserve(Text.size());
+    for (unsigned char Ch : Text) Out.push_back(static_cast<char>(std::toupper(Ch)));
+    return Out;
+}
+
+std::string ToPascalCase(std::string_view Snake) {
+    std::string Out;
+    bool UpperNext = true;
+    for (unsigned char Ch : Snake) {
+        if (Ch == '_' || Ch == '-') {
+            UpperNext = true;
+            continue;
+        }
+        Out.push_back(static_cast<char>(UpperNext ? std::toupper(Ch) : std::tolower(Ch)));
+        UpperNext = false;
+    }
+    return Out;
+}
+
+std::string SanitizeIdentifier(std::string_view Name) {
+    std::string Out;
+    Out.reserve(Name.size());
+    for (unsigned char Ch : Name) {
+        if (std::isalnum(Ch) || Ch == '_')
+            Out.push_back(static_cast<char>(Ch));
+        else
+            Out.push_back('_');
+    }
+    if (!Out.empty() && std::isdigit(static_cast<unsigned char>(Out[0]))) Out = "_" + Out;
+    return Out;
+}
+
+std::string StripComment(std::string_view Line) {
+    for (size_t Index = 0; Index < Line.size(); ++Index) {
+        if (Line[Index] == '#') return std::string(Line.substr(0, Index));
+        if (Line[Index] == '/' && Index + 1 < Line.size() && Line[Index + 1] == '/') {
+            return std::string(Line.substr(0, Index));
+        }
+    }
+    return std::string(Line);
+}
+
+bool IsHex(std::string_view Text) {
+    if (Text.empty()) return false;
     for (const char C : Text) {
         const bool Digit = C >= '0' && '9' >= C;
         const bool Lower = C >= 'a' && 'f' >= C;
@@ -31,6 +79,10 @@ bool IsHexOfLength(std::string_view Text, size_t Len) {
         if (!Digit && !Lower && !Upper) return false;
     }
     return true;
+}
+
+bool IsHex(std::string_view Text, size_t Len) {
+    return Text.size() == Len && IsHex(Text);
 }
 
 std::string CleanOneLine(std::string_view Text) {
@@ -51,6 +103,31 @@ std::string FormatHex64(uint64_t Value) {
     char Buffer[24];
     std::snprintf(Buffer, sizeof(Buffer), "0x%016llX", static_cast<unsigned long long>(Value));
     return std::string(Buffer);
+}
+
+std::string ToHex(std::span<const uint8_t> Bytes) {
+    static constexpr char Digits[] = "0123456789abcdef";
+    std::string Out;
+    Out.reserve(Bytes.size() * 2u);
+    for (uint8_t Byte : Bytes) {
+        Out.push_back(Digits[Byte >> 4]);
+        Out.push_back(Digits[Byte & 0x0Fu]);
+    }
+    return Out;
+}
+
+bool ParseHex(std::string_view Text, uint32_t& Out) {
+    const auto Parsed = ParseHexU64(Text);
+    if (!Parsed || *Parsed > UINT32_MAX) return false;
+    Out = static_cast<uint32_t>(*Parsed);
+    return true;
+}
+
+bool ParseHex(std::string_view Text, uint64_t& Out) {
+    const auto Parsed = ParseHexU64(Text);
+    if (!Parsed) return false;
+    Out = *Parsed;
+    return true;
 }
 
 std::optional<uint64_t> ParseHexU64(std::string_view Text) {

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -94,11 +95,20 @@ std::string FileSha256Hex(const std::string& Path, std::string* OutError = nullp
 
 // String utilities.
 std::string Trim(std::string_view Text);
+void TrimTrailingNewlines(std::string& Text);
 std::string ToLower(std::string_view Text);
+std::string ToUpper(std::string_view Text);
+std::string ToPascalCase(std::string_view Snake);
+std::string SanitizeIdentifier(std::string_view Name);
+std::string StripComment(std::string_view Line);
 std::string FormatHex32(uint32_t Value);
 std::string FormatHex64(uint64_t Value);
-bool IsHexOfLength(std::string_view Text, size_t Len);
+std::string ToHex(std::span<const uint8_t> Bytes);
+bool IsHex(std::string_view Text);
+bool IsHex(std::string_view Text, size_t Len);
 std::string CleanOneLine(std::string_view Text);
+bool ParseHex(std::string_view Text, uint32_t& Out);
+bool ParseHex(std::string_view Text, uint64_t& Out);
 std::optional<uint64_t> ParseHexU64(std::string_view Text);
 std::vector<std::string> SplitWhitespace(std::string_view Text);
 void CopyToBuffer(char* Dst, size_t Capacity, std::string_view Src);
@@ -110,10 +120,6 @@ bool WriteTextFile(const std::string& Path, std::string_view Content, std::strin
 bool WriteFileIfChanged(const std::string& Path, std::string_view Content, std::string* OutError = nullptr);
 bool ReadFileBytes(const std::filesystem::path& Path, std::vector<uint8_t>& Out);
 bool WriteFileAtomic(const std::filesystem::path& Path, const void* Data, size_t Size);
-bool WriteFileAtomic(const std::filesystem::path& Path, std::string_view Content);
-bool WriteFileAtomic(const std::filesystem::path& Path, const std::filesystem::path& Tmp, const void* Data,
-                     size_t Size);
-bool WriteFileAtomic(const std::filesystem::path& Path, const std::filesystem::path& Tmp, std::string_view Content);
 bool WriteFileAtomic(const std::filesystem::path& Path, std::string_view Content);
 bool WriteFileAtomic(const std::filesystem::path& Path, const std::filesystem::path& Tmp, const void* Data,
                      size_t Size);
@@ -149,6 +155,9 @@ inline std::string GetEnv(std::initializer_list<const char*> Names) {
 inline constexpr uint32_t NexTokenSize = 0x25Cu;
 
 bool GetEnvFlag(const char* Name, bool Fallback = false);
+bool GetEnvFlag(std::initializer_list<const char*> Names, bool Fallback = false);
+std::filesystem::path ExeDirectory();
+uint64_t SteadyNowNs();
 bool IsValidIpv4(std::string_view Address);
 bool IsValidUrl(std::string_view Url);
 std::u16string ToMiiName(std::string_view Utf8, std::u16string_view Fallback);
@@ -165,11 +174,15 @@ struct HostMemoryStats {
 HostMemoryStats QueryHostMemoryStats();
 
 // Byte-swap helpers.
-inline uint16_t ByteSwap16(uint16_t Value) {
+constexpr uint16_t ByteSwap16(uint16_t Value) noexcept {
     return static_cast<uint16_t>((Value << 8) | (Value >> 8));
 }
 
-inline uint32_t ByteSwap32(uint32_t Value) {
+constexpr uint32_t ByteSwap32(uint32_t Value) noexcept {
+    if (std::is_constant_evaluated()) {
+        return ((Value & 0x000000FFu) << 24) | ((Value & 0x0000FF00u) << 8) | ((Value & 0x00FF0000u) >> 8) |
+               ((Value & 0xFF000000u) >> 24);
+    }
 #if defined(_MSC_VER)
     return _byteswap_ulong(Value);
 #else
@@ -177,7 +190,13 @@ inline uint32_t ByteSwap32(uint32_t Value) {
 #endif
 }
 
-inline uint64_t ByteSwap64(uint64_t Value) {
+constexpr uint64_t ByteSwap64(uint64_t Value) noexcept {
+    if (std::is_constant_evaluated()) {
+        return ((Value & 0x00000000000000FFull) << 56) | ((Value & 0x000000000000FF00ull) << 40) |
+               ((Value & 0x0000000000FF0000ull) << 24) | ((Value & 0x00000000FF000000ull) << 8) |
+               ((Value & 0x000000FF00000000ull) >> 8) | ((Value & 0x0000FF0000000000ull) >> 24) |
+               ((Value & 0x00FF000000000000ull) >> 40) | ((Value & 0xFF00000000000000ull) >> 56);
+    }
 #if defined(_MSC_VER)
     return _byteswap_uint64(Value);
 #else

@@ -180,11 +180,8 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
     if (const std::string SimpleOverlay = Utils::GetEnv("SPLATPORT_SIMPLE_OVERLAY"); !SimpleOverlay.empty())
         V.SimpleOverlay = SimpleOverlay[0] != '0';
     if (const std::string Gyro = Utils::GetEnv("SPLATPORT_GYRO"); !Gyro.empty()) V.Gyro = Gyro[0] != '0';
-    if (const std::string AutoPitchEnv = Utils::GetEnv({"SPLATPORT_DISABLE_AUTO_PITCH", "RBREW_DISABLE_AUTO_PITCH"});
-        !AutoPitchEnv.empty()) {
-        const std::string Lower = Utils::ToLower(AutoPitchEnv);
-        V.DisableAutoPitch = (Lower == "1" || Lower == "true" || Lower == "on" || Lower == "yes");
-    }
+    V.DisableAutoPitch =
+        Utils::GetEnvFlag({"SPLATPORT_DISABLE_AUTO_PITCH", "RBREW_DISABLE_AUTO_PITCH"}, V.DisableAutoPitch);
 }
 
 } // namespace SplatPortEngine::Runtime::Settings::Detail
