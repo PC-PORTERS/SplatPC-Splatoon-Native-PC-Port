@@ -73,182 +73,21 @@ func RunChecks() CheckReport {
 
 	toolsRoot := UserToolsDir()
 
-	// 1. CMake
-	cmakeItem := CheckItem{
-		ID:           "cmake",
-		Name:         "CMake (>= 3.20)",
-		Category:     "Tool",
-		Required:     true,
-		Downloadable: true,
-	}
-	checkCMake(&cmakeItem, toolsRoot)
-	report.Items = append(report.Items, cmakeItem)
+	report.Items = append(report.Items,
+		newCMakeCheck(toolsRoot),
+		newGitCheck(toolsRoot),
+		newPythonCheck(toolsRoot),
+		newCompilerCheck(toolsRoot),
+		newNinjaCheck(toolsRoot),
+		newVulkanCheck(),
+	)
 
-	// 2. Python 3 (optional: only used for Real-ESRGAN HD texture upscaling)
-	pyItem := CheckItem{
-		ID:           "python3",
-		Name:         "Python 3 (>= 3.12, optional)",
-		Category:     "Tool",
-		Required:     false,
-		Downloadable: true,
-	}
-	if python, versionLine, ok := FindPython(); ok {
-		pyItem.Path = strings.Join(python, " ")
-		v := parseVersion(versionLine)
-		pyItem.Version = v
-		if isVersionOlder(v, "3.12") {
-			pyItem.ErrorMsg = fmt.Sprintf("Python %s is older than 3.12 (optional; >= 3.12 recommended for HD texture upscaling)", v)
-		} else {
-			pyItem.Found = true
-			if isUnderDir(python[0], toolsRoot) {
-				pyItem.Userspace = true
-				pyItem.Version += " (userspace)"
-			}
-		}
-	} else {
-		pyItem.ErrorMsg = "Optional (only needed for HD texture upscaling)"
-	}
-	report.Items = append(report.Items, pyItem)
-
-	// 3. C++ Compiler
-	compilerItem := CheckItem{
-		ID:           "compiler",
-		Name:         "C++ Compiler (GCC / Clang / MSVC)",
-		Category:     "Compiler",
-		Required:     true,
-		Downloadable: true,
-	}
-	checkCompilers(&compilerItem, toolsRoot)
-	report.Items = append(report.Items, compilerItem)
-
-	// 4. Ninja (Recommended) or Make
-	ninjaItem := CheckItem{
-		ID:           "ninja",
-		Name:         "Ninja Build System",
-		Category:     "Tool",
-		Required:     false,
-		Downloadable: true,
-	}
-	if path, ok := LookPath("ninja"); ok {
-		ninjaItem.Found = true
-		ninjaItem.Path = path
-		if out, err := proc.Command(path, "--version").Output(); err == nil {
-			ninjaItem.Version = strings.TrimSpace(string(out))
-		}
-		if isUnderDir(path, toolsRoot) {
-			ninjaItem.Userspace = true
-			if ninjaItem.Version != "" {
-				ninjaItem.Version += " (userspace)"
-			} else {
-				ninjaItem.Version = "userspace"
-			}
-		}
-	} else {
-		ninjaItem.ErrorMsg = "Optional (speeds up compilation significantly)"
-	}
-	report.Items = append(report.Items, ninjaItem)
-
-	// 5. Vulkan Headers / SDK
-	vulkanItem := CheckItem{
-		ID:       "vulkan",
-		Name:     "Vulkan Headers / SDK",
-		Category: "Library",
-		Required: true,
-	}
-	checkVulkan(&vulkanItem)
-	report.Items = append(report.Items, vulkanItem)
-
-	// 6. Linux specific libraries & tools
 	if runtime.GOOS == "linux" {
-		// appimagetool (Optional for AppImage packaging)
-		appImageItem := CheckItem{
-			ID:           "appimagetool",
-			Name:         "AppImageTool (Linux AppImage)",
-			Category:     "Tool",
-			Required:     false,
-			Downloadable: true,
-		}
-		if path, ok := LookPath("appimagetool"); ok {
-			appImageItem.Found = true
-			appImageItem.Path = path
-			if isUnderDir(path, toolsRoot) {
-				appImageItem.Userspace = true
-				appImageItem.Version = "userspace"
-			} else {
-				appImageItem.Version = "System"
-			}
-		} else {
-			appImageItem.ErrorMsg = "Optional (needed for standalone Linux AppImage packaging)"
-		}
-		report.Items = append(report.Items, appImageItem)
-
-		// zlib (built in userspace when absent on system)
-		zlibItem := CheckItem{
-			ID:       "zlib",
-			Name:     "zlib development headers",
-			Category: "Library",
-			Required: true,
-			Found:    true,
-		}
-		if HasSystemZlib() && !UsingUserspaceCompiler() {
-			zlibItem.Version = "System"
-		} else {
-			zlibItem.Userspace = true
-			zlibItem.Version = "built by the Builder (userspace)"
-		}
-		report.Items = append(report.Items, zlibItem)
-
-		// libcurl (built in userspace when absent on system)
-		curlItem := CheckItem{
-			ID:       "libcurl",
-			Name:     "libcurl development headers",
-			Category: "Library",
-			Required: true,
-			Found:    true,
-		}
-		if HasSystemCurl() && !UsingUserspaceCompiler() {
-			curlItem.Version = "System"
-		} else {
-			curlItem.Userspace = true
-			curlItem.Version = "built by the Builder (userspace)"
-		}
-		report.Items = append(report.Items, curlItem)
-
-		// X11 / Wayland
-		displayItem := CheckItem{
-			ID:       "display_headers",
-			Name:     "X11 / Wayland development headers",
-			Category: "Library",
-			Required: false,
-		}
-		if fileExists("/usr/include/X11/Xlib.h") || fileExists("/usr/include/wayland-client.h") {
-			displayItem.Found = true
-		} else {
-			displayItem.ErrorMsg = "Missing X11/Wayland headers; SDL3 may build without a window backend"
-		}
-		report.Items = append(report.Items, displayItem)
+		report.Items = append(report.Items, linuxCheckItems(toolsRoot)...)
 	}
 
-	// 7. Graphics Hardware & HD Texturing capability
-	gpu := DetectGPU()
-	gpuItem := CheckItem{
-		ID:       "gpu_nvidia",
-		Name:     "Graphics Card (GPU)",
-		Category: "Hardware",
-		Required: false,
-		Found:    true,
-		Version:  gpu.Name,
-	}
-	if gpu.IsNvidia {
-		gpuItem.Name = "NVIDIA GPU (CUDA / HD Textures)"
-		gpuItem.ErrorMsg = "Compatible NVIDIA GPU detected: " + gpu.Name
-	} else {
-		gpuItem.Name = "Graphics Card (GPU)"
-		gpuItem.ErrorMsg = gpu.StatusMessage
-	}
-	report.Items = append(report.Items, gpuItem)
+	report.Items = append(report.Items, newGPUCheck())
 
-	// Calculate overall required status
 	report.AllRequiredMet = true
 	for _, item := range report.Items {
 		if item.Required && !item.Found {
@@ -270,16 +109,174 @@ func RunChecks() CheckReport {
 	return report
 }
 
-func checkCMake(item *CheckItem, toolsRoot string) {
+func newCMakeCheck(toolsRoot string) CheckItem {
+	item := CheckItem{
+		ID: "cmake", Name: "CMake (>= 3.20)", Category: "Tool",
+		Required: true, Downloadable: true,
+	}
+	checkCMake(&item, toolsRoot)
+	return item
+}
+
+func newGitCheck(toolsRoot string) CheckItem {
+	item := CheckItem{
+		ID: "git", Name: "Git", Category: "Tool",
+		Required: true, Downloadable: true,
+	}
+	checkGit(&item, toolsRoot)
+	return item
+}
+
+func newPythonCheck(toolsRoot string) CheckItem {
+	item := CheckItem{
+		ID: "python3", Name: "Python 3 (>= 3.12, optional)", Category: "Tool",
+		Required: false, Downloadable: true,
+	}
+	python, versionLine, ok := FindPython()
+	if !ok {
+		item.ErrorMsg = "Optional (only needed for HD texture upscaling)"
+		return item
+	}
+	item.Path = strings.Join(python, " ")
+	v := parseVersion(versionLine)
+	if isVersionOlder(v, "3.12") {
+		item.Version = v
+		item.ErrorMsg = fmt.Sprintf("Python %s is older than 3.12 (optional; >= 3.12 recommended for HD texture upscaling)", v)
+		return item
+	}
+	setToolFound(&item, item.Path, v, isUnderDir(python[0], toolsRoot))
+	return item
+}
+
+func newCompilerCheck(toolsRoot string) CheckItem {
+	item := CheckItem{
+		ID: "compiler", Name: "C++ Compiler (GCC / Clang / MSVC)", Category: "Compiler",
+		Required: true, Downloadable: true,
+	}
+	checkCompilers(&item, toolsRoot)
+	return item
+}
+
+func newNinjaCheck(toolsRoot string) CheckItem {
+	item := CheckItem{
+		ID: "ninja", Name: "Ninja Build System", Category: "Tool",
+		Required: false, Downloadable: true,
+	}
+	path, ok := LookPath("ninja")
+	if !ok {
+		item.ErrorMsg = "Optional (speeds up compilation significantly)"
+		return item
+	}
+	var version string
+	if out, err := proc.Command(path, "--version").Output(); err == nil {
+		version = strings.TrimSpace(string(out))
+	}
+	setToolFound(&item, path, version, isUnderDir(path, toolsRoot))
+	return item
+}
+
+func newVulkanCheck() CheckItem {
+	item := CheckItem{
+		ID: "vulkan", Name: "Vulkan Headers / SDK", Category: "Library",
+		Required: true,
+	}
+	checkVulkan(&item)
+	return item
+}
+
+func linuxCheckItems(toolsRoot string) []CheckItem {
+	appImageItem := CheckItem{
+		ID: "appimagetool", Name: "AppImageTool (Linux AppImage)", Category: "Tool",
+		Required: false, Downloadable: true,
+	}
+	if path, ok := LookPath("appimagetool"); ok {
+		appImageItem.Found = true
+		appImageItem.Path = path
+		if isUnderDir(path, toolsRoot) {
+			appImageItem.Userspace = true
+			appImageItem.Version = "userspace"
+		} else {
+			appImageItem.Version = "System"
+		}
+	} else {
+		appImageItem.ErrorMsg = "Optional (needed for standalone Linux AppImage packaging)"
+	}
+
+	zlibItem := newUserspaceOrSystemLibCheck("zlib", "zlib development headers", HasSystemZlib)
+	curlItem := newUserspaceOrSystemLibCheck("libcurl", "libcurl development headers", HasSystemCurl)
+
+	displayItem := CheckItem{
+		ID: "display_headers", Name: "X11 / Wayland development headers", Category: "Library",
+		Required: false,
+	}
+	if fileExists("/usr/include/X11/Xlib.h") || fileExists("/usr/include/wayland-client.h") {
+		displayItem.Found = true
+	} else {
+		displayItem.ErrorMsg = "Missing X11/Wayland headers; SDL3 may build without a window backend"
+	}
+
+	return []CheckItem{appImageItem, zlibItem, curlItem, displayItem}
+}
+
+func newUserspaceOrSystemLibCheck(id, name string, hasSystem func() bool) CheckItem {
+	item := CheckItem{
+		ID: id, Name: name, Category: "Library",
+		Required: true, Found: true,
+	}
+	if hasSystem() && !UsingUserspaceCompiler() {
+		item.Version = "System"
+		return item
+	}
+	item.Userspace = true
+	item.Version = "built by the Builder (userspace)"
+	return item
+}
+
+func newGPUCheck() CheckItem {
+	gpu := DetectGPU()
+	item := CheckItem{
+		ID: "gpu_nvidia", Name: "Graphics Card (GPU)", Category: "Hardware",
+		Required: false, Found: true, Version: gpu.Name,
+	}
+	if gpu.IsNvidia {
+		item.Name = "NVIDIA GPU (CUDA / HD Textures)"
+		item.ErrorMsg = "Compatible NVIDIA GPU detected: " + gpu.Name
+	} else {
+		item.ErrorMsg = gpu.StatusMessage
+	}
+	return item
+}
+
+func toolCandidates(name string) []string {
 	var candidates []string
-	if path, ok := LookPath("cmake"); ok {
+	if path, ok := LookPath(name); ok {
 		candidates = append(candidates, path)
 	}
 	if !UserspaceOnly() {
-		if sysPath, err := exec.LookPath("cmake"); err == nil && !slices.Contains(candidates, sysPath) {
+		if sysPath, err := exec.LookPath(name); err == nil && !slices.Contains(candidates, sysPath) {
 			candidates = append(candidates, sysPath)
 		}
 	}
+	return candidates
+}
+
+func setToolFound(item *CheckItem, path, version string, userspace bool) {
+	item.Found = true
+	item.Path = path
+	item.Version = version
+	item.Userspace = userspace
+	if !userspace {
+		return
+	}
+	if item.Version != "" {
+		item.Version += " (userspace)"
+		return
+	}
+	item.Version = "userspace"
+}
+
+func checkCMake(item *CheckItem, toolsRoot string) {
+	candidates := toolCandidates("cmake")
 	if len(candidates) == 0 {
 		item.ErrorMsg = "CMake is not installed or not in PATH"
 		return
@@ -290,9 +287,7 @@ func checkCMake(item *CheckItem, toolsRoot string) {
 		vs, hasVS = FindVisualStudio()
 	}
 
-	var firstErr string
-	var firstPath string
-	var firstVer string
+	var firstErr, firstPath, firstVer string
 	for _, path := range candidates {
 		out, err := proc.Command(path, "--version").Output()
 		if err != nil {
@@ -317,22 +312,40 @@ func checkCMake(item *CheckItem, toolsRoot string) {
 				continue
 			}
 		}
-		item.Found = true
-		item.Path = path
-		item.Version = v
-		if isUnderDir(path, toolsRoot) {
-			item.Userspace = true
-			item.Version += " (userspace)"
-		}
+		setToolFound(item, path, v, isUnderDir(path, toolsRoot))
 		return
 	}
 	item.Path = firstPath
 	item.Version = firstVer
 	if firstErr != "" {
 		item.ErrorMsg = firstErr
-	} else {
-		item.ErrorMsg = "CMake could not be executed"
+		return
 	}
+	item.ErrorMsg = "CMake could not be executed"
+}
+
+func checkGit(item *CheckItem, toolsRoot string) {
+	candidates := toolCandidates("git")
+	if len(candidates) == 0 {
+		item.ErrorMsg = "Git is not installed or not in PATH"
+		return
+	}
+
+	for _, path := range candidates {
+		out, err := proc.Command(path, "--version").Output()
+		if err != nil {
+			continue
+		}
+		v := parseVersion(string(out))
+		if v == "" {
+			v = strings.TrimSpace(string(out))
+		}
+		setToolFound(item, path, v, isUnderDir(path, toolsRoot))
+		return
+	}
+
+	item.Path = candidates[0]
+	item.ErrorMsg = "Git could not be executed"
 }
 
 func checkCompilers(item *CheckItem, toolsRoot string) {

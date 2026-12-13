@@ -24,7 +24,11 @@ func TestOnlyMissingRequiredToolsAreInstalled(t *testing.T) {
 
 func TestWindowsAddsCppToExistingVisualStudio(t *testing.T) {
 	vs := VisualStudio{Path: `C:\VS\18\BuildTools`, DisplayName: "Visual Studio Build Tools 2026"}
-	steps := installSteps("windows", []string{"compiler"}, &vs)
+	steps := installSteps("windows", []string{"git"}, nil)
+	if len(steps) != 1 || !strings.Contains(steps[0].Command, "Git.Git") {
+		t.Errorf("steps = %+v, expected Git.Git winget install", steps)
+	}
+	steps = installSteps("windows", []string{"compiler"}, &vs)
 	if len(steps) != 1 || !strings.Contains(steps[0].Command, `modify --installPath "C:\VS\18\BuildTools"`) ||
 		strings.Contains(steps[0].Command, "winget") {
 		t.Errorf("steps = %+v, expected the Visual Studio Installer to add the C++ workload", steps)
@@ -37,13 +41,13 @@ func TestWindowsAddsCppToExistingVisualStudio(t *testing.T) {
 
 func TestLinuxUsesTheDistributionsPackageManager(t *testing.T) {
 	cases := map[string]string{
-		"debian":   "sudo apt update && sudo apt install -y g++ zlib1g-dev",
-		"fedora":   "sudo dnf install -y gcc-c++ zlib-devel",
-		"arch":     "sudo pacman -S --needed --noconfirm gcc zlib",
-		"opensuse": "sudo zypper install -y gcc-c++ zlib-devel",
+		"debian":   "sudo apt update && sudo apt install -y git g++ zlib1g-dev",
+		"fedora":   "sudo dnf install -y git gcc-c++ zlib-devel",
+		"arch":     "sudo pacman -S --needed --noconfirm git gcc zlib",
+		"opensuse": "sudo zypper install -y git gcc-c++ zlib-devel",
 	}
 	for distro, want := range cases {
-		steps := installSteps(distro, []string{"compiler", "zlib"}, nil)
+		steps := installSteps(distro, []string{"git", "compiler", "zlib"}, nil)
 		if len(steps) != 1 || steps[0].Command != want {
 			t.Errorf("%s: steps = %+v, expected %q", distro, steps, want)
 		}

@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 var fontNames = []string{"CafeCn.ttf", "CafeKr.ttf", "CafeStd.ttf", "CafeTw.ttf"}
@@ -166,13 +168,55 @@ func ensureFflDatabases(gameFolder string, log func(string, ...interface{})) err
 	return nil
 }
 
+const downloadMaxAttempts = 4
+
+var downloadRetryDelay = time.Second
+
+type permanentDownloadError struct {
+	err error
+}
+
+func (e permanentDownloadError) Error() string { return e.err.Error() }
+func (e permanentDownloadError) Unwrap() error { return e.err }
+
+func isRetryableHTTPStatus(code int) bool {
+	return code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500
+}
+
 func downloadFile(ctx context.Context, url, dest string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	var lastErr error
+	for attempt := range downloadMaxAttempts {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := downloadFileOnce(ctx, url, dest)
+		if err == nil {
+			return nil
+		}
+		var perm permanentDownloadError
+		if errors.As(err, &perm) || ctx.Err() != nil {
+			return err
+		}
+		lastErr = err
+		if attempt+1 == downloadMaxAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(downloadRetryDelay << attempt):
+		}
+	}
+	return lastErr
+}
+
+func downloadFileOnce(ctx context.Context, url, dest string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return permanentDownloadError{err: err}
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -180,13 +224,17 @@ func downloadFile(ctx context.Context, url, dest string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP error %s", resp.Status)
+		httpErr := fmt.Errorf("HTTP error %s", resp.Status)
+		if !isRetryableHTTPStatus(resp.StatusCode) {
+			return permanentDownloadError{err: httpErr}
+		}
+		return httpErr
 	}
 
 	tmpFile := dest + ".part"
 	out, err := os.Create(tmpFile)
 	if err != nil {
-		return err
+		return permanentDownloadError{err: err}
 	}
 
 	if _, err := io.Copy(out, resp.Body); err != nil {
@@ -196,13 +244,16 @@ func downloadFile(ctx context.Context, url, dest string) error {
 	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(tmpFile)
-		return err
+		return permanentDownloadError{err: err}
 	}
 	if err := ctx.Err(); err != nil {
 		_ = os.Remove(tmpFile)
 		return err
 	}
-	return os.Rename(tmpFile, dest)
+	if err := os.Rename(tmpFile, dest); err != nil {
+		return permanentDownloadError{err: err}
+	}
+	return nil
 }
 
 func fileHash(path string) (string, error) {
