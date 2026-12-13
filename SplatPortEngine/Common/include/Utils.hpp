@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <initializer_list>
 #include <optional>
 #include <sstream>
@@ -107,6 +108,16 @@ std::optional<std::string> ReadTextFile(const std::string& Path, std::string* Ou
 std::optional<std::vector<uint8_t>> ReadBinaryFile(const std::string& Path, std::string* OutError = nullptr);
 bool WriteTextFile(const std::string& Path, std::string_view Content, std::string* OutError = nullptr);
 bool WriteFileIfChanged(const std::string& Path, std::string_view Content, std::string* OutError = nullptr);
+bool ReadFileBytes(const std::filesystem::path& Path, std::vector<uint8_t>& Out);
+bool WriteFileAtomic(const std::filesystem::path& Path, const void* Data, size_t Size);
+bool WriteFileAtomic(const std::filesystem::path& Path, std::string_view Content);
+bool WriteFileAtomic(const std::filesystem::path& Path, const std::filesystem::path& Tmp, const void* Data,
+                     size_t Size);
+bool WriteFileAtomic(const std::filesystem::path& Path, const std::filesystem::path& Tmp, std::string_view Content);
+bool WriteFileAtomic(const std::filesystem::path& Path, std::string_view Content);
+bool WriteFileAtomic(const std::filesystem::path& Path, const std::filesystem::path& Tmp, const void* Data,
+                     size_t Size);
+bool WriteFileAtomic(const std::filesystem::path& Path, const std::filesystem::path& Tmp, std::string_view Content);
 
 // Environment utilities: IsEnv reports a variable set to a non-empty value, GetEnv returns that value.
 inline bool IsEnv(const char* Name) {

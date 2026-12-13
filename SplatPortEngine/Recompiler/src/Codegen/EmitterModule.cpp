@@ -1,6 +1,9 @@
 #include "Codegen/CppEmitter.hpp"
 #include "Utils.hpp"
+#include "Utils/ProgressReporter.hpp"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -112,6 +115,9 @@ bool CppEmitter::Emit(const std::filesystem::path& OutDir) {
     const std::string Hdr = Ir.Name + ".h";
     std::string Err;
 
+    Utils::TraceLog(Utils::LogLevel::Info, "Codegen",
+                    "Emitting C++ headers, data sections, and registry (%zu functions)...", Ir.Functions.size());
+
     {
         const auto Path = OutDir / Hdr;
         std::ostringstream Out;
@@ -167,24 +173,53 @@ bool CppEmitter::Emit(const std::filesystem::path& OutDir) {
     }
 
     const auto Shards = Detail::BuildBalancedShards(Ir, Config);
+    size_t TotalInstrs = 0;
+    for (const auto& Shard : Shards) {
+        for (size_t Idx : Shard) TotalInstrs += Detail::CountFunctionInstructions(Ir.Functions[Idx]);
+    }
+    const bool TrackInstrs = TotalInstrs > 0;
+    const size_t ProgressTotal = TrackInstrs ? TotalInstrs : Shards.size();
+    std::atomic<size_t> PartsDone{0};
+    std::atomic<size_t> FuncsDone{0};
+    std::atomic<size_t> InstrsDone{0};
+    const size_t TotalFuncs = Ir.Functions.size();
+    const size_t TotalParts = Shards.size();
+    Utils::TraceLog(Utils::LogLevel::Info, "Codegen", "Recompiling %zu functions across %zu C++ shards...", TotalFuncs,
+                    TotalParts);
+
     std::set<std::string> LiveParts;
-    for (size_t Part = 0; Part < Shards.size(); ++Part) {
-        char Suffix[32];
-        std::snprintf(Suffix, sizeof(Suffix), "_part%04zu.cpp", Part);
-        const auto Path = OutDir / (Ir.Name + Suffix);
-        LiveParts.insert(Path.filename().string());
+    {
+        Utils::ProgressReporter EmitProgress("Codegen", "Recompiling to C++", TrackInstrs ? InstrsDone : PartsDone,
+                                             ProgressTotal, std::chrono::seconds(1), [&]() {
+                                                 return std::to_string(PartsDone.load(std::memory_order_relaxed)) +
+                                                        "/" + std::to_string(TotalParts) + " files, " +
+                                                        std::to_string(FuncsDone.load(std::memory_order_relaxed)) +
+                                                        "/" + std::to_string(TotalFuncs) + " funcs";
+                                             });
+        for (size_t Part = 0; Part < Shards.size(); ++Part) {
+            char Suffix[32];
+            std::snprintf(Suffix, sizeof(Suffix), "_part%04zu.cpp", Part);
+            const auto Path = OutDir / (Ir.Name + Suffix);
+            LiveParts.insert(Path.filename().string());
 
-        std::ostringstream Out;
-        EmitFilePrologue(Out);
-        Out << "#include \"" << Hdr << "\"\n";
-        if (!InlineCandidates.empty()) Out << "#include \"" << InlineHdr << "\"\n";
-        Out << "\n";
+            std::ostringstream Out;
+            EmitFilePrologue(Out);
+            Out << "#include \"" << Hdr << "\"\n";
+            if (!InlineCandidates.empty()) Out << "#include \"" << InlineHdr << "\"\n";
+            Out << "\n";
 
-        for (size_t Idx : Shards[Part]) EmitFunction(Ir.Functions[Idx], Out);
-        if (!Utils::WriteFileIfChanged(Path.string(), Out.str(), &Err)) {
-            LastErrorText = "Cannot write " + Path.string() + ": " + Err;
-            return false;
+            for (size_t Idx : Shards[Part]) {
+                EmitFunction(Ir.Functions[Idx], Out);
+                FuncsDone.fetch_add(1u, std::memory_order_relaxed);
+                InstrsDone.fetch_add(Detail::CountFunctionInstructions(Ir.Functions[Idx]), std::memory_order_relaxed);
+            }
+            if (!Utils::WriteFileIfChanged(Path.string(), Out.str(), &Err)) {
+                LastErrorText = "Cannot write " + Path.string() + ": " + Err;
+                return false;
+            }
+            PartsDone.fetch_add(1u, std::memory_order_relaxed);
         }
+        EmitProgress.Stop();
     }
 
     return Detail::ArchiveObsoleteParts(OutDir, Ir.Name, LiveParts, LastErrorText);

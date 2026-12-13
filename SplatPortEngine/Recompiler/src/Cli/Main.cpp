@@ -12,50 +12,13 @@
 #include "Manifest/ManifestParser.hpp"
 #include "Patches/ManifestPatches.hpp"
 #include "Utils.hpp"
+#include "Utils/ProgressReporter.hpp"
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
-
-namespace SplatPortEngine::Recompiler::Cli::Detail {
-
-static int HandleInspectCommands(const CliOptions& Opts, const Core::Rpx::RpxModule& Rpx) {
-    if (Opts.CommandKind == Command::Inspect) {
-        Utils::TraceStream(Utils::LogLevel::Info, nullptr)
-            << "Module: " << Rpx.Name << "\nEntry point: " << Utils::FormatHex32(Rpx.EntryPoint)
-            << "\nSDA: " << Utils::FormatHex32(Rpx.FileInfo.SdaBase)
-            << "\nSDA2: " << Utils::FormatHex32(Rpx.FileInfo.Sda2Base) << "\nSections: " << Rpx.Sections.size()
-            << "\nSymbols: " << Rpx.Symbols.size() << "\nImports: " << Rpx.Imports.size()
-            << "\nExports: " << Rpx.Exports.size() << "\nRelocations: " << Rpx.Relocations.size();
-        return EXIT_SUCCESS;
-    }
-    if (Opts.CommandKind == Command::ListSymbols) {
-        for (const auto& Sym : Rpx.Symbols)
-            Utils::TraceStream(Utils::LogLevel::Info, nullptr) << Utils::FormatHex32(Sym.Address) << "  " << Sym.Name;
-        return EXIT_SUCCESS;
-    }
-    if (Opts.CommandKind == Command::ListSections) {
-        for (const auto& Sec : Rpx.Sections)
-            Utils::TraceStream(Utils::LogLevel::Info, nullptr)
-                << Sec.Name << "  addr=" << Utils::FormatHex32(Sec.Address)
-                << "  size=" << Utils::FormatHex32(Sec.Size);
-        return EXIT_SUCCESS;
-    }
-    if (Opts.CommandKind == Command::ListExports) {
-        for (const auto& Exp : Rpx.Exports)
-            Utils::TraceStream(Utils::LogLevel::Info, nullptr) << Utils::FormatHex32(Exp.Address) << "  " << Exp.Name;
-        return EXIT_SUCCESS;
-    }
-    if (Opts.CommandKind == Command::ListImports) {
-        for (const auto& Imp : Rpx.Imports)
-            Utils::TraceStream(Utils::LogLevel::Info, nullptr)
-                << Imp.FromModule << "!" << Imp.Name << "  stub=" << Utils::FormatHex32(Imp.StubAddress);
-        return EXIT_SUCCESS;
-    }
-    return -1;
-}
-
-} // namespace SplatPortEngine::Recompiler::Cli::Detail
 
 int main(int Argc, char** Argv) {
     using namespace SplatPortEngine;
@@ -92,8 +55,12 @@ int main(int Argc, char** Argv) {
     }
     if (!Opts->RplPaths.empty() && !Linker.Link(Rpx)) return EXIT_FAILURE;
 
-    if (const int Rc = Cli::Detail::HandleInspectCommands(*Opts, Rpx); Rc >= 0) return Rc;
+    if (const int Rc = Cli::HandleInspectCommands(*Opts, Rpx); Rc >= 0) return Rc;
     if (Opts->NoCodegen) return EXIT_SUCCESS;
+
+    SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Info, "Recompiler",
+                                     "Loaded RPX %s (%zu sections, %zu symbols)", Rpx.Name.c_str(), Rpx.Sections.size(),
+                                     Rpx.Symbols.size());
 
     std::string ManifestPath;
     auto ManifestOpt = Cli::LoadManifestForCli(*Opts, Argv[0], &ManifestPath);
@@ -162,7 +129,11 @@ int main(int Argc, char** Argv) {
         }
     }
 
+    SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Info, "Discovery",
+                                     "Discovering functions in %s...", Rpx.Name.c_str());
     const auto Boundaries = Discovery.Discover();
+    SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Info, "Discovery", "Discovered %zu functions",
+                                     Boundaries.size());
     if (Opts->Verbose) {
         SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Info, "Discovery",
                                          "Found %zu functions (pre=%u, post=%u, relocs=%u, tails=%u, thunks=%u)",
@@ -177,14 +148,21 @@ int main(int Argc, char** Argv) {
     IrMod.IsRpx = true;
 
     uint32_t BuiltOk = 0, BuiltFail = 0;
-    for (const auto& Boundary : Boundaries) {
-        if (auto Func = CfgBuilder.Build(Boundary.Start, Boundary.Name)) {
-            Ir::OptimizeFunction(*Func);
-            IrMod.Functions.push_back(std::move(*Func));
-            ++BuiltOk;
-        } else {
-            ++BuiltFail;
+    std::atomic<size_t> BuiltCount{0};
+    {
+        Utils::ProgressReporter CfgProgress("CFG", "Lifting & optimizing IR", BuiltCount, Boundaries.size(),
+                                            std::chrono::seconds(1));
+        for (const auto& Boundary : Boundaries) {
+            if (auto Func = CfgBuilder.Build(Boundary.Start, Boundary.Name)) {
+                Ir::OptimizeFunction(*Func);
+                IrMod.Functions.push_back(std::move(*Func));
+                ++BuiltOk;
+            } else {
+                ++BuiltFail;
+            }
+            BuiltCount.fetch_add(1u, std::memory_order_relaxed);
         }
+        CfgProgress.Stop();
     }
     if (Opts->Verbose)
         SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Info, "CFG",

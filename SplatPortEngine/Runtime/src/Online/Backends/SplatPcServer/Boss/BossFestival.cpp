@@ -1,5 +1,6 @@
 #include "Online/Backends/SplatPcServer/Boss/BossScheduleDetail.hpp"
 #include "Online/Backends/SplatPcServer/Boss/Byaml.hpp"
+#include "Utils.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -162,8 +163,8 @@ std::vector<std::string> WriteBossFiles(const std::filesystem::path& BossDir, in
     try {
         const std::string Blob = ByamlDump(
             BuildSchedule(BossDetail::ReadPlanFile(BossDir / "planning.json", DefaultSchedulePlan()), NowMicros));
-        if (!BossDetail::WriteFileAtomic(BossDir / "schdat2" / "VSSetting.byaml", BossDir / "schdat2" / "VSSetting.tmp",
-                                         Blob))
+        if (!Utils::WriteFileAtomic(BossDir / "schdat2" / "VSSetting.byaml", BossDir / "schdat2" / "VSSetting.tmp",
+                                    Blob))
             Problems.push_back("cannot write VSSetting.byaml");
     } catch (const std::exception& E) {
         Problems.push_back(std::string("planning.json: ") + E.what());
@@ -177,7 +178,7 @@ std::vector<std::string> WriteBossFiles(const std::filesystem::path& BossDir, in
                  {"Festival.byaml", ByamlDump(Data)},
                  {"HapTexture.bfres", EmptyBfres(std::string("HapTexture_") + IdBuf)},
                  {"PanelTexture.bfres", EmptyBfres(std::string("PanelTexture_") + IdBuf)}}) {
-            if (!BossDetail::WriteFileAtomic(Dir / FileName, Dir / (FileName + ".tmp"), Content))
+            if (!Utils::WriteFileAtomic(Dir / FileName, Dir / (FileName + ".tmp"), Content))
                 Problems.push_back("cannot write " + FileName);
         }
     } catch (const std::exception& E) {

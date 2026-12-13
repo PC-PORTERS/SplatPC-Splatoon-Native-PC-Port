@@ -26,6 +26,5 @@ std::string RuleName(const SchedulePlan& R);
 std::string DateText(const SchedulePlan& Value);
 SchedulePlan MergedPlan(const SchedulePlan& Defaults, const SchedulePlan& Input);
 SchedulePlan ReadPlanFile(const std::filesystem::path& Path, const SchedulePlan& Defaults);
-bool WriteFileAtomic(const std::filesystem::path& Path, std::filesystem::path Tmp, const std::string& Content);
 
 } // namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer::Boss::BossDetail

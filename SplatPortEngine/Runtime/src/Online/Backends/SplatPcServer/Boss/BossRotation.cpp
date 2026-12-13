@@ -93,22 +93,6 @@ SchedulePlan ReadPlanFile(const std::filesystem::path& Path, const SchedulePlan&
     return Plan;
 }
 
-bool WriteFileAtomic(const std::filesystem::path& Path, std::filesystem::path Tmp, const std::string& Content) {
-#if defined(_WIN32)
-    Tmp += "." + std::to_string(_getpid());
-#else
-    Tmp += "." + std::to_string(int(getpid()));
-#endif
-    std::error_code Ec;
-    std::filesystem::create_directories(Path.parent_path(), Ec);
-    {
-        std::ofstream Out(Tmp, std::ios::binary | std::ios::trunc);
-        if (!Out || !Out.write(Content.data(), std::streamsize(Content.size())) || !Out.flush()) return false;
-    }
-    std::filesystem::rename(Tmp, Path, Ec);
-    return !Ec;
-}
-
 } // namespace BossDetail
 
 class RotationDecks {
