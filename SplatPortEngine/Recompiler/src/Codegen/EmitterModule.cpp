@@ -110,68 +110,57 @@ CppEmitter::CppEmitter(const Ir::IrModule& Module, const Core::Rpx::RpxModule& R
                        const Core::Linker::Linker& LinkerRef, NamingContext Names, EmitConfig Config)
     : Ir(Module), Rpx(RpxModule), Linker(LinkerRef), Names(std::move(Names)), Config(std::move(Config)) {}
 
-bool CppEmitter::Emit(const std::filesystem::path& OutDir) {
-    std::filesystem::create_directories(OutDir);
-    const std::string Hdr = Ir.Name + ".h";
+bool CppEmitter::WriteGeneratedFile(const std::filesystem::path& Path, std::string_view Content) {
     std::string Err;
+    if (!Utils::WriteFileIfChanged(Path.string(), Content, &Err)) {
+        LastErrorText = "Cannot write " + Path.string() + ": " + Err;
+        return false;
+    }
+    return true;
+}
 
+bool CppEmitter::EmitModuleSupportFiles(const std::filesystem::path& OutDir, const std::string& Hdr,
+                                        const std::string& InlineHdr) {
     Utils::TraceLog(Utils::LogLevel::Info, "Codegen",
                     "Emitting C++ headers, data sections, and registry (%zu functions)...", Ir.Functions.size());
-
     {
-        const auto Path = OutDir / Hdr;
         std::ostringstream Out;
         EmitHeader(Out);
-        if (!Utils::WriteFileIfChanged(Path.string(), Out.str(), &Err)) {
-            LastErrorText = "Cannot write " + Path.string() + ": " + Err;
-            return false;
-        }
+        if (!WriteGeneratedFile(OutDir / Hdr, Out.str())) return false;
     }
 
-    const std::string InlineHdr = Ir.Name + "_inline.h";
     CollectInlineCandidates();
     if (!InlineCandidates.empty()) {
-        const auto Path = OutDir / InlineHdr;
         std::ostringstream Out;
         EmitInlineHeader(Out);
-        if (!Utils::WriteFileIfChanged(Path.string(), Out.str(), &Err)) {
-            LastErrorText = "Cannot write " + Path.string() + ": " + Err;
-            return false;
-        }
+        if (!WriteGeneratedFile(OutDir / InlineHdr, Out.str())) return false;
     }
 
     if (Config.EmitDataSections && !Ir.DataSections.empty()) {
-        const auto Path = OutDir / (Ir.Name + "_data.cpp");
         std::ostringstream Out;
         EmitFilePrologue(Out);
         Out << "#include \"" << Hdr << "\"\n\n";
         EmitData(Out);
-        if (!Utils::WriteFileIfChanged(Path.string(), Out.str(), &Err)) {
-            LastErrorText = "Cannot write " + Path.string() + ": " + Err;
-            return false;
-        }
+        if (!WriteGeneratedFile(OutDir / (Ir.Name + "_data.cpp"), Out.str())) return false;
     }
 
-    {
-        const auto Path = OutDir / (Ir.Name + "_register.cpp");
-        std::ostringstream Out;
-        Out << Detail::GeneratedBanner << "\n#include <" << Config.RuntimeHeader << ">\n#include \"" << Hdr
-            << "\"\n\nextern \"C\" void " << Ir.Name << "_game_register(CPUState* Cpu) {\n";
-        for (const auto& Func : Ir.Functions) {
-            const std::string Fn = Names.FunctionName(Func.EntryAddr, Func.Name);
-            const bool Hooked = Config.Hooked.contains(Func.EntryAddr);
-            Out << "    SplatPortEngine::Runtime::RegisterFunc(Cpu, 0x" << std::hex << std::uppercase << Func.EntryAddr
-                << "u, " << Fn << "_entry);\n"
-                << "    SplatPortEngine::Runtime::RegisterGuestBody(0x" << Func.EntryAddr
-                << "u, reinterpret_cast<void*>(" << Fn << "), " << (Hooked ? "true" : "false") << ");\n";
-        }
-        Out << "}\n";
-        if (!Utils::WriteFileIfChanged(Path.string(), Out.str(), &Err)) {
-            LastErrorText = "Cannot write " + Path.string() + ": " + Err;
-            return false;
-        }
+    std::ostringstream RegOut;
+    RegOut << Detail::GeneratedBanner << "\n#include <" << Config.RuntimeHeader << ">\n#include \"" << Hdr
+           << "\"\n\nextern \"C\" void " << Ir.Name << "_game_register(CPUState* Cpu) {\n";
+    for (const auto& Func : Ir.Functions) {
+        const std::string Fn = Names.FunctionName(Func.EntryAddr, Func.Name);
+        const bool Hooked = Config.Hooked.contains(Func.EntryAddr);
+        RegOut << "    SplatPortEngine::Runtime::RegisterFunc(Cpu, 0x" << std::hex << std::uppercase << Func.EntryAddr
+               << "u, " << Fn << "_entry);\n"
+               << "    SplatPortEngine::Runtime::RegisterGuestBody(0x" << Func.EntryAddr
+               << "u, reinterpret_cast<void*>(" << Fn << "), " << (Hooked ? "true" : "false") << ");\n";
     }
+    RegOut << "}\n";
+    return WriteGeneratedFile(OutDir / (Ir.Name + "_register.cpp"), RegOut.str());
+}
 
+bool CppEmitter::EmitFunctionShards(const std::filesystem::path& OutDir, const std::string& Hdr,
+                                    const std::string& InlineHdr, std::set<std::string>& OutLiveParts) {
     const auto Shards = Detail::BuildBalancedShards(Ir, Config);
     size_t TotalInstrs = 0;
     for (const auto& Shard : Shards) {
@@ -187,41 +176,45 @@ bool CppEmitter::Emit(const std::filesystem::path& OutDir) {
     Utils::TraceLog(Utils::LogLevel::Info, "Codegen", "Recompiling %zu functions across %zu C++ shards...", TotalFuncs,
                     TotalParts);
 
-    std::set<std::string> LiveParts;
-    {
-        Utils::ProgressReporter EmitProgress("Codegen", "Recompiling to C++", TrackInstrs ? InstrsDone : PartsDone,
-                                             ProgressTotal, std::chrono::seconds(1), [&]() {
-                                                 return std::to_string(PartsDone.load(std::memory_order_relaxed)) +
-                                                        "/" + std::to_string(TotalParts) + " files, " +
-                                                        std::to_string(FuncsDone.load(std::memory_order_relaxed)) +
-                                                        "/" + std::to_string(TotalFuncs) + " funcs";
-                                             });
-        for (size_t Part = 0; Part < Shards.size(); ++Part) {
-            char Suffix[32];
-            std::snprintf(Suffix, sizeof(Suffix), "_part%04zu.cpp", Part);
-            const auto Path = OutDir / (Ir.Name + Suffix);
-            LiveParts.insert(Path.filename().string());
+    Utils::ProgressReporter EmitProgress("Codegen", "Recompiling to C++", TrackInstrs ? InstrsDone : PartsDone,
+                                         ProgressTotal, std::chrono::seconds(1), [&]() {
+                                             return std::to_string(PartsDone.load(std::memory_order_relaxed)) + "/" +
+                                                    std::to_string(TotalParts) + " files, " +
+                                                    std::to_string(FuncsDone.load(std::memory_order_relaxed)) + "/" +
+                                                    std::to_string(TotalFuncs) + " funcs";
+                                         });
+    for (size_t Part = 0; Part < Shards.size(); ++Part) {
+        char Suffix[32];
+        std::snprintf(Suffix, sizeof(Suffix), "_part%04zu.cpp", Part);
+        const auto Path = OutDir / (Ir.Name + Suffix);
+        OutLiveParts.insert(Path.filename().string());
 
-            std::ostringstream Out;
-            EmitFilePrologue(Out);
-            Out << "#include \"" << Hdr << "\"\n";
-            if (!InlineCandidates.empty()) Out << "#include \"" << InlineHdr << "\"\n";
-            Out << "\n";
+        std::ostringstream Out;
+        EmitFilePrologue(Out);
+        Out << "#include \"" << Hdr << "\"\n";
+        if (!InlineCandidates.empty()) Out << "#include \"" << InlineHdr << "\"\n";
+        Out << "\n";
 
-            for (size_t Idx : Shards[Part]) {
-                EmitFunction(Ir.Functions[Idx], Out);
-                FuncsDone.fetch_add(1u, std::memory_order_relaxed);
-                InstrsDone.fetch_add(Detail::CountFunctionInstructions(Ir.Functions[Idx]), std::memory_order_relaxed);
-            }
-            if (!Utils::WriteFileIfChanged(Path.string(), Out.str(), &Err)) {
-                LastErrorText = "Cannot write " + Path.string() + ": " + Err;
-                return false;
-            }
-            PartsDone.fetch_add(1u, std::memory_order_relaxed);
+        for (size_t Idx : Shards[Part]) {
+            EmitFunction(Ir.Functions[Idx], Out);
+            FuncsDone.fetch_add(1u, std::memory_order_relaxed);
+            InstrsDone.fetch_add(Detail::CountFunctionInstructions(Ir.Functions[Idx]), std::memory_order_relaxed);
         }
-        EmitProgress.Stop();
+        if (!WriteGeneratedFile(Path, Out.str())) return false;
+        PartsDone.fetch_add(1u, std::memory_order_relaxed);
     }
+    EmitProgress.Stop();
+    return true;
+}
 
+bool CppEmitter::Emit(const std::filesystem::path& OutDir) {
+    std::filesystem::create_directories(OutDir);
+    const std::string Hdr = Ir.Name + ".h";
+    const std::string InlineHdr = Ir.Name + "_inline.h";
+    if (!EmitModuleSupportFiles(OutDir, Hdr, InlineHdr)) return false;
+
+    std::set<std::string> LiveParts;
+    if (!EmitFunctionShards(OutDir, Hdr, InlineHdr, LiveParts)) return false;
     return Detail::ArchiveObsoleteParts(OutDir, Ir.Name, LiveParts, LastErrorText);
 }
 
