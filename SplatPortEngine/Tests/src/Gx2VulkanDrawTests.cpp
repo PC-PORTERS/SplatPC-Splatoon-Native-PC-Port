@@ -17,7 +17,7 @@
 
 namespace SplatPortEngine::Tests {
 
-namespace {
+namespace Gx2VulkanDrawTestsDetail {
 
 using Utils::WriteBe32;
 using Utils::WriteLe32;
@@ -113,7 +113,9 @@ std::array<uint8_t, 4> ReadBackPixel(std::vector<uint8_t>& Mem, uint32_t SrcSurf
     return {Mem[DstImgAddr + 0u], Mem[DstImgAddr + 1u], Mem[DstImgAddr + 2u], Mem[DstImgAddr + 3u]};
 }
 
-} // namespace
+} // namespace Gx2VulkanDrawTestsDetail
+
+using namespace Gx2VulkanDrawTestsDetail;
 
 TEST_CASE("Vulkan GX2 clears and draws real shaders with VBO and UBO readback", "[renderer][vulkan][draw]") {
     using namespace Renderer::Backends::Gx2;

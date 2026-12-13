@@ -18,7 +18,7 @@
 
 namespace SplatPortEngine::Tests {
 
-namespace {
+namespace Gx2VulkanOpt2TestsDetail {
 
 void WriteBe32Opt2(std::vector<uint8_t>& Mem, uint32_t Addr, uint32_t Value) {
     Runtime::Write32(Mem.data(), Addr, Value);
@@ -95,7 +95,9 @@ void SetupQuadTestRender(std::vector<uint8_t>& Mem) {
     SetBlendControl(false, 1u, 0u, 0u, 1u, 0u, 0u);
 }
 
-} // namespace
+} // namespace Gx2VulkanOpt2TestsDetail
+
+using namespace Gx2VulkanOpt2TestsDetail;
 
 TEST_CASE("GPU streamout mirror resolves VBO subranges and ignores GPU_STREAM_OUT invalidation",
           "[renderer][vulkan][streamout]") {

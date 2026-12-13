@@ -6,7 +6,7 @@
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 
-namespace {
+namespace Gx2DisplayListLookupDetail {
 
 struct TaggedSlot {
     uint32_t Key{UINT32_MAX};
@@ -33,7 +33,9 @@ struct UntaggedSet {
     UntaggedSlot Ways[2]{};
 };
 
-} // namespace
+} // namespace Gx2DisplayListLookupDetail
+
+using namespace Gx2DisplayListLookupDetail;
 
 DisplayListCallTarget ResolveDisplayListCall(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, SharedCommands& OutCmds,
                                              SharedBaked& OutBaked) {

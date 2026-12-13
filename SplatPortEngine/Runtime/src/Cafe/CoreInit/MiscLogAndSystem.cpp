@@ -13,7 +13,7 @@
 
 namespace SplatPortEngine::Runtime::Cafe::CoreInitDetail {
 
-namespace {
+namespace MiscLogAndSystemDetail {
 
 constexpr size_t GuestFormatCap = 1024u;
 constexpr size_t GuestStringCap = 2048u;
@@ -248,7 +248,9 @@ std::string FormatGuestVaList(const CPUState* Cpu, uint32_t FmtAddr, uint32_t Va
     return FormatGuest(&Copy, FmtAddr, 4u);
 }
 
-} // namespace
+} // namespace MiscLogAndSystemDetail
+
+using namespace MiscLogAndSystemDetail;
 
 static void OSReport(CPUState* Cpu) {
     const uint32_t Addr = Arg(Cpu, 0);

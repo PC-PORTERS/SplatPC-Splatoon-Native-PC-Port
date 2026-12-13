@@ -20,7 +20,7 @@
 
 namespace SplatPortEngine::Tests {
 
-namespace {
+namespace Gx2VulkanOptTestsDetail {
 
 void WriteBe32Opt(std::vector<uint8_t>& Mem, uint32_t Addr, uint32_t Value) {
     Runtime::Write32(Mem.data(), Addr, Value);
@@ -79,7 +79,9 @@ void BuildMinimalDrawShaders(std::vector<uint8_t>& Mem, uint32_t VsAddr, uint32_
     WriteBe32Opt(Mem, PsAddr + 0xA8u, PsCodeAddr);
 }
 
-} // namespace
+} // namespace Gx2VulkanOptTestsDetail
+
+using namespace Gx2VulkanOptTestsDetail;
 
 TEST_CASE("Vulkan BufferSlab coalesces freed ranges and shares a single VkBuffer across VBOs",
           "[renderer][vulkan][memory]") {

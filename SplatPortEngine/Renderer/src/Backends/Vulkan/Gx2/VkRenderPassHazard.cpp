@@ -7,7 +7,7 @@
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
-namespace {
+namespace VkRenderPassHazardDetail {
 
 bool ImageIsBoundColor(const FramebufferState& Fb, const ::SplatPortEngine::Renderer::Vulkan::Image* Img,
                        uint32_t& OutSlot) {
@@ -20,7 +20,9 @@ bool ImageIsBoundColor(const FramebufferState& Fb, const ::SplatPortEngine::Rend
     return false;
 }
 
-} // namespace
+} // namespace VkRenderPassHazardDetail
+
+using namespace VkRenderPassHazardDetail;
 
 void PrepareRenderPassTargetHazards(const FramebufferState& Fb, bool StreamoutOnly) {
     if (::SplatPortEngine::Renderer::Vulkan::IsGpuDirty()) {
