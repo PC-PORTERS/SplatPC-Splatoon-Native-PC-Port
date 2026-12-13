@@ -22,10 +22,10 @@ func TestToolSpecsCoverSupportedPlatforms(t *testing.T) {
 		goos, goarch string
 		wantIDs      []string
 	}{
-		{"linux", "amd64", []string{"cmake", "ninja", "python3", "compiler", "appimagetool"}},
-		{"linux", "arm64", []string{"cmake", "ninja", "python3", "compiler", "appimagetool"}},
-		{"windows", "amd64", []string{"cmake", "ninja", "python3", "compiler"}},
-		{"windows", "arm64", []string{"cmake", "ninja", "python3", "compiler"}},
+		{"linux", "amd64", []string{"cmake", "git", "ninja", "python3", "compiler", "appimagetool"}},
+		{"linux", "arm64", []string{"cmake", "git", "ninja", "python3", "compiler", "appimagetool"}},
+		{"windows", "amd64", []string{"cmake", "git", "ninja", "python3", "compiler"}},
+		{"windows", "arm64", []string{"cmake", "git", "ninja", "python3", "compiler"}},
 	} {
 		specs := ToolSpecsFor(tc.goos, tc.goarch)
 		for _, id := range tc.wantIDs {
@@ -44,8 +44,8 @@ func TestToolSpecsCoverSupportedPlatforms(t *testing.T) {
 }
 
 func TestOrderToolIDsPlacesPythonBeforeCompiler(t *testing.T) {
-	got := orderToolIDs([]string{"appimagetool", "compiler", "ninja", "cmake", "python3"})
-	want := []string{"python3", "cmake", "ninja", "compiler", "appimagetool"}
+	got := orderToolIDs([]string{"appimagetool", "compiler", "ninja", "git", "cmake", "python3"})
+	want := []string{"python3", "cmake", "git", "ninja", "compiler", "appimagetool"}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("orderToolIDs = %v, want %v", got, want)
@@ -191,6 +191,63 @@ func TestCreateZigWrappers(t *testing.T) {
 	}
 }
 
+func TestCreateGitWrapperAndToolEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX wrapper test")
+	}
+	root := t.TempDir()
+	t.Setenv("SPLATPC_TOOLS_DIR", root)
+
+	gitDir := filepath.Join(root, "git")
+	libexecDir := filepath.Join(gitDir, "libexec", "git-core")
+	if err := os.MkdirAll(libexecDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(gitDir, "ssl"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(libexecDir, "git"), []byte("#!/bin/sh\necho \"git version 2.56.1\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "ssl", "cacert.pem"), []byte("dummy"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := createGitWrapper(gitDir); err != nil {
+		t.Fatal(err)
+	}
+
+	wrapper := filepath.Join(gitDir, "bin", "git")
+	data, err := os.ReadFile(wrapper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"GIT_EXEC_PATH", "GIT_TEMPLATE_DIR", "GIT_SSL_CAINFO", libexecDir} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("expected %q in git wrapper, got %q", want, string(data))
+		}
+	}
+	if got, ok := LookPath("git"); !ok || got != wrapper {
+		t.Errorf("LookPath(git) = %q (%v), want %q", got, ok, wrapper)
+	}
+
+	env := ToolEnv([]string{"PATH=/usr/bin"})
+	var pathVal string
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "PATH=") {
+			pathVal = strings.TrimPrefix(kv, "PATH=")
+		}
+	}
+	if !strings.HasPrefix(pathVal, filepath.Join(gitDir, "bin")) {
+		t.Errorf("expected ToolEnv PATH to prepend %s, got %q", filepath.Join(gitDir, "bin"), pathVal)
+	}
+
+	var item CheckItem
+	checkGit(&item, root)
+	if !item.Found || !item.Userspace || item.Version != "2.56.1 (userspace)" {
+		t.Errorf("checkGit = %+v, want Found=true, Userspace=true, Version=2.56.1 (userspace)", item)
+	}
+}
+
 func TestUserToolsDirUnderRecompLauncher(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "recompdata")
 	t.Setenv("SPLATPC_TOOLS_DIR", "")
@@ -222,6 +279,21 @@ func TestUserspaceOnlyIgnoresSystemTools(t *testing.T) {
 	report := RunChecks()
 	if report.AllRequiredMet {
 		t.Errorf("expected AllRequiredMet == false in empty SPLATPC_TOOLS_DIR with SPLATPC_USERSPACE_ONLY=1")
+	}
+	var gitFound bool
+	for _, it := range report.Items {
+		if it.ID == "git" {
+			gitFound = true
+			if !it.Required || !it.Downloadable || it.Found {
+				t.Errorf("unexpected git check item in empty userspace-only dir: %+v", it)
+			}
+		}
+	}
+	if !gitFound {
+		t.Errorf("expected git check item in RunChecks() report")
+	}
+	if !strings.Contains(strings.Join(report.MissingDownloadable, ","), "git") {
+		t.Errorf("expected git in MissingDownloadable, got %v", report.MissingDownloadable)
 	}
 }
 

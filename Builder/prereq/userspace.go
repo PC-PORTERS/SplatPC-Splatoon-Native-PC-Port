@@ -77,6 +77,8 @@ func UserToolsBinDirs() []string {
 	root := UserToolsDir()
 	candidates := []string{
 		filepath.Join(root, "cmake", "bin"),
+		filepath.Join(root, "git", "bin"),
+		filepath.Join(root, "git", "cmd"),
 		filepath.Join(root, "ninja", "bin"),
 		filepath.Join(root, "python", "bin"),
 		filepath.Join(root, "python"),
@@ -225,6 +227,13 @@ func ToolSpecsFor(goos, goarch string) map[string]ToolSpec {
 			SHA256:      "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d",
 			ArchiveType: "tar.gz", InstallDir: "cmake", StripTopDir: true,
 		}
+		specs["git"] = ToolSpec{
+			ID: "git", Name: "Git", Version: "2.56.1",
+			URL:         "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-ubuntu-x64.tar.gz",
+			ArchiveName: "dugite-native-v2.56.1-238326e-ubuntu-x64.tar.gz",
+			SHA256:      "e5bc3e8e80b57a5bcd8da18d59b23f5b39533d19019ac1d50b0bd34f051d111d",
+			ArchiveType: "tar.gz", InstallDir: "git", StripTopDir: false,
+		}
 		specs["ninja"] = ToolSpec{
 			ID: "ninja", Name: "Ninja", Version: "1.13.2",
 			URL:         "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip",
@@ -260,6 +269,13 @@ func ToolSpecsFor(goos, goarch string) map[string]ToolSpec {
 			ArchiveName: "cmake-4.5.1-linux-aarch64.tar.gz",
 			SHA256:      "3bec208f11ed96c173032eeaf97937c54dd246acefee22acd7794a6b4e70d536",
 			ArchiveType: "tar.gz", InstallDir: "cmake", StripTopDir: true,
+		}
+		specs["git"] = ToolSpec{
+			ID: "git", Name: "Git", Version: "2.56.1",
+			URL:         "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-ubuntu-arm64.tar.gz",
+			ArchiveName: "dugite-native-v2.56.1-238326e-ubuntu-arm64.tar.gz",
+			SHA256:      "8626f036e1235f5b209d8331c368d85a9790988fb21a443e5f61662a178abcb6",
+			ArchiveType: "tar.gz", InstallDir: "git", StripTopDir: false,
 		}
 		specs["ninja"] = ToolSpec{
 			ID: "ninja", Name: "Ninja", Version: "1.13.2",
@@ -297,6 +313,13 @@ func ToolSpecsFor(goos, goarch string) map[string]ToolSpec {
 			SHA256:      "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c",
 			ArchiveType: "zip", InstallDir: "cmake", StripTopDir: true,
 		}
+		specs["git"] = ToolSpec{
+			ID: "git", Name: "Git", Version: "2.56.1.2",
+			URL:         "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
+			ArchiveName: "MinGit-2.56.1.2-64-bit.zip",
+			SHA256:      "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28",
+			ArchiveType: "zip", InstallDir: "git", StripTopDir: false,
+		}
 		specs["ninja"] = ToolSpec{
 			ID: "ninja", Name: "Ninja", Version: "1.13.2",
 			URL:         "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
@@ -325,6 +348,13 @@ func ToolSpecsFor(goos, goarch string) map[string]ToolSpec {
 			ArchiveName: "cmake-4.5.1-windows-arm64.zip",
 			SHA256:      "6782f11382941bb85c406eb3bd32a702222d8956535ae9cec5ee77395be2cc78",
 			ArchiveType: "zip", InstallDir: "cmake", StripTopDir: true,
+		}
+		specs["git"] = ToolSpec{
+			ID: "git", Name: "Git", Version: "2.56.1.2",
+			URL:         "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-arm64.zip",
+			ArchiveName: "MinGit-2.56.1.2-arm64.zip",
+			SHA256:      "84ae1d8b39131a6ad363004a3681cc9fa7490ce8eb82bc4f956fa047a2701caf",
+			ArchiveType: "zip", InstallDir: "git", StripTopDir: false,
 		}
 		specs["ninja"] = ToolSpec{
 			ID: "ninja", Name: "Ninja", Version: "1.13.2",
@@ -400,7 +430,7 @@ func InstallUserspaceTools(ctx context.Context, ids []string, log func(string, .
 }
 
 func orderToolIDs(ids []string) []string {
-	priority := map[string]int{"python3": 0, "cmake": 1, "ninja": 2, "compiler": 3, "appimagetool": 4}
+	priority := map[string]int{"python3": 0, "cmake": 1, "git": 2, "ninja": 3, "compiler": 4, "appimagetool": 5}
 	out := slices.Clone(ids)
 	slices.SortStableFunc(out, func(a, b string) int {
 		pa, okA := priority[a]
@@ -459,6 +489,11 @@ func installOneTool(ctx context.Context, root, downloads string, spec ToolSpec, 
 			return fmt.Errorf("creating compiler wrappers: %w", err)
 		}
 	}
+	if spec.ID == "git" && runtime.GOOS != "windows" {
+		if err := createGitWrapper(destDir); err != nil {
+			return fmt.Errorf("creating git wrapper: %w", err)
+		}
+	}
 
 	_ = os.Remove(archivePath)
 	log("%s %s ready.", spec.Name, spec.Version)
@@ -491,6 +526,48 @@ func createZigWrappers(root, zigDir string) error {
 		}
 	}
 	return nil
+}
+
+func shSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func createGitWrapper(gitDir string) error {
+	binDir := filepath.Join(gitDir, "bin")
+	if err := os.MkdirAll(binDir, 0755); err != nil {
+		return err
+	}
+	binGit := filepath.Join(binDir, "git")
+	libexecDir := filepath.Join(gitDir, "libexec", "git-core")
+	libexecGit := filepath.Join(libexecDir, "git")
+
+	var realGit string
+	if fileExists(libexecGit) {
+		realGit = libexecGit
+	} else if fileExists(binGit) {
+		realGit = filepath.Join(binDir, "git-real")
+		if err := os.Rename(binGit, realGit); err != nil {
+			return err
+		}
+	} else {
+		return fmt.Errorf("git binary not found in %s", gitDir)
+	}
+
+	templateDir := filepath.Join(gitDir, "share", "git-core", "templates")
+	caFile := filepath.Join(gitDir, "ssl", "cacert.pem")
+	script := fmt.Sprintf("#!/bin/sh\n"+
+		"if [ -z \"${GIT_EXEC_PATH:-}\" ]; then export GIT_EXEC_PATH=%s; fi\n"+
+		"if [ -z \"${GIT_TEMPLATE_DIR:-}\" ]; then export GIT_TEMPLATE_DIR=%s; fi\n"+
+		"if [ -z \"${GIT_SSL_CAINFO:-}\" ] && [ -f %s ]; then export GIT_SSL_CAINFO=%s; fi\n"+
+		"exec %s \"$@\"\n",
+		shSingleQuote(libexecDir),
+		shSingleQuote(templateDir),
+		shSingleQuote(caFile),
+		shSingleQuote(caFile),
+		shSingleQuote(realGit),
+	)
+	_ = os.Remove(binGit)
+	return os.WriteFile(binGit, []byte(script), 0755)
 }
 
 func installAppImageTool(ctx context.Context, archivePath, destDir string) error {

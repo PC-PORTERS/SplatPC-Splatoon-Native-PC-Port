@@ -84,6 +84,17 @@ func RunChecks() CheckReport {
 	checkCMake(&cmakeItem, toolsRoot)
 	report.Items = append(report.Items, cmakeItem)
 
+	// 2. Git
+	gitItem := CheckItem{
+		ID:           "git",
+		Name:         "Git",
+		Category:     "Tool",
+		Required:     true,
+		Downloadable: true,
+	}
+	checkGit(&gitItem, toolsRoot)
+	report.Items = append(report.Items, gitItem)
+
 	// 2. Python 3 (optional: only used for Real-ESRGAN HD texture upscaling)
 	pyItem := CheckItem{
 		ID:           "python3",
@@ -333,6 +344,52 @@ func checkCMake(item *CheckItem, toolsRoot string) {
 	} else {
 		item.ErrorMsg = "CMake could not be executed"
 	}
+}
+
+func checkGit(item *CheckItem, toolsRoot string) {
+	var candidates []string
+	if path, ok := LookPath("git"); ok {
+		candidates = append(candidates, path)
+	}
+	if !UserspaceOnly() {
+		if sysPath, err := exec.LookPath("git"); err == nil && !slices.Contains(candidates, sysPath) {
+			candidates = append(candidates, sysPath)
+		}
+	}
+	if len(candidates) == 0 {
+		item.ErrorMsg = "Git is not installed or not in PATH"
+		return
+	}
+
+	var firstPath string
+	for _, path := range candidates {
+		if firstPath == "" {
+			firstPath = path
+		}
+		out, err := proc.Command(path, "--version").Output()
+		if err != nil {
+			continue
+		}
+		v := parseVersion(string(out))
+		if v == "" {
+			v = strings.TrimSpace(string(out))
+		}
+		item.Found = true
+		item.Path = path
+		item.Version = v
+		if isUnderDir(path, toolsRoot) {
+			item.Userspace = true
+			if item.Version != "" {
+				item.Version += " (userspace)"
+			} else {
+				item.Version = "userspace"
+			}
+		}
+		return
+	}
+
+	item.Path = firstPath
+	item.ErrorMsg = "Git could not be executed"
 }
 
 func checkCompilers(item *CheckItem, toolsRoot string) {
