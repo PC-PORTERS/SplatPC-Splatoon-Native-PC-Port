@@ -174,7 +174,7 @@ bool AotCollector::CompileAllSpirv() {
     std::vector<std::thread> Pool;
     Pool.reserve(Workers);
     {
-        ProgressReporter Progress("Compiling SPIR-V", Done, SpirvStages.size());
+        Utils::ProgressReporter Progress("aot", "Compiling SPIR-V", Done, SpirvStages.size());
         for (unsigned W = 0u; W < Workers; ++W) {
             Pool.emplace_back([&] {
                 for (size_t Idx = 0u; (Idx = Next.fetch_add(1u, std::memory_order_relaxed)) < SpirvStages.size();) {

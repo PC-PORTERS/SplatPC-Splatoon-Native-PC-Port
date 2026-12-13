@@ -3,9 +3,13 @@
 #include "Utils.hpp"
 #include "Utils/Binary.hpp"
 #include "Utils/CryptoHash.hpp"
+#include "Utils/ProgressReporter.hpp"
 
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <filesystem>
+#include <thread>
 #include <vector>
 
 namespace SplatPortEngine::Tests {
@@ -125,6 +129,41 @@ TEST_CASE("Logger writes plain-text entries to log file", "[common][logger]") {
     REQUIRE(Content->find("[INFO] [TEST] hello log file\n") != std::string::npos);
     REQUIRE(Content->find("[WARN] [TAG2] value=42\n") != std::string::npos);
     REQUIRE(Content->find("\033[") == std::string::npos);
+
+    Utils::Logger::SetColorEnabled(PrevColor);
+    Utils::Logger::SetLevel(PrevLevel);
+    std::filesystem::remove(TmpLog, Ec);
+}
+
+TEST_CASE("ProgressReporter logs periodic and final progress", "[common][progress]") {
+    const auto TmpLog = std::filesystem::temp_directory_path() / "splatport_progress_test.log";
+    std::error_code Ec;
+    std::filesystem::remove(TmpLog, Ec);
+
+    const bool PrevColor = Utils::Logger::IsColorEnabled();
+    const Utils::LogLevel PrevLevel = Utils::Logger::GetLevel();
+
+    Utils::Logger::SetLevel(Utils::LogLevel::Info);
+    Utils::Logger::SetColorEnabled(false);
+    Utils::Logger::SetLogFile(TmpLog.string());
+
+    std::atomic<size_t> Done{0};
+    {
+        Utils::ProgressReporter Reporter("Codegen", "Recompiling", Done, 10, std::chrono::milliseconds(20), [&]() {
+            return std::to_string(Done.load(std::memory_order_relaxed)) + "/10 items";
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(35));
+        Done.store(5, std::memory_order_relaxed);
+        std::this_thread::sleep_for(std::chrono::milliseconds(35));
+        Done.store(10, std::memory_order_relaxed);
+        Reporter.Stop();
+    }
+
+    Utils::Logger::SetLogFile("");
+    const auto Content = Utils::ReadTextFile(TmpLog.string());
+    REQUIRE(Content.has_value());
+    REQUIRE(Content->find("[INFO] [Codegen] Recompiling: ") != std::string::npos);
+    REQUIRE(Content->find("100.0% (10/10 items)") != std::string::npos);
 
     Utils::Logger::SetColorEnabled(PrevColor);
     Utils::Logger::SetLevel(PrevLevel);

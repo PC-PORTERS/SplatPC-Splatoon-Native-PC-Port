@@ -26,7 +26,7 @@ bool AotCollector::WriteOutputs(const Fs::path& TranslatedDir) const {
     const unsigned Workers = std::clamp(std::thread::hardware_concurrency(), 2u, 8u);
     std::vector<std::thread> Pool;
     {
-        ProgressReporter Progress("Writing .tl cache", Written, Sorted.size());
+        Utils::ProgressReporter Progress("aot", "Writing .tl cache", Written, Sorted.size());
         for (unsigned W = 0u; W < Workers; ++W) {
             Pool.emplace_back([&] {
                 std::vector<uint8_t> Blob;

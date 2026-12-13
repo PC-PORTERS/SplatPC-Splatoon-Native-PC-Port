@@ -28,17 +28,10 @@ struct SplashState {
 
 SplashState State;
 
-static bool ReadFileBytes(const std::filesystem::path& Path, std::vector<uint8_t>& Out) {
-    const auto Bytes = Utils::ReadBinaryFile(Path.string(), nullptr);
-    if (!Bytes || Bytes->size() < 18u) return false;
-    Out = *Bytes;
-    return true;
-}
-
 static bool DecodeTgaRgba(const std::filesystem::path& Path, std::vector<uint8_t>& OutRgba, uint32_t& OutW,
                           uint32_t& OutH) {
     std::vector<uint8_t> Raw;
-    if (!ReadFileBytes(Path, Raw) || Raw.size() < 18u) return false;
+    if (!Utils::ReadFileBytes(Path, Raw) || Raw.size() < 18u) return false;
     const uint8_t IdLen = Raw[0];
     const uint8_t ColorMap = Raw[1];
     const uint8_t ImageType = Raw[2];

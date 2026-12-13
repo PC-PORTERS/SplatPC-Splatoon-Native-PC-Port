@@ -166,4 +166,20 @@ constexpr uint16_t Crc16Ccitt(std::span<const uint8_t> Bytes) {
     return Crc;
 }
 
+inline std::string ReadCstr(std::span<const uint8_t> Buf, size_t Offset) {
+    if (Offset >= Buf.size()) return {};
+    size_t End = Offset;
+    while (End < Buf.size() && Buf[End] != 0u) ++End;
+    return std::string(reinterpret_cast<const char*>(Buf.data() + Offset), End - Offset);
+}
+
+inline size_t ResolveRel(std::span<const uint8_t> Buf, size_t FieldOffset) {
+    if (FieldOffset + 4u > Buf.size()) return 0u;
+    const int32_t Delta = static_cast<int32_t>(ReadBe32(Buf.data() + FieldOffset));
+    if (Delta == 0) return 0u;
+    const int64_t Target = int64_t(FieldOffset) + int64_t(Delta);
+    if (Target < 0 || size_t(Target) >= Buf.size()) return 0u;
+    return size_t(Target);
+}
+
 } // namespace SplatPortEngine::Utils
