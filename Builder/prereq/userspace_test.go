@@ -14,7 +14,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestToolSpecsCoverSupportedPlatforms(t *testing.T) {
@@ -294,6 +296,64 @@ func TestUserspaceOnlyIgnoresSystemTools(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(report.MissingDownloadable, ","), "git") {
 		t.Errorf("expected git in MissingDownloadable, got %v", report.MissingDownloadable)
+	}
+}
+
+func TestDownloadVerifiedRetriesTransientErrors(t *testing.T) {
+	origDelay := downloadRetryDelay
+	downloadRetryDelay = time.Millisecond
+	t.Cleanup(func() { downloadRetryDelay = origDelay })
+
+	payload := []byte("reliable payload content")
+	sum := sha256Hex(payload)
+
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/flaky":
+			n := attempts.Add(1)
+			if n == 1 {
+				// Simulate a mid-transfer TCP reset by hijacking and closing early.
+				if hj, ok := w.(http.Hijacker); ok {
+					conn, buf, err := hj.Hijack()
+					if err == nil {
+						_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+						_ = buf.Flush()
+						_ = conn.Close()
+						return
+					}
+				}
+			}
+			if n == 2 {
+				http.Error(w, "upstream busy", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write(payload)
+		case "/missing":
+			attempts.Add(1)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	dest := filepath.Join(t.TempDir(), "file.tar.gz")
+	if err := downloadVerified(context.Background(), srv.URL+"/flaky", dest, sum); err != nil {
+		t.Fatalf("expected downloadVerified to recover after transient failures, got: %v", err)
+	}
+	if got := attempts.Load(); got != 3 {
+		t.Errorf("attempts = %d, want 3", got)
+	}
+	gotBytes, err := os.ReadFile(dest)
+	if err != nil || string(gotBytes) != string(payload) {
+		t.Errorf("downloaded content mismatch: %q, err=%v", string(gotBytes), err)
+	}
+
+	attempts.Store(0)
+	if err := downloadVerified(context.Background(), srv.URL+"/missing", dest+".404", ""); err == nil {
+		t.Fatal("expected 404 error")
+	}
+	if got := attempts.Load(); got != 1 {
+		t.Errorf("expected 404 not to retry, got %d attempts", got)
 	}
 }
 
