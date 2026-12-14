@@ -85,42 +85,61 @@ inline bool AliasWatchesChanged(const TextureEntry& Entry) {
     return false;
 }
 
+enum class CachedTexHitKind : uint8_t { None = 0, Plain, DirectAlias, CopyAlias };
+
+inline bool IsPlainTexCacheHit(const TextureEntry& Entry) {
+    return Entry.Img.Handle && Entry.Tex.CompleteStorage && Entry.HashValid && Entry.NoDepthAlias && Entry.NoColorAlias;
+}
+
+inline CachedTexHitKind ClassifyAliasTexHit(const TextureEntry& Entry, uint32_t ImgPtr) {
+    if (!Entry.AliasWatchesValid || Entry.AliasImageAddr != ImgPtr) return CachedTexHitKind::None;
+
+    const bool IsDirect = (Entry.DirectAlias != DirectAliasKind::None);
+    const bool Ready = IsDirect ? (Entry.DirectAliasTex != nullptr) : (Entry.Img.Handle && Entry.Tex.CompleteStorage);
+    if (!Ready || AliasWatchesChanged(Entry)) return CachedTexHitKind::None;
+
+    return IsDirect ? CachedTexHitKind::DirectAlias : CachedTexHitKind::CopyAlias;
+}
+
+inline bool IsCachedTexEntryStale(const RenderState& S, TextureEntry& Entry, const uint8_t* Data, uint64_t EffDepthRev,
+                                  uint64_t EffColorRev) {
+    return IsTextureVerifyDirty(S, Entry, Data) || Entry.DepthRevision != EffDepthRev ||
+           Entry.ColorRevision != EffColorRev || OverlapsPendingStreamout(Entry.ImageAddr, Entry.ImageSize);
+}
+
+inline uint32_t ResolveTexWord4(RenderState& S, uint32_t Slot, const uint8_t* Data, TextureEntry& Entry,
+                                std::optional<uint32_t> CachedWord4) {
+    if (CachedWord4) return *CachedWord4;
+    bool MetaValid = false;
+    SyncSlotTexRegs(S, Slot, Data, Entry, MetaValid);
+    const uint32_t Word4 = MetaValid ? Entry.CachedWord4 : ComputeTexWord4(Data);
+    PopulateTexEntryMeta(S, Slot, Data, Word4, Entry, MetaValid);
+    return Word4;
+}
+
 inline bool TryBindCachedTexEntry(RenderState& S, uint32_t Slot, const uint8_t* Data, TextureEntry& Entry,
                                   std::optional<uint32_t> CachedWord4) {
-    if (IsTextureVerifyDirty(S, Entry, Data)) return false;
     const uint64_t EffDepthRev = S.EffectiveDepthRevision();
     const uint64_t EffColorRev = S.EffectiveColorRevision();
-    if (Entry.DepthRevision != EffDepthRev || Entry.ColorRevision != EffColorRev) return false;
-    if (OverlapsPendingStreamout(Entry.ImageAddr, Entry.ImageSize)) return false;
+    if (IsCachedTexEntryStale(S, Entry, Data, EffDepthRev, EffColorRev)) return false;
 
-    const bool PlainHit =
-        Entry.Img.Handle && Entry.Tex.CompleteStorage && Entry.HashValid && Entry.NoDepthAlias && Entry.NoColorAlias;
-    const uint32_t ImgPtr = ReadDescriptorWord(Data, SurfaceOffset::Image);
-    const bool DirectAliasHit = !PlainHit && Entry.AliasWatchesValid && Entry.AliasImageAddr == ImgPtr &&
-                                Entry.DirectAlias != DirectAliasKind::None && Entry.DirectAliasTex != nullptr &&
-                                !AliasWatchesChanged(Entry);
-    const bool CopyAliasHit = !PlainHit && !DirectAliasHit && Entry.AliasWatchesValid &&
-                              Entry.AliasImageAddr == ImgPtr && Entry.DirectAlias == DirectAliasKind::None &&
-                              Entry.Img.Handle && Entry.Tex.CompleteStorage && !AliasWatchesChanged(Entry);
-    if (!PlainHit && !DirectAliasHit && !CopyAliasHit) return false;
+    const CachedTexHitKind Hit = IsPlainTexCacheHit(Entry)
+                                     ? CachedTexHitKind::Plain
+                                     : ClassifyAliasTexHit(Entry, ReadDescriptorWord(Data, SurfaceOffset::Image));
+    if (Hit == CachedTexHitKind::None) return false;
 
-    uint32_t Word4 = 0u;
-    if (CachedWord4) {
-        Word4 = *CachedWord4;
-    } else {
-        bool MetaValid = false;
-        SyncSlotTexRegs(S, Slot, Data, Entry, MetaValid);
-        Word4 = MetaValid ? Entry.CachedWord4 : ComputeTexWord4(Data);
-        PopulateTexEntryMeta(S, Slot, Data, Word4, Entry, MetaValid);
-    }
+    const uint32_t Word4 = ResolveTexWord4(S, Slot, Data, Entry, CachedWord4);
+    const bool DirectAliasHit = (Hit == CachedTexHitKind::DirectAlias);
     if (DirectAliasHit && Entry.DirectAliasSwizzle != Word4) return false;
 
     TexObject* BoundTex = DirectAliasHit ? Entry.DirectAliasTex : &Entry.Tex;
     BoundTex->Swizzle = Word4;
     BindUnit(Slot, BoundTex);
-    const uint32_t MemoAddr = PlainHit ? Entry.ImageAddr : Entry.AliasImageAddr;
+
+    const bool IsPlain = (Hit == CachedTexHitKind::Plain);
+    const uint32_t MemoAddr = IsPlain ? Entry.ImageAddr : Entry.AliasImageAddr;
     S.BoundAliasMemoEntries[Slot] = {MemoAddr, EffColorRev, EffDepthRev,
-                                     ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration(), PlainHit};
+                                     ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration(), IsPlain};
     return true;
 }
 
