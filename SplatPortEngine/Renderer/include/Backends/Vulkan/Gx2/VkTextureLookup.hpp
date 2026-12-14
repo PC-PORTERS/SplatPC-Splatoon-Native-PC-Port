@@ -3,8 +3,10 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/Surface.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/VkImages.hpp"
 
 #include <cstring>
+#include <optional>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
@@ -71,6 +73,55 @@ inline void PopulateTexEntryMeta(RenderState& S, uint32_t Slot, const uint8_t* D
     std::memcpy(Entry.CachedRegsSlice.data(), Data + 0x88, Entry.CachedRegsSlice.size());
     std::memcpy(Entry.CachedTexRegs.data(), &S.Regs[Base], sizeof(Entry.CachedTexRegs));
     Entry.HasMeta = true;
+}
+
+inline bool AliasWatchesChanged(const TextureEntry& Entry) {
+    for (const auto& Watch : Entry.AliasWatches) {
+        if (Watch.Img->ContentGeneration != Watch.Gen || (Watch.PendingA && *Watch.PendingA) ||
+            (Watch.PendingB && *Watch.PendingB)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool TryBindCachedTexEntry(RenderState& S, uint32_t Slot, const uint8_t* Data, TextureEntry& Entry,
+                                  std::optional<uint32_t> CachedWord4) {
+    if (IsTextureVerifyDirty(S, Entry, Data)) return false;
+    const uint64_t EffDepthRev = S.EffectiveDepthRevision();
+    const uint64_t EffColorRev = S.EffectiveColorRevision();
+    if (Entry.DepthRevision != EffDepthRev || Entry.ColorRevision != EffColorRev) return false;
+    if (OverlapsPendingStreamout(Entry.ImageAddr, Entry.ImageSize)) return false;
+
+    const bool PlainHit =
+        Entry.Img.Handle && Entry.Tex.CompleteStorage && Entry.HashValid && Entry.NoDepthAlias && Entry.NoColorAlias;
+    const uint32_t ImgPtr = ReadDescriptorWord(Data, SurfaceOffset::Image);
+    const bool DirectAliasHit = !PlainHit && Entry.AliasWatchesValid && Entry.AliasImageAddr == ImgPtr &&
+                                Entry.DirectAlias != DirectAliasKind::None && Entry.DirectAliasTex != nullptr &&
+                                !AliasWatchesChanged(Entry);
+    const bool CopyAliasHit = !PlainHit && !DirectAliasHit && Entry.AliasWatchesValid &&
+                              Entry.AliasImageAddr == ImgPtr && Entry.DirectAlias == DirectAliasKind::None &&
+                              Entry.Img.Handle && Entry.Tex.CompleteStorage && !AliasWatchesChanged(Entry);
+    if (!PlainHit && !DirectAliasHit && !CopyAliasHit) return false;
+
+    uint32_t Word4 = 0u;
+    if (CachedWord4) {
+        Word4 = *CachedWord4;
+    } else {
+        bool MetaValid = false;
+        SyncSlotTexRegs(S, Slot, Data, Entry, MetaValid);
+        Word4 = MetaValid ? Entry.CachedWord4 : ComputeTexWord4(Data);
+        PopulateTexEntryMeta(S, Slot, Data, Word4, Entry, MetaValid);
+    }
+    if (DirectAliasHit && Entry.DirectAliasSwizzle != Word4) return false;
+
+    TexObject* BoundTex = DirectAliasHit ? Entry.DirectAliasTex : &Entry.Tex;
+    BoundTex->Swizzle = Word4;
+    BindUnit(Slot, BoundTex);
+    const uint32_t MemoAddr = PlainHit ? Entry.ImageAddr : Entry.AliasImageAddr;
+    S.BoundAliasMemoEntries[Slot] = {MemoAddr, EffColorRev, EffDepthRev,
+                                     ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration(), PlainHit};
+    return true;
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal
