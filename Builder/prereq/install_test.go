@@ -51,6 +51,10 @@ func TestLinuxUsesTheDistributionsPackageManager(t *testing.T) {
 		if len(steps) != 1 || steps[0].Command != want {
 			t.Errorf("%s: steps = %+v, expected %q", distro, steps, want)
 		}
+		displaySteps := installSteps(distro, []string{"display_headers"}, nil)
+		if len(displaySteps) != 1 || displaySteps[0].Command == "" {
+			t.Errorf("%s: expected display_headers install command, got %+v", distro, displaySteps)
+		}
 	}
 }
 

@@ -52,9 +52,14 @@ func TestVolkUsesTheBundledVulkanHeaders(t *testing.T) {
 
 func TestSDL3AndGlslangProfilesAreStaticAndVulkanOnly(t *testing.T) {
 	sdlOpts := strings.Join(sdl3Dependency.options, " ")
-	for _, want := range []string{"-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_OPENGL=OFF", "-DSDL_VULKAN=ON", "-DSDL_WAYLAND=OFF", "-DSDL_UNIX_CONSOLE_BUILD=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"} {
+	for _, want := range []string{"-DSDL_SHARED=OFF", "-DSDL_STATIC=ON", "-DSDL_OPENGL=OFF", "-DSDL_VULKAN=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"} {
 		if !strings.Contains(sdlOpts, want) {
 			t.Errorf("expected %s in SDL3 options: %s", want, sdlOpts)
+		}
+	}
+	for _, forbid := range []string{"-DSDL_UNIX_CONSOLE_BUILD=ON", "-DSDL_WAYLAND=OFF"} {
+		if strings.Contains(sdlOpts, forbid) {
+			t.Errorf("did not expect %s in SDL3 options: %s", forbid, sdlOpts)
 		}
 	}
 	glslangOpts := strings.Join(glslangDependency.options, " ")
@@ -63,6 +68,42 @@ func TestSDL3AndGlslangProfilesAreStaticAndVulkanOnly(t *testing.T) {
 			t.Errorf("expected %s in glslang options: %s", want, glslangOpts)
 		}
 	}
+}
+
+func TestHasLinuxDisplayDriver(t *testing.T) {
+	t.Run("missing header", func(t *testing.T) {
+		if hasLinuxDisplayDriver(t.TempDir()) {
+			t.Errorf("expected false when SDL_build_config.h is missing")
+		}
+	})
+	t.Run("dummy only", func(t *testing.T) {
+		prefix := t.TempDir()
+		writeDummy(t, filepath.Join(prefix, "include", "SDL3", "SDL_build_config.h"))
+		_ = os.WriteFile(filepath.Join(prefix, "include", "SDL3", "SDL_build_config.h"), []byte(
+			"#define SDL_VIDEO_DRIVER_DUMMY 1\n/* #undef SDL_VIDEO_DRIVER_X11 */\n/* #undef SDL_VIDEO_DRIVER_WAYLAND */\n",
+		), 0644)
+		if hasLinuxDisplayDriver(prefix) {
+			t.Errorf("expected false when only dummy video driver is enabled")
+		}
+	})
+	t.Run("x11 enabled", func(t *testing.T) {
+		prefix := t.TempDir()
+		cfg := filepath.Join(prefix, "include", "SDL3", "SDL_build_config.h")
+		writeDummy(t, cfg)
+		_ = os.WriteFile(cfg, []byte("#define SDL_VIDEO_DRIVER_X11 1\n"), 0644)
+		if !hasLinuxDisplayDriver(prefix) {
+			t.Errorf("expected true when SDL_VIDEO_DRIVER_X11 is enabled")
+		}
+	})
+	t.Run("wayland enabled", func(t *testing.T) {
+		prefix := t.TempDir()
+		cfg := filepath.Join(prefix, "include", "SDL3", "SDL_build_config.h")
+		writeDummy(t, cfg)
+		_ = os.WriteFile(cfg, []byte("#define SDL_VIDEO_DRIVER_WAYLAND 1\n"), 0644)
+		if !hasLinuxDisplayDriver(prefix) {
+			t.Errorf("expected true when SDL_VIDEO_DRIVER_WAYLAND is enabled")
+		}
+	})
 }
 
 func TestWriteNlohmannConfig(t *testing.T) {

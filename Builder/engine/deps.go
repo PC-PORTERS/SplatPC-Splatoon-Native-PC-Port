@@ -169,7 +169,6 @@ var (
 			"-DSDL_RENDER_D3D=OFF", "-DSDL_RENDER_D3D11=OFF", "-DSDL_RENDER_D3D12=OFF",
 			"-DSDL_RENDER_GPU=OFF", "-DSDL_RENDER_METAL=OFF", "-DSDL_RENDER_VULKAN=OFF",
 			"-DSDL_GPU=OFF", "-DSDL_DISABLE_INSTALL_DOCS=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
-			"-DSDL_WAYLAND=OFF", "-DSDL_UNIX_CONSOLE_BUILD=ON",
 		},
 		installed: []string{"SDL3Config.cmake", "sdl3-config.cmake"},
 	}
@@ -245,11 +244,18 @@ func installGraphicsDependencies(b dependencyBuilder) error {
 			b.log("Rebuilding %s with the current Vulkan-only profile...", dep.name)
 			_ = os.RemoveAll(prefix)
 			_ = os.RemoveAll(filepath.Join(b.buildDir, dep.name+"-build"))
+		} else if runtime.GOOS == "linux" && dep.name == sdl3Dependency.name && !hasLinuxDisplayDriver(prefix) {
+			b.log("Rebuilding %s (previous build has no X11 or Wayland video driver)...", dep.name)
+			_ = os.RemoveAll(prefix)
+			_ = os.RemoveAll(filepath.Join(b.buildDir, dep.name+"-build"))
 		}
 	}
 	sdlDir, err := b.install(sdl3Dependency)
 	if err != nil {
 		return err
+	}
+	if runtime.GOOS == "linux" && !hasLinuxDisplayDriver(b.prefix(sdl3Dependency)) {
+		return fmt.Errorf("SDL3 built without an X11 or Wayland video driver (only dummy/offscreen would be available). Install X11 or Wayland development headers (e.g. libx11-dev, libxext-dev, libxrandr-dev, libxi-dev, libxcursor-dev, or libwayland-dev, libxkbcommon-dev), or on immutable distros (SteamOS, Bazzite, Fedora Silverblue) build inside a distrobox/toolbox container with those headers")
 	}
 	ensureVulkanOnlyMarker(b.prefix(sdl3Dependency), sdlDir, vulkanOnlyMarkers[sdl3Dependency.name])
 	glslangDir, err := b.install(glslangDependency)
@@ -258,6 +264,36 @@ func installGraphicsDependencies(b dependencyBuilder) error {
 	}
 	ensureVulkanOnlyMarker(b.prefix(glslangDependency), glslangDir, vulkanOnlyMarkers[glslangDependency.name])
 	return nil
+}
+
+// hasLinuxDisplayDriver reports whether the installed SDL3 prefix has at least
+// one real Linux display driver (X11 or Wayland) enabled in SDL_build_config.h.
+func hasLinuxDisplayDriver(prefix string) bool {
+	cfgPath := filepath.Join(prefix, "include", "SDL3", "SDL_build_config.h")
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		var foundPath string
+		_ = filepath.WalkDir(prefix, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr == nil && !entry.IsDir() && entry.Name() == "SDL_build_config.h" {
+				foundPath = path
+			}
+			return nil
+		})
+		if foundPath == "" {
+			return false
+		}
+		data, err = os.ReadFile(foundPath)
+		if err != nil {
+			return false
+		}
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "#define SDL_VIDEO_DRIVER_X11 1" || trimmed == "#define SDL_VIDEO_DRIVER_WAYLAND 1" {
+			return true
+		}
+	}
+	return false
 }
 
 // zlibStaticNames are the static library names zlib's CMake build installs.
