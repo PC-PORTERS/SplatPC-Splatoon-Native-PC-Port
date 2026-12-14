@@ -31,6 +31,8 @@ void LoadDisplayConfig(const std::string& Path) {
     auto& Cfg = GetDisplayConfig();
     std::istringstream Stream(*Text);
     std::string Line;
+    bool SawTargetW = false;
+    bool SawTargetH = false;
     while (std::getline(Stream, Line)) {
         const auto Eq = Line.find('=');
         if (Eq == std::string::npos) continue;
@@ -51,13 +53,17 @@ void LoadDisplayConfig(const std::string& Path) {
             Cfg.ForceNativeAspect.store(BoolVal, std::memory_order_relaxed);
         else if (Key == "max_anisotropy")
             Cfg.MaxAnisotropy.store(std::atoi(Val.c_str()), std::memory_order_relaxed);
-        else if (Key == "target_width")
+        else if (Key == "anisotropic_filtering")
+            Cfg.AnisotropicFiltering.store(SanitizeAnisotropy(std::atoi(Val.c_str())), std::memory_order_relaxed);
+        else if (Key == "target_width") {
             Cfg.TargetWidth.store(static_cast<uint32_t>(std::strtoul(Val.c_str(), nullptr, 10)),
                                   std::memory_order_relaxed);
-        else if (Key == "target_height")
+            SawTargetW = true;
+        } else if (Key == "target_height") {
             Cfg.TargetHeight.store(static_cast<uint32_t>(std::strtoul(Val.c_str(), nullptr, 10)),
                                    std::memory_order_relaxed);
-        else if (Key == "imgui_scale") {
+            SawTargetH = true;
+        } else if (Key == "imgui_scale") {
             const float Parsed = std::strtof(Val.c_str(), nullptr);
             if (std::isfinite(Parsed) && Parsed > 0.0f) {
                 Cfg.ImGuiScale.store(std::clamp(Parsed, 0.5f, 3.0f), std::memory_order_relaxed);
@@ -69,6 +75,9 @@ void LoadDisplayConfig(const std::string& Path) {
             Cfg.ShowPerfOverlay.store(BoolVal, std::memory_order_relaxed);
             SetPerfOverlayVisible(BoolVal);
         }
+    }
+    if (SawTargetW && SawTargetH) {
+        Cfg.HasExplicitTargetSize.store(true, std::memory_order_relaxed);
     }
 }
 
@@ -84,6 +93,7 @@ void SaveDisplayConfig(const std::string& Path) {
     Out << "fps180=" << (Cfg.Fps180.load(std::memory_order_relaxed) ? 1 : 0) << '\n';
     Out << "force_native_aspect=" << (Cfg.ForceNativeAspect.load(std::memory_order_relaxed) ? 1 : 0) << '\n';
     Out << "max_anisotropy=" << Cfg.MaxAnisotropy.load(std::memory_order_relaxed) << '\n';
+    Out << "anisotropic_filtering=" << Cfg.AnisotropicFiltering.load(std::memory_order_relaxed) << '\n';
     Out << "target_width=" << Cfg.TargetWidth.load(std::memory_order_relaxed) << '\n';
     Out << "target_height=" << Cfg.TargetHeight.load(std::memory_order_relaxed) << '\n';
     Out << "imgui_scale=" << Cfg.ImGuiScale.load(std::memory_order_relaxed) << '\n';

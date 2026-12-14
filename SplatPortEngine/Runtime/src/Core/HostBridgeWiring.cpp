@@ -54,17 +54,20 @@ static bool ConsumeGameSettingsSave(void*) {
     const bool Full = Cfg.Fullscreen.load(std::memory_order_relaxed);
     const bool Bord = Cfg.Borderless.load(std::memory_order_relaxed);
     const bool Gsync = Cfg.Gsync.load(std::memory_order_relaxed);
+    const int Af = Renderer::Ui::SanitizeAnisotropy(Cfg.AnisotropicFiltering.load(std::memory_order_relaxed));
     const bool Perf = Renderer::Ui::IsPerfOverlayVisible();
     const bool Simple = Renderer::Ui::IsSimpleOverlayVisible();
     const float ImGuiScale = std::clamp(Cfg.ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
     if (Cur.Fullscreen == Full && Cur.Borderless == Bord && Cur.Gsync == Gsync && Cur.FrameRate == Rate &&
-        Cur.FpsOverlay == Perf && Cur.SimpleOverlay == Simple && std::abs(Cur.ImGuiScale - ImGuiScale) <= 0.001f) {
+        Cur.AnisotropicFiltering == Af && Cur.FpsOverlay == Perf && Cur.SimpleOverlay == Simple &&
+        std::abs(Cur.ImGuiScale - ImGuiScale) <= 0.001f) {
         return false;
     }
     Cur.Fullscreen = Full;
     Cur.Borderless = Bord;
     Cur.Gsync = Gsync;
     Cur.FrameRate = Rate;
+    Cur.AnisotropicFiltering = Af;
     Cur.FpsOverlay = Perf;
     Cur.SimpleOverlay = Simple;
     Cur.ImGuiScale = ImGuiScale;

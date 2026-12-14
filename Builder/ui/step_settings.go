@@ -31,8 +31,10 @@ type StepSettingsView struct {
 	bossEntry         *widget.Entry
 	syncingServer     bool
 	onlineErrorLabel      *widget.Label
+	resSelect             *widget.Select
 	fpsSelect             *widget.Select
 	plaza60Check          *widget.Check
+	anisoSelect           *widget.Select
 	fullscreenCheck       *widget.Check
 	gsyncCheck            *widget.Check
 	gyroCheck             *widget.Check
@@ -208,6 +210,28 @@ func (v *StepSettingsView) initUI() {
 	)
 
 	// 3. Display & Graphics
+	resToLabel := func(res string) string {
+		switch strings.ToLower(res) {
+		case "4k", "2160p", "3840x2160":
+			return "4K (3840x2160)"
+		case "8k", "4320p", "7680x4320":
+			return "8K (7680x4320)"
+		default:
+			return res
+		}
+	}
+	v.resSelect = widget.NewSelect([]string{"720p", "1080p", "1440p", "4K (3840x2160)", "8K (7680x4320)", "native"}, func(s string) {
+		switch s {
+		case "4K (3840x2160)":
+			cfg.Resolution = "4k"
+		case "8K (7680x4320)":
+			cfg.Resolution = "8k"
+		default:
+			cfg.Resolution = s
+		}
+	})
+	v.resSelect.SetSelected(resToLabel(cfg.Resolution))
+
 	v.fpsSelect = widget.NewSelect([]string{"30 FPS", "60 FPS", "120 FPS", "180 FPS"}, func(s string) {
 		switch s {
 		case "30 FPS":
@@ -237,6 +261,37 @@ func (v *StepSettingsView) initUI() {
 	})
 	v.gsyncCheck.SetChecked(cfg.GSync)
 
+	anisoLabels := []string{"Auto (game)", "2x", "4x", "8x", "16x"}
+	anisoIndexFor := func(af int) int {
+		switch af {
+		case 2:
+			return 1
+		case 4:
+			return 2
+		case 8:
+			return 3
+		case 16:
+			return 4
+		default:
+			return 0
+		}
+	}
+	v.anisoSelect = widget.NewSelect(anisoLabels, func(s string) {
+		switch s {
+		case "2x":
+			cfg.AnisotropicFiltering = 2
+		case "4x":
+			cfg.AnisotropicFiltering = 4
+		case "8x":
+			cfg.AnisotropicFiltering = 8
+		case "16x":
+			cfg.AnisotropicFiltering = 16
+		default:
+			cfg.AnisotropicFiltering = 0
+		}
+	})
+	v.anisoSelect.SetSelectedIndex(anisoIndexFor(cfg.AnisotropicFiltering))
+
 	v.hdTexturesCheck = widget.NewCheck("Enable HD Texturing (Real-ESRGAN AI Upscaling)", func(b bool) {
 		cfg.UpscaleTextures = b
 	})
@@ -255,8 +310,12 @@ func (v *StepSettingsView) initUI() {
 
 	graphicsCard := widget.NewCard("Graphics & Display Settings", "",
 		container.NewVBox(
-			widget.NewLabelWithStyle("Frame Rate Cap:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-			v.fpsSelect,
+			container.NewGridWithColumns(2,
+				container.NewVBox(widget.NewLabelWithStyle("Render Resolution:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.resSelect),
+				container.NewVBox(widget.NewLabelWithStyle("Frame Rate Cap:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.fpsSelect),
+			),
+			widget.NewLabelWithStyle("Anisotropic Filtering (Texture Sharpness):", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
+			v.anisoSelect,
 			widget.NewSeparator(),
 			container.NewGridWithColumns(3,
 				v.plaza60Check,
@@ -399,10 +458,30 @@ func (v *StepSettingsView) SyncUIFromConfig() {
 	}
 	v.langSelect.SetSelectedIndex(langIdx)
 
+	resLabel := cfg.Resolution
+	switch strings.ToLower(cfg.Resolution) {
+	case "4k", "2160p", "3840x2160":
+		resLabel = "4K (3840x2160)"
+	case "8k", "4320p", "7680x4320":
+		resLabel = "8K (7680x4320)"
+	}
+	v.resSelect.SetSelected(resLabel)
 	v.fpsSelect.SetSelected(fmt.Sprintf("%d FPS", cfg.FrameRate))
 	v.plaza60Check.SetChecked(cfg.Plaza60FPS)
 	v.fullscreenCheck.SetChecked(cfg.Fullscreen)
 	v.gsyncCheck.SetChecked(cfg.GSync)
+	switch cfg.AnisotropicFiltering {
+	case 2:
+		v.anisoSelect.SetSelectedIndex(1)
+	case 4:
+		v.anisoSelect.SetSelectedIndex(2)
+	case 8:
+		v.anisoSelect.SetSelectedIndex(3)
+	case 16:
+		v.anisoSelect.SetSelectedIndex(4)
+	default:
+		v.anisoSelect.SetSelectedIndex(0)
+	}
 
 	v.hdTexturesCheck.SetChecked(cfg.UpscaleTextures)
 	if cfg.HasNvidiaGPU {

@@ -239,4 +239,20 @@ TEST_CASE("Non-push StageDescriptors safely bind dynamic UBO and image sets unde
     vkDestroyDescriptorSetLayout(Dev, DsLayout, nullptr);
 }
 
+TEST_CASE("Vulkan 8K display resolution limit checks", "[renderer][vulkan][resolution]") {
+    using namespace Renderer::Backends::Gx2;
+    using namespace Renderer::Backends::Gx2::Internal;
+    namespace Vk = Renderer::Vulkan;
+
+    if (!Vk::IsDeviceReady() && !Vk::InitDevice(nullptr, true)) SKIP("No Vulkan ICD available");
+    InitRenderer();
+
+    const auto& Lim = Vk::GetCaps().Limits;
+    const bool Ok8k = SetDisplayResolution(7680u, 4320u);
+    const bool Supported8k = 7680u <= Lim.maxImageDimension2D && 4320u <= Lim.maxImageDimension2D &&
+                             7680u <= Lim.maxFramebufferWidth && 4320u <= Lim.maxFramebufferHeight;
+    REQUIRE(Ok8k == Supported8k);
+    REQUIRE_FALSE(SetDisplayResolution(Lim.maxImageDimension2D + 1u, 720u));
+}
+
 } // namespace SplatPortEngine::Tests

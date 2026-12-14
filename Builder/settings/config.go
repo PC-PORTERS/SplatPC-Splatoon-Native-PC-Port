@@ -43,18 +43,20 @@ type Configuration struct {
 	OnlineServer     string // e.g. "173.249.46.125:60010"
 	OnlineAccount    string // online_account: account server URL (PC account + NEX token), e.g. Protarium
 	OnlineBoss       string // online_boss: URL of the server's SpotPass files (rotation, Splatfest)
-	FrameRate        int    // 30, 60, 120, 180
-	Plaza60FPS       bool
-	Fullscreen       bool // default false
-	GSync            bool // default false
-	FPSOverlay       bool
-	Gyro             bool
-	GyroSensitivity  int
-	GyroInvertPitch  bool
-	MouseSensitivity int
-	MouseDirect      bool
-	DisableAutoPitch bool
-	Volume           int
+	Resolution           string // "720p", "1080p", "1440p", "4k", "8k", "native"
+	FrameRate            int    // 30, 60, 120, 180
+	Plaza60FPS           bool
+	AnisotropicFiltering int  // 0: Auto, 2, 4, 8, 16
+	Fullscreen           bool // default false
+	GSync                bool // default false
+	FPSOverlay           bool
+	Gyro                 bool
+	GyroSensitivity      int
+	GyroInvertPitch      bool
+	MouseSensitivity     int
+	MouseDirect          bool
+	DisableAutoPitch     bool
+	Volume               int
 	CreateAppImage   bool // Linux single AppImage
 	UpscaleTextures  bool // HD Texturing (Real-ESRGAN AI Upscaling)
 	HasNvidiaGPU     bool
@@ -104,18 +106,20 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		ConsoleRegion:    "EUR",
 		EnableOnline:     true,
 		OnlineServer:     server,
-		FrameRate:        60,
-		Plaza60FPS:       true,
-		Fullscreen:       false,
-		GSync:            false,
-		FPSOverlay:       false,
-		Gyro:             true,
-		GyroSensitivity:  100,
-		GyroInvertPitch:  false,
-		MouseSensitivity: 100,
-		MouseDirect:      true,
-		DisableAutoPitch: false,
-		Volume:           100,
+		Resolution:           "1080p",
+		FrameRate:            60,
+		Plaza60FPS:           true,
+		AnisotropicFiltering: 0,
+		Fullscreen:           false,
+		GSync:                false,
+		FPSOverlay:           false,
+		Gyro:                 true,
+		GyroSensitivity:      100,
+		GyroInvertPitch:      false,
+		MouseSensitivity:     100,
+		MouseDirect:          true,
+		DisableAutoPitch:     false,
+		Volume:               100,
 		CreateAppImage:   runtime.GOOS == "linux",
 		UpscaleTextures:  gpu.IsNvidia, // Automatically enabled on compatible NVIDIA GPUs!
 		HasNvidiaGPU:     gpu.IsNvidia,

@@ -33,6 +33,10 @@ func LoadSettingsIni(filePath string, cfg *Configuration) error {
 			if val != "" {
 				cfg.PlayerName = val
 			}
+		case "resolution":
+			if val != "" {
+				cfg.Resolution = val
+			}
 		case "plaza_60fps":
 			cfg.Plaza60FPS = (val != "0")
 		case "frame_rate":
@@ -65,6 +69,10 @@ func LoadSettingsIni(filePath string, cfg *Configuration) error {
 			if n, err := strconv.Atoi(val); err == nil {
 				cfg.Volume = n
 			}
+		case "anisotropic_filtering":
+			if n, err := strconv.Atoi(val); err == nil {
+				cfg.AnisotropicFiltering = n
+			}
 		case "console_language", "language":
 			if n, err := strconv.Atoi(val); err == nil && n >= 0 && n <= 11 {
 				cfg.LanguageID = n
@@ -91,12 +99,54 @@ func LoadSettingsIni(filePath string, cfg *Configuration) error {
 	return nil
 }
 
+func updateExistingSettingsIni(filePath string, data []byte, managedValues map[string]string) error {
+	existingLines := strings.Split(string(data), "\n")
+	updatedLines := make([]string, 0, len(existingLines)+len(managedValues))
+	seenKeys := make(map[string]bool)
+
+	for _, rawLine := range existingLines {
+		line := strings.TrimRight(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			updatedLines = append(updatedLines, line)
+			continue
+		}
+
+		eqIdx := strings.Index(line, "=")
+		if eqIdx < 0 {
+			updatedLines = append(updatedLines, line)
+			continue
+		}
+
+		key := strings.TrimSpace(line[:eqIdx])
+		if newVal, ok := managedValues[key]; ok {
+			updatedLines = append(updatedLines, fmt.Sprintf("%s=%s", key, newVal))
+			seenKeys[key] = true
+		} else {
+			// Preserve existing non-default and custom entries (keybindings, pad bindings, look presets, etc.)
+			updatedLines = append(updatedLines, line)
+		}
+	}
+
+	// Append any managed keys that were not originally present in the existing file
+	for key, val := range managedValues {
+		if !seenKeys[key] {
+			updatedLines = append(updatedLines, fmt.Sprintf("%s=%s", key, val))
+		}
+	}
+
+	outputContent := strings.Join(updatedLines, "\n")
+	if !strings.HasSuffix(outputContent, "\n") {
+		outputContent += "\n"
+	}
+	return os.WriteFile(filePath, []byte(outputContent), 0644)
+}
+
 // WriteSettingsIni writes configuration to settings.ini.
 // If an existing file is present, it preserves comments, custom keybindings, looks,
 // and all other non-default/unmanaged settings while updating only the managed keys.
 func WriteSettingsIni(cfg Configuration, outFolder string) error {
 	filePath := filepath.Join(outFolder, "settings.ini")
-
 	onlineServerVal := ""
 	online := map[string]string{"online_account": "", "online_boss": ""}
 	if cfg.EnableOnline {
@@ -106,71 +156,32 @@ func WriteSettingsIni(cfg Configuration, outFolder string) error {
 	}
 
 	managedValues := map[string]string{
-		"player_name":        cfg.PlayerName,
-		"pseudo":             cfg.PlayerName,
-		"language":           strconv.Itoa(cfg.LanguageID),
-		"online_server":      onlineServerVal,
-		"plaza_60fps":        strconv.Itoa(boolToInt(cfg.Plaza60FPS)),
-		"frame_rate":         strconv.Itoa(cfg.FrameRate),
-		"gsync":              strconv.Itoa(boolToInt(cfg.GSync)),
-		"fullscreen":         strconv.Itoa(boolToInt(cfg.Fullscreen)),
-		"fps_overlay":        strconv.Itoa(boolToInt(cfg.FPSOverlay)),
-		"gyro":               strconv.Itoa(boolToInt(cfg.Gyro)),
-		"gyro_sensitivity":   strconv.Itoa(cfg.GyroSensitivity),
-		"gyro_invert_pitch":  strconv.Itoa(boolToInt(cfg.GyroInvertPitch)),
-		"mouse_sensitivity":  strconv.Itoa(cfg.MouseSensitivity),
-		"mouse_direct":       strconv.Itoa(boolToInt(cfg.MouseDirect)),
-		"disable_auto_pitch": strconv.Itoa(boolToInt(cfg.DisableAutoPitch)),
-		"hd_textures":        strconv.Itoa(boolToInt(cfg.UpscaleTextures)),
-		"volume":             strconv.Itoa(cfg.Volume),
+		"player_name":           cfg.PlayerName,
+		"pseudo":                cfg.PlayerName,
+		"language":              strconv.Itoa(cfg.LanguageID),
+		"online_server":         onlineServerVal,
+		"resolution":            cfg.Resolution,
+		"plaza_60fps":           strconv.Itoa(boolToInt(cfg.Plaza60FPS)),
+		"frame_rate":            strconv.Itoa(cfg.FrameRate),
+		"gsync":                 strconv.Itoa(boolToInt(cfg.GSync)),
+		"fullscreen":            strconv.Itoa(boolToInt(cfg.Fullscreen)),
+		"fps_overlay":           strconv.Itoa(boolToInt(cfg.FPSOverlay)),
+		"gyro":                  strconv.Itoa(boolToInt(cfg.Gyro)),
+		"gyro_sensitivity":      strconv.Itoa(cfg.GyroSensitivity),
+		"gyro_invert_pitch":     strconv.Itoa(boolToInt(cfg.GyroInvertPitch)),
+		"mouse_sensitivity":     strconv.Itoa(cfg.MouseSensitivity),
+		"mouse_direct":          strconv.Itoa(boolToInt(cfg.MouseDirect)),
+		"disable_auto_pitch":    strconv.Itoa(boolToInt(cfg.DisableAutoPitch)),
+		"hd_textures":           strconv.Itoa(boolToInt(cfg.UpscaleTextures)),
+		"volume":                strconv.Itoa(cfg.Volume),
+		"anisotropic_filtering": strconv.Itoa(cfg.AnisotropicFiltering),
 	}
 	for key, val := range online {
 		managedValues[key] = val
 	}
 
-	data, err := os.ReadFile(filePath)
-	if err == nil {
-		// Non-destructive update of existing file
-		existingLines := strings.Split(string(data), "\n")
-		updatedLines := make([]string, 0, len(existingLines)+len(managedValues))
-		seenKeys := make(map[string]bool)
-
-		for _, rawLine := range existingLines {
-			line := strings.TrimRight(rawLine, "\r")
-			trimmed := strings.TrimSpace(line)
-			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-				updatedLines = append(updatedLines, line)
-				continue
-			}
-
-			eqIdx := strings.Index(line, "=")
-			if eqIdx < 0 {
-				updatedLines = append(updatedLines, line)
-				continue
-			}
-
-			key := strings.TrimSpace(line[:eqIdx])
-			if newVal, ok := managedValues[key]; ok {
-				updatedLines = append(updatedLines, fmt.Sprintf("%s=%s", key, newVal))
-				seenKeys[key] = true
-			} else {
-				// Preserve existing non-default and custom entries (keybindings, pad bindings, look presets, etc.)
-				updatedLines = append(updatedLines, line)
-			}
-		}
-
-		// Append any managed keys that were not originally present in the existing file
-		for key, val := range managedValues {
-			if !seenKeys[key] {
-				updatedLines = append(updatedLines, fmt.Sprintf("%s=%s", key, val))
-			}
-		}
-
-		outputContent := strings.Join(updatedLines, "\n")
-		if !strings.HasSuffix(outputContent, "\n") {
-			outputContent += "\n"
-		}
-		return os.WriteFile(filePath, []byte(outputContent), 0644)
+	if data, err := os.ReadFile(filePath); err == nil {
+		return updateExistingSettingsIni(filePath, data, managedValues)
 	}
 
 	// No existing file: create standard default configuration
@@ -180,6 +191,7 @@ player_name=%s
 pseudo=%s
 language=%d
 online_server=%s
+resolution=%s
 plaza_60fps=%d
 frame_rate=%d
 gsync=%d
@@ -190,6 +202,7 @@ gyro=%d
 gyro_sensitivity=%d
 gyro_invert_pitch=%d
 mouse_sensitivity=%d
+anisotropic_filtering=%d
 mouse_direct=%d
 disable_auto_pitch=%d
 hd_textures=%d
@@ -200,6 +213,7 @@ bindings=2
 		cfg.PlayerName,
 		cfg.LanguageID,
 		onlineServerVal,
+		cfg.Resolution,
 		boolToInt(cfg.Plaza60FPS),
 		cfg.FrameRate,
 		boolToInt(cfg.GSync),
@@ -209,6 +223,7 @@ bindings=2
 		cfg.GyroSensitivity,
 		boolToInt(cfg.GyroInvertPitch),
 		cfg.MouseSensitivity,
+		cfg.AnisotropicFiltering,
 		boolToInt(cfg.MouseDirect),
 		boolToInt(cfg.DisableAutoPitch),
 		boolToInt(cfg.UpscaleTextures),

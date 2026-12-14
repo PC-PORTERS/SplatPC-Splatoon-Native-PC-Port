@@ -67,7 +67,8 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 
 | Variable | Values / Default | Description |
 | --- | --- | --- |
-| `SPLATPORT_RENDER_RESOLUTION` | `1080p`, `1440p`, `WIDTHxHEIGHT` | Internal render target; default 1280x720. |
+| `SPLATPORT_RENDER_RESOLUTION` | `720p`, `1080p`, `1440p`, `4k`, `8k`, `native`, `WIDTHxHEIGHT` | Internal render target; default 1280x720. |
+| `SPLATPORT_ANISOTROPIC_FILTERING` | `0` (auto), `2`, `4`, `8`, `16` | Overrides anisotropic filtering on eligible mipmapped linear color samplers. |
 | `SPLAT_GPU` | device index or name substring | Selects the Vulkan physical device. |
 | `SPLAT_VK_VALIDATION` | `1`, `sync` / `2` | Enables the Khronos validation layer; `sync` also enables synchronization validation. |
 | `SPLAT_VK_PRESENT_MODE` | `immediate`, `mailbox` | Forces the swapchain present mode when the driver supports it. |

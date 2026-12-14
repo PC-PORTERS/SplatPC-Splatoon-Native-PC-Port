@@ -292,6 +292,46 @@ func TestLoadThenWriteKeepsPlayerSettings(t *testing.T) {
 	}
 }
 
+func TestResolutionAndAnisotropySettingsRoundTrip(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "test_res_af_settings_*")
+	if err != nil {
+		t.Fatalf("Failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	for _, res := range []string{"4k", "8k"} {
+		cfg := DefaultConfiguration("/tmp/splatpc")
+		cfg.Resolution = res
+		cfg.AnisotropicFiltering = 16
+
+		if err := WriteSettingsIni(cfg, tempDir); err != nil {
+			t.Fatalf("WriteSettingsIni(%s) failed: %v", res, err)
+		}
+		iniPath := filepath.Join(tempDir, "settings.ini")
+		data, err := os.ReadFile(iniPath)
+		if err != nil {
+			t.Fatalf("ReadFile failed: %v", err)
+		}
+		content := string(data)
+		for _, want := range []string{
+			"resolution=" + res,
+			"anisotropic_filtering=16",
+		} {
+			if !strings.Contains(content, want) {
+				t.Errorf("Expected %q in settings.ini, got:\n%s", want, content)
+			}
+		}
+
+		loaded := DefaultConfiguration("/tmp/splatpc")
+		if err := LoadSettingsIni(iniPath, &loaded); err != nil {
+			t.Fatalf("LoadSettingsIni(%s) failed: %v", res, err)
+		}
+		if loaded.Resolution != res || loaded.AnisotropicFiltering != 16 {
+			t.Errorf("Round-trip mismatch for %s: %+v", res, loaded)
+		}
+	}
+}
+
 func TestCalculateDefaultJobsRespectsMemoryAndCPU(t *testing.T) {
 	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 		if avail := availableMemoryBytes(); avail == 0 {

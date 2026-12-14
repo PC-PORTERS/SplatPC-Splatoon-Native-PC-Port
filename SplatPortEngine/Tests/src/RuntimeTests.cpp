@@ -210,6 +210,48 @@ TEST_CASE("Overlay input capture intercepts Escape and trigger edges without clo
     REQUIRE_FALSE(IsInputCaptureActive());
 }
 
+TEST_CASE("Resolution and anisotropic filtering settings normalize and round-trip through settings.ini",
+          "[runtime][settings]") {
+    using namespace Runtime;
+
+    const std::filesystem::path SettingsFile = ResolveSettingsPath();
+    const std::optional<std::string> OriginalContents = [&]() -> std::optional<std::string> {
+        std::ifstream In(SettingsFile, std::ios::binary);
+        if (!In) return std::nullopt;
+        return std::string(std::istreambuf_iterator<char>(In), std::istreambuf_iterator<char>());
+    }();
+    struct FileRestore {
+        std::filesystem::path Path;
+        std::optional<std::string> Contents;
+        ~FileRestore() {
+            std::error_code Ec;
+            if (Contents) {
+                std::ofstream Out(Path, std::ios::binary | std::ios::trunc);
+                Out.write(Contents->data(), static_cast<std::streamsize>(Contents->size()));
+            } else {
+                std::filesystem::remove(Path, Ec);
+            }
+        }
+    } Guard{SettingsFile, OriginalContents};
+
+    Settings::Values V;
+    V.ResolutionIndex = static_cast<int>(Settings::Resolution::P8K);
+    V.AnisotropicFiltering = 12;
+    Settings::Normalize(V);
+    REQUIRE(V.ResolutionIndex == static_cast<int>(Settings::Resolution::P8K));
+    REQUIRE(V.AnisotropicFiltering == 16);
+
+    V.AnisotropicFiltering = 1;
+    Settings::Normalize(V);
+    REQUIRE(V.AnisotropicFiltering == 0);
+
+    Settings::Set(V);
+    Settings::Load();
+    const Settings::Values Reloaded = Settings::Get();
+    REQUIRE(Reloaded.ResolutionIndex == static_cast<int>(Settings::Resolution::P8K));
+    REQUIRE(Reloaded.AnisotropicFiltering == 0);
+}
+
 TEST_CASE("Mod live enable/disable, persistence, delete, rescan, and menu requests", "[runtime][mods][lifecycle]") {
     namespace fs = std::filesystem;
     using namespace Runtime;
