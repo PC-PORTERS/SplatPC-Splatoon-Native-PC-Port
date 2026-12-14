@@ -1,17 +1,16 @@
 #include "Core/Gx2/SurfaceLayoutDetail.hpp"
+#include "Utils/Math.hpp"
 
 #include <algorithm>
-#include <bit>
 
 namespace SplatPortEngine::Renderer::Gx2::Detail {
 
 uint32_t NextPow2Value(uint32_t Value) {
-    return std::bit_ceil(std::max(Value, 1u));
+    return Utils::NextPow2(Value);
 }
 
 uint64_t AlignUpValue(uint64_t Value, uint32_t Align) {
-    return std::has_single_bit(Align) ? (Value + Align - 1u) & ~uint64_t(Align - 1u)
-                                      : (Value + Align - 1u) / Align * Align;
+    return Utils::AlignUp(Value, uint64_t(Align));
 }
 
 uint32_t TileThickness(uint32_t Tile) {

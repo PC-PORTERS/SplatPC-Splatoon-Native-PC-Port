@@ -16,19 +16,7 @@
 namespace SplatPortEngine::Runtime {
 
 std::filesystem::path ExeDirectory() {
-#if defined(_WIN32)
-    wchar_t Buf[1024]{};
-    const DWORD N = GetModuleFileNameW(nullptr, Buf, 1024);
-    if (N > 0 && N < 1024) return std::filesystem::path(Buf).parent_path();
-#else
-    char Buf[4096]{};
-    const ssize_t N = readlink("/proc/self/exe", Buf, sizeof(Buf) - 1);
-    if (N > 0) {
-        Buf[N] = '\0';
-        return std::filesystem::path(Buf).parent_path();
-    }
-#endif
-    return std::filesystem::current_path();
+    return Utils::ExeDirectory();
 }
 
 std::filesystem::path ResolveUserFile(const std::string& FileName) {

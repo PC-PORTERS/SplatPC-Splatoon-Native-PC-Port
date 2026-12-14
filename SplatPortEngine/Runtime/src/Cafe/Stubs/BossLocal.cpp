@@ -2,7 +2,7 @@
 #include "Cafe/Stubs.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Core/OsCommon.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Online/OnlineSettings.hpp"
 #include "Utils.hpp"
 
@@ -44,21 +44,18 @@ static bool IsPlainName(const std::string& Name) {
 }
 
 static std::filesystem::path BossStorageDir(const std::string& Task) {
-    static const std::filesystem::path Root = [] {
-#if defined(_WIN32)
-        const wchar_t* Dir = _wgetenv(L"SPLATPORT_BOSS_DIR");
-#else
-        const std::string DirEnv = Utils::GetEnv("SPLATPORT_BOSS_DIR");
-        const char* Dir = DirEnv.empty() ? nullptr : DirEnv.c_str();
-#endif
-        return (Dir && *Dir) ? std::filesystem::path(Dir) : (Online::SettingsFilePath().parent_path() / "boss");
-    }();
+    const std::filesystem::path BackendDir = Online::OnlineManager::ActiveBackend().GetBossDirectory();
+    if (!BackendDir.empty()) return BackendDir / Task;
+
+    const std::string DirEnv = Utils::GetEnv("SPLATPORT_BOSS_DIR");
+    const std::filesystem::path Root =
+        !DirEnv.empty() ? std::filesystem::path(DirEnv) : (Online::SettingsFilePath().parent_path() / "boss");
     return Root / Task;
 }
 
 static bool IsBossEnabled() {
-    static const bool Enabled = Online::GetOnlineConfig().Online;
-    return Enabled;
+    const auto& Backend = Online::OnlineManager::ActiveBackend();
+    return Backend.IsOnline() && Backend.SupportsBoss();
 }
 
 static std::vector<std::string> ListBossDataNames(const std::string& Task) {

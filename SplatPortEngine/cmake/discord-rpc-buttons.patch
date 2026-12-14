@@ -1,0 +1,52 @@
+diff --git a/include/discord_rpc.h b/include/discord_rpc.h
+index ac25df2..4ae1f7a 100644
+--- a/include/discord_rpc.h
++++ b/include/discord_rpc.h
+@@ -29,6 +29,11 @@ typedef enum DiscordStatusDisplayType {
+     DiscordStatusDisplayType_Details = 2
+ } DiscordStatusDisplayType;
+ 
++typedef struct DiscordRichPresenceButton {
++    const char* label; /* max 32 bytes */
++    const char* url;   /* max 512 bytes */
++} DiscordRichPresenceButton;
++
+ typedef struct DiscordRichPresence {
+     const char* state;   /* max 128 bytes */
+     const char* details; /* max 128 bytes */
+@@ -47,6 +52,7 @@ typedef struct DiscordRichPresence {
+     const char* joinSecret;     /* max 128 bytes */
+     const char* spectateSecret; /* max 128 bytes */
+     int8_t instance;
++    DiscordRichPresenceButton buttons[2];
+ } DiscordRichPresence;
+ 
+ typedef struct DiscordUser {
+diff --git a/src/serialization.cpp b/src/serialization.cpp
+index fb9c0ae..d37df24 100644
+--- a/src/serialization.cpp
++++ b/src/serialization.cpp
+@@ -163,6 +163,23 @@ size_t JsonWriteRichPresenceObj(char* dest,
+ 
+                 writer.Key("instance");
+                 writer.Bool(presence->instance != 0);
++
++                if ((presence->buttons[0].label && presence->buttons[0].label[0] &&
++                     presence->buttons[0].url && presence->buttons[0].url[0]) ||
++                    (presence->buttons[1].label && presence->buttons[1].label[0] &&
++                     presence->buttons[1].url && presence->buttons[1].url[0])) {
++                    WriteArray buttons(writer, "buttons");
++                    for (int i = 0; i < 2; ++i) {
++                        if (presence->buttons[i].label && presence->buttons[i].label[0] &&
++                            presence->buttons[i].url && presence->buttons[i].url[0]) {
++                            WriteObject button(writer);
++                            WriteKey(writer, "label");
++                            writer.String(presence->buttons[i].label);
++                            WriteKey(writer, "url");
++                            writer.String(presence->buttons[i].url);
++                        }
++                    }
++                }
+             }
+         }
+     }

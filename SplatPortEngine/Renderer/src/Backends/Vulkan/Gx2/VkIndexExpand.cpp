@@ -1,17 +1,14 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
+#include "Utils/Binary.hpp"
 
 #include <immintrin.h>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 static uint32_t ReadGuestIndex(const uint8_t* Ptr, bool IsU32, bool NeedSwap) {
-    if (IsU32) {
-        return NeedSwap
-                   ? (uint32_t(Ptr[0]) << 24) | (uint32_t(Ptr[1]) << 16) | (uint32_t(Ptr[2]) << 8) | Ptr[3]
-                   : uint32_t(Ptr[0]) | (uint32_t(Ptr[1]) << 8) | (uint32_t(Ptr[2]) << 16) | (uint32_t(Ptr[3]) << 24);
-    }
-    return NeedSwap ? (uint32_t(Ptr[0]) << 8) | Ptr[1] : uint32_t(Ptr[0]) | (uint32_t(Ptr[1]) << 8);
+    if (IsU32) return NeedSwap ? Utils::ReadBe32(Ptr) : Utils::ReadLe32(Ptr);
+    return NeedSwap ? Utils::ReadBe16(Ptr) : Utils::ReadLe16(Ptr);
 }
 
 bool ExpandPrimitiveIndices(const uint8_t* Src, uint32_t Count, bool IsU32, bool NeedSwap, unsigned Mode,
@@ -86,13 +83,9 @@ void CopySwappedIndices(uint8_t* Dst, const uint8_t* Src, uint32_t Count, bool I
 #endif
     for (; I < Bytes; I += (IsU32 ? 4u : 2u)) {
         if (IsU32) {
-            Dst[I] = Src[I + 3];
-            Dst[I + 1] = Src[I + 2];
-            Dst[I + 2] = Src[I + 1];
-            Dst[I + 3] = Src[I];
+            Utils::WriteLe32(Dst + I, Utils::ReadBe32(Src + I));
         } else {
-            Dst[I] = Src[I + 1];
-            Dst[I + 1] = Src[I];
+            Utils::WriteLe16(Dst + I, Utils::ReadBe16(Src + I));
         }
     }
 }

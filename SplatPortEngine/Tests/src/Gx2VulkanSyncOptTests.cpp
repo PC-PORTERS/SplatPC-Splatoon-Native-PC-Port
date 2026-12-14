@@ -19,7 +19,7 @@
 
 namespace SplatPortEngine::Tests {
 
-namespace {
+namespace Gx2VulkanSyncOptTestsDetail {
 
 void WriteBe32Sync(std::vector<uint8_t>& Mem, uint32_t Addr, uint32_t Value) {
     Runtime::Write32(Mem.data(), Addr, Value);
@@ -45,7 +45,9 @@ void InitColorTargetDesc(std::vector<uint8_t>& Mem, uint32_t CbAddr, uint32_t Im
     WriteBe32Sync(Mem, CbAddr + ViewNumSlices, 1u);
 }
 
-} // namespace
+} // namespace Gx2VulkanSyncOptTestsDetail
+
+using namespace Gx2VulkanSyncOptTestsDetail;
 
 TEST_CASE("FlushRenderer avoids mid-pass submit splits unless ended unsubmitted queries exist",
           "[renderer][vulkan][sync]") {

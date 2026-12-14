@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -29,7 +31,7 @@ func (l *buildLog) printf(format string, args ...interface{}) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.file != nil {
-		fmt.Fprintln(l.file, msg)
+		fmt.Fprintln(l.file, SanitizeLogLine(msg))
 	}
 	if l.sink != nil {
 		l.sink(msg)
@@ -43,6 +45,52 @@ func (l *buildLog) close() {
 		_ = l.file.Close()
 		l.file = nil
 	}
+}
+
+var ansiEscapePattern = regexp.MustCompile(
+	`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)` + // OSC sequences (titles, hyperlinks)
+		`|\x1b\[[0-?]*[ -/]*[@-~]` + // CSI sequences (colors, cursor, erase)
+		`|\x1b[()][A-Za-z0-9]` + // Character set selection
+		`|\x1b[@-Z\\-_]`, // Other 2-byte ESC sequences
+)
+
+func needsSanitize(s string) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if (b < 0x20 && b != '\t' && b != '\n') || b == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// SanitizeLogLine strips ANSI escape sequences, resolves carriage-return
+// overwrites, and removes stray control characters so plain-text log views
+// render colored tool output cleanly.
+func SanitizeLogLine(line string) string {
+	if !needsSanitize(line) {
+		return line
+	}
+
+	line = ansiEscapePattern.ReplaceAllString(line, "")
+
+	if strings.ContainsRune(line, '\r') {
+		parts := strings.Split(line, "\r")
+		line = ""
+		for i := len(parts) - 1; i >= 0; i-- {
+			if parts[i] != "" {
+				line = parts[i]
+				break
+			}
+		}
+	}
+
+	return strings.Map(func(r rune) rune {
+		if (r >= 0 && r < 0x20 && r != '\t' && r != '\n') || r == 0x7f {
+			return -1
+		}
+		return r
+	}, line)
 }
 
 // cleanBuildDir empties buildDir but keeps the downloaded archives, which

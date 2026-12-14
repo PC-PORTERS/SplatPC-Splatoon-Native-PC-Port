@@ -1,6 +1,7 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/Surface.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkTextureLookup.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
@@ -17,15 +18,6 @@ void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem) {
     auto* Entry = S.TextureEntries[Unit];
     const bool VerifyDirty = (Entry && IsTextureVerifyDirty(S, *Entry, nullptr));
     auto& Memo = S.BoundAliasMemoEntries[Unit];
-
-    auto CheckWatchesChanged = [](const TextureEntry& E) -> bool {
-        for (const auto& W : E.AliasWatches) {
-            if (W.Img->ContentGeneration != W.Gen || (W.PendingA && *W.PendingA) || (W.PendingB && *W.PendingB)) {
-                return true;
-            }
-        }
-        return false;
-    };
 
     auto TryDirectRefresh = [&](TextureEntry& E) -> bool {
         if (E.DirectAlias == DirectAliasKind::None || !E.DirectAliasTex) return false;
@@ -51,7 +43,7 @@ void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem) {
     if (!VerifyDirty && Memo.Image == Image && Memo.ColorRev == ColorRev && Memo.DepthRev == DepthRev) {
         if (Memo.IsPlain) return;
         if (Entry && Entry->AliasWatchesValid) {
-            if (!CheckWatchesChanged(*Entry)) return;
+            if (!AliasWatchesChanged(*Entry)) return;
             if (TryDirectRefresh(*Entry)) return;
         } else if (!S.HasPendingTargetClears && Memo.ImgGen == ImgGen) {
             return;
@@ -84,14 +76,14 @@ void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem) {
     const uint64_t CRev = CBucket ? CBucket->Revision : 0u;
     if (!VerifyDirty && Entry && Entry->AliasImageAddr == Image && Entry->AliasWatchesValid &&
         Entry->DepthBucketRev == DRev && Entry->ColorBucketRev == CRev &&
-        !(Entry->Tex.Compressed && Entry->MipLevels > 1u)) {
+        (!(Entry->Tex.Compressed && Entry->MipLevels > 1u) || Entry->ColorRevision == ColorRev)) {
         Entry->DepthRevision = DepthRev;
         Entry->ColorRevision = ColorRev;
         Memo.Image = Image;
         Memo.ColorRev = ColorRev;
         Memo.DepthRev = DepthRev;
         Memo.IsPlain = false;
-        if (!CheckWatchesChanged(*Entry)) {
+        if (!AliasWatchesChanged(*Entry)) {
             Memo.ImgGen = ImgGen;
             return;
         }

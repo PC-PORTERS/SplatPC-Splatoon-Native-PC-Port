@@ -4,6 +4,7 @@
 #include "Backends/Vulkan/VkSync.hpp"
 #include "Gx2/Perf.hpp"
 #include "HostBridge.hpp"
+#include "Ui/DisplaySettings.hpp"
 #include "Utils.hpp"
 
 #include <SDL3/SDL_video.h>
@@ -249,7 +250,9 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    ImGui::GetIO().FontGlobalScale = Extent.height >= 2800u ? 4.0f : (Extent.height >= 1400u ? 2.0f : 1.0f);
+    const float BaseScale = Extent.height >= 2800u ? 4.0f : (Extent.height >= 1400u ? 2.0f : 1.0f);
+    const float UserScale = std::clamp(GetDisplayConfig().ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
+    ImGui::GetIO().FontGlobalScale = BaseScale * UserScale;
 
     SyncOverlayMenuState(S, ShowMenu);
     Detail::UpdateShaderActivity(S);

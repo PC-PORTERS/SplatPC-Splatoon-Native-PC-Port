@@ -1,5 +1,7 @@
 #include "Utils.hpp"
 
+#include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -67,8 +69,61 @@ bool WriteFileIfChanged(const std::string& Path, std::string_view Content, std::
     return WriteTextFile(Path, Content, OutError);
 }
 
+bool ReadFileBytes(const std::filesystem::path& Path, std::vector<uint8_t>& Out) {
+    std::error_code Error;
+    const auto Sz = std::filesystem::file_size(Path, Error);
+    if (Error || Sz > (16ull << 30) || Sz > SIZE_MAX) return false;
+    std::FILE* File = std::fopen(Path.string().c_str(), "rb");
+    if (!File) return false;
+    Out.resize(static_cast<size_t>(Sz));
+    size_t Pos = 0u;
+    while (Pos < Out.size()) {
+        const size_t Chunk = std::min<size_t>(Out.size() - Pos, 64u << 20);
+        const size_t N = std::fread(Out.data() + Pos, 1u, Chunk, File);
+        if (N == 0u) break;
+        Pos += N;
+    }
+    std::fclose(File);
+    return Pos == Out.size();
+}
+
+bool WriteFileAtomic(const std::filesystem::path& Path, const std::filesystem::path& Tmp, const void* Data,
+                     size_t Size) {
+    std::error_code Error;
+    if (Path.has_parent_path()) std::filesystem::create_directories(Path.parent_path(), Error);
+    if (Tmp.has_parent_path()) std::filesystem::create_directories(Tmp.parent_path(), Error);
+    std::FILE* File = std::fopen(Tmp.string().c_str(), "wb");
+    if (!File) return false;
+    bool Ok = (Size == 0u) || (std::fwrite(Data, 1u, Size, File) == Size);
+    Ok = (std::fclose(File) == 0) && Ok;
+    if (Ok) std::filesystem::rename(Tmp, Path, Error);
+    if (!Ok || Error) {
+        std::filesystem::remove(Tmp, Error);
+        return false;
+    }
+    return true;
+}
+
+bool WriteFileAtomic(const std::filesystem::path& Path, const std::filesystem::path& Tmp, std::string_view Content) {
+    return WriteFileAtomic(Path, Tmp, Content.data(), Content.size());
+}
+
+bool WriteFileAtomic(const std::filesystem::path& Path, const void* Data, size_t Size) {
+    return WriteFileAtomic(Path, std::filesystem::path(Path.string() + ".tmp"), Data, Size);
+}
+
+bool WriteFileAtomic(const std::filesystem::path& Path, std::string_view Content) {
+    return WriteFileAtomic(Path, Content.data(), Content.size());
+}
+
 bool GetEnvFlag(const char* Name, bool Fallback) {
     const std::string Value = ToLower(Trim(Utils::GetEnv(Name)));
+    if (Value.empty()) return Fallback;
+    return Value == "1" || Value == "true" || Value == "on" || Value == "yes";
+}
+
+bool GetEnvFlag(std::initializer_list<const char*> Names, bool Fallback) {
+    const std::string Value = ToLower(Trim(Utils::GetEnv(Names)));
     if (Value.empty()) return Fallback;
     return Value == "1" || Value == "true" || Value == "on" || Value == "yes";
 }

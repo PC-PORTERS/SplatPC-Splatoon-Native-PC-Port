@@ -5,6 +5,7 @@
 #include "Utils.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -81,6 +82,8 @@ void Normalize(Values& V) {
     V.CameraFov = std::clamp(V.CameraFov, 40, 90);
     V.CameraDistance = std::clamp(V.CameraDistance, 50, 250);
     V.CameraHeight = std::clamp(V.CameraHeight, -20, 60);
+    if (!std::isfinite(V.ImGuiScale)) V.ImGuiScale = 1.0f;
+    V.ImGuiScale = std::clamp(V.ImGuiScale, 0.5f, 3.0f);
     if (V.FrameRate != 30 && V.FrameRate != 120 && V.FrameRate != 180) V.FrameRate = 60;
     for (int I = 0; I < ActionCount; ++I) {
         const int Key = V.Keys[I];
@@ -104,6 +107,7 @@ static void PublishValues(const Values& V) {
     GGyroScale.store(V.GyroSensitivity / 100.0f, std::memory_order_relaxed);
     GMouseScale.store(V.MouseSensitivity / 100.0f, std::memory_order_relaxed);
     GMouseDirect.store(V.MouseDirect, std::memory_order_relaxed);
+    GDisableAutoPitch.store(V.DisableAutoPitch, std::memory_order_relaxed);
     GVolume.store(V.Volume / 100.0f, std::memory_order_relaxed);
     GConfirmQuit.store(V.ConfirmQuit, std::memory_order_relaxed);
     GCameraFov.store(V.CameraFov, std::memory_order_relaxed);
@@ -122,6 +126,7 @@ static void PublishValues(const Values& V) {
     Disp.AnisotropicFiltering.store(V.AnisotropicFiltering, std::memory_order_relaxed);
     Disp.ShowPerfOverlay.store(V.FpsOverlay, std::memory_order_relaxed);
     Disp.ShowSimpleOverlay.store(V.SimpleOverlay, std::memory_order_relaxed);
+    Disp.ImGuiScale.store(V.ImGuiScale, std::memory_order_relaxed);
     if (!Disp.HasExplicitTargetSize.load(std::memory_order_relaxed)) {
         uint32_t W = 1280u, H = 720u;
         switch (static_cast<Resolution>(V.ResolutionIndex)) {

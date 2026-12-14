@@ -20,7 +20,7 @@
 
 namespace SplatPortEngine::Tests {
 
-namespace {
+namespace Gx2VulkanRegressionTestsDetail {
 
 void WriteBe32(std::vector<uint8_t>& Mem, uint32_t Addr, uint32_t Value) {
     Runtime::Write32(Mem.data(), Addr, Value);
@@ -46,7 +46,9 @@ void InitRgbaColorBufferDesc(std::vector<uint8_t>& Mem, uint32_t CbAddr, uint32_
     WriteBe32(Mem, CbAddr + ViewNumSlices, 1u);
 }
 
-} // namespace
+} // namespace Gx2VulkanRegressionTestsDetail
+
+using namespace Gx2VulkanRegressionTestsDetail;
 
 TEST_CASE("GX2 vertex translator keeps all non-contiguous fetch semantics when NumAttribs is 1", "[renderer][shader]") {
     using namespace Renderer::Gx2;

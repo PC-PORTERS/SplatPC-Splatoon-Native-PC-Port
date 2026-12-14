@@ -2,6 +2,7 @@
 #include "Core/MemoryAccess.hpp"
 #include "Core/Reservations.hpp"
 #include "MemoryLayout.hpp"
+#include "Utils/Binary.hpp"
 
 #include <algorithm>
 #include <array>
@@ -54,15 +55,11 @@ static ArenaSettings& RequireSettings(SettingsOwner& Owner, const CPUState* Cpu)
 static std::array<uint8_t, McpSysProdSize> SerializeProfile(const McpSystemProfile& P) {
     RequireProfile(P);
     std::array<uint8_t, McpSysProdSize> B{};
-    auto PutU32 = [&](uint32_t Off, uint32_t V) {
-        for (uint32_t I = 0; I < 4u; ++I) B[Off + I] = static_cast<uint8_t>(V >> (24u - 8u * I));
-    };
     auto PutArr = [&](uint32_t Off, const auto& Arr) { std::copy(Arr.begin(), Arr.end(), B.begin() + Off); };
-    PutU32(0x00u, P.ProductArea);
-    B[0x04u] = static_cast<uint8_t>(P.EepromVersion >> 8);
-    B[0x05u] = static_cast<uint8_t>(P.EepromVersion);
+    Utils::WriteBe32(B, 0x00u, P.ProductArea);
+    Utils::WriteBe16(B, 0x04u, P.EepromVersion);
     PutArr(0x06u, P.Padding06);
-    PutU32(0x08u, P.GameRegion);
+    Utils::WriteBe32(B, 0x08u, P.GameRegion);
     PutArr(0x0Cu, P.Unknown0C);
     PutArr(0x10u, P.NtscPal);
     PutArr(0x15u, P.WifiCountry);
@@ -71,7 +68,7 @@ static std::array<uint8_t, McpSysProdSize> SerializeProfile(const McpSystemProfi
     PutArr(0x22u, P.SerialId);
     PutArr(0x2Eu, P.Unknown2E);
     PutArr(0x32u, P.ModelNumber);
-    PutU32(0x42u, P.Version);
+    Utils::WriteBe32(B, 0x42u, P.Version);
     return B;
 }
 

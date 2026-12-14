@@ -56,7 +56,7 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
     const bool HasSpirv = (SpirvKeys && SpirvKeys->Valid && SpirvKeys->Vs.Size != 0u && SpirvKeys->Ps.Size != 0u &&
                            (!Rect || SpirvKeys->Gs.Size != 0u));
     if (!HasGlsl && !HasSpirv) return nullptr;
-    auto Mix = [](uint64_t& Acc, uint64_t Val) { Acc ^= Val + Utils::GoldenRatio64 + (Acc << 6) + (Acc >> 2); };
+    auto Mix = [](uint64_t& Acc, uint64_t Val) { Acc = Utils::HashCombine64(Acc, Val); };
     uint64_t H = 0u;
     if (HasGlsl) {
         H = Utils::HashBytes(VsGlsl, std::strlen(VsGlsl));

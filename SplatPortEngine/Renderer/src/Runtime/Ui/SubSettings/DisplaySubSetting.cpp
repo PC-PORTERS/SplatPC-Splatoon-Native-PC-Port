@@ -3,6 +3,8 @@
 #include "Runtime/Ui/ImGuiDetail.hpp"
 #include "Ui/DisplaySettings.hpp"
 
+#include <algorithm>
+
 namespace SplatPortEngine::Renderer::Ui::Detail {
 
 static bool DrawWindowSection(OverlayState& S, DisplayConfig& Cfg) {
@@ -86,6 +88,31 @@ static bool DrawOverlaySection() {
     return Dirty;
 }
 
+static bool DrawInterfaceSection(DisplayConfig& Cfg) {
+    static bool EditingImGuiScale = false;
+    static float PendingImGuiScale = 1.0f;
+    ImGui::SeparatorText("Interface");
+    if (!EditingImGuiScale) {
+        PendingImGuiScale = std::clamp(Cfg.ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
+    }
+    ImGui::SliderFloat("ImGui size multiplier", &PendingImGuiScale, 0.5f, 3.0f, "%.2fx");
+    EditingImGuiScale = ImGui::IsItemActive();
+    bool Dirty = false;
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        Cfg.ImGuiScale.store(std::clamp(PendingImGuiScale, 0.5f, 3.0f), std::memory_order_relaxed);
+        EditingImGuiScale = false;
+        Dirty = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reset##imgui_scale")) {
+        PendingImGuiScale = 1.0f;
+        EditingImGuiScale = false;
+        Cfg.ImGuiScale.store(1.0f, std::memory_order_relaxed);
+        Dirty = true;
+    }
+    return Dirty;
+}
+
 std::string_view DisplaySubSetting::Title() const {
     return "Display";
 }
@@ -102,6 +129,7 @@ SubSettingAction DisplaySubSetting::Draw(const SubSettingContext&) {
     Dirty |= DrawFrameRateSection(Cfg);
     Dirty |= DrawFilteringSection(Cfg);
     Dirty |= DrawOverlaySection();
+    Dirty |= DrawInterfaceSection(Cfg);
     if (Dirty) {
         if (const auto& Host = GetHostCallbacks(); Host.ConsumeGameSettingsSave) {
             Host.ConsumeGameSettingsSave(Host.User);

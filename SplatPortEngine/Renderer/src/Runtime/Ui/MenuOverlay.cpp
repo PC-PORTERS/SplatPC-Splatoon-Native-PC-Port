@@ -71,7 +71,7 @@ static void ClearDirectModPage(OverlayState& S) {
 }
 
 ScopedPauseStyle::ScopedPauseStyle() {
-    const float S = std::max(1.0f, ImGui::GetIO().FontGlobalScale);
+    const float S = std::max(0.5f, ImGui::GetIO().FontGlobalScale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * S, 12.0f * S));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f * S, 5.0f * S));
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(6.0f * S, 4.0f * S));
@@ -167,7 +167,7 @@ void BuildSettingsMenuWindow(OverlayState& S) {
 
     ScopedPauseStyle PauseStyle;
 
-    const float UiScale = std::max(1.0f, ImGui::GetIO().FontGlobalScale);
+    const float UiScale = std::max(0.5f, ImGui::GetIO().FontGlobalScale);
     const float WinW =
         std::clamp(Viewport->WorkSize.x * 0.74f, std::min(680.0f * UiScale, Viewport->WorkSize.x - 20.0f),
                    std::min(1040.0f * UiScale, Viewport->WorkSize.x - 20.0f));

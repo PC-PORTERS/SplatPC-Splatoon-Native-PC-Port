@@ -4,6 +4,7 @@
 #include "Backends/Vulkan/Gx2/VkQueriesDetail.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
+#include "Utils/Binary.hpp"
 
 #include <array>
 
@@ -172,10 +173,8 @@ bool FetchQuerySamples(NativeQuery& Q, bool Wait, uint64_t& OutTotal) {
         for (unsigned Rb = 0; Rb < 4u; ++Rb) {
             const uint64_t Start = 1ull << 63;
             const uint64_t End = (1ull << 63) | (Rb ? 0ull : OutTotal);
-            for (unsigned Byte = 0; Byte < 8u; ++Byte) {
-                Counters[Rb * 16u + Byte] = uint8_t(Start >> (Byte * 8u));
-                Counters[Rb * 16u + 8u + Byte] = uint8_t(End >> (Byte * 8u));
-            }
+            Utils::WriteLe64(Counters.data() + Rb * 16u, Start);
+            Utils::WriteLe64(Counters.data() + Rb * 16u + 8u, End);
         }
         WriteGuestMemory(Q.Mem, Q.Address, Counters.data(), uint32_t(Counters.size()));
         Q.Published = true;

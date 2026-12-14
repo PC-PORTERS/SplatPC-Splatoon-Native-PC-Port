@@ -73,14 +73,7 @@ static void EnsureWriterThread() {
                 WriterQueue.pop_front();
                 WriterBusy = true;
             }
-            const std::string Tmp = Job.first + ".tmp";
-            std::FILE* F = std::fopen(Tmp.c_str(), "wb");
-            if (!F) continue;
-            bool Ok = std::fwrite(Job.second.data(), 1, Job.second.size(), F) == Job.second.size();
-            Ok = (std::fclose(F) == 0) && Ok;
-            std::error_code Ec;
-            if (Ok) std::filesystem::rename(Tmp, Job.first, Ec);
-            if (!Ok || Ec) std::filesystem::remove(Tmp, Ec);
+            Utils::WriteFileAtomic(Job.first, Job.second.data(), Job.second.size());
         }
     });
 }
@@ -109,23 +102,11 @@ bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs, std::
     if (OutSpirvKeys) *OutSpirvKeys = {};
     const std::string Dir = TranslationCacheDir();
     if (Dir.empty()) return false;
-    std::FILE* F = std::fopen(ShaderStoreDetail::CacheFilePath(Dir, Key).c_str(), "rb");
-    if (!F) return false;
-
     std::vector<uint8_t> Bytes;
-    if (std::fseek(F, 0, SEEK_END) != 0) {
-        std::fclose(F);
+    if (!Utils::ReadFileBytes(ShaderStoreDetail::CacheFilePath(Dir, Key), Bytes) || Bytes.empty() ||
+        Bytes.size() > (64u << 20)) {
         return false;
     }
-    const long Size = std::ftell(F);
-    if (Size <= 0 || Size > (64 << 20) || std::fseek(F, 0, SEEK_SET) != 0) {
-        std::fclose(F);
-        return false;
-    }
-    Bytes.resize(static_cast<size_t>(Size));
-    const bool ReadOk = std::fread(Bytes.data(), 1, Bytes.size(), F) == Bytes.size();
-    std::fclose(F);
-    if (!ReadOk) return false;
 
     ::SplatPortEngine::Renderer::Gx2::TranslationBlobData Blob;
     if (!::SplatPortEngine::Renderer::Gx2::ParseTranslationBlob(Bytes, Key, false, Blob)) return false;

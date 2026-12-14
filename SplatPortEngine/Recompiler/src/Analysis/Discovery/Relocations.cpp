@@ -1,6 +1,7 @@
 #include "Analysis/DiscoveryDetail.hpp"
 #include "Core/ElfConstants.hpp"
 #include "Ppc/Decoder.hpp"
+#include "Utils/Binary.hpp"
 #include <unordered_map>
 
 namespace SplatPortEngine::Recompiler::Analysis {
@@ -51,8 +52,7 @@ void FunctionDiscovery::ScanCodePointerRelocations() {
     for (const auto& Sec : Module.Sections) {
         if (!Sec.IsExecutable()) continue;
         for (uint32_t Off = 0; uint64_t(Off) + 4 <= Sec.Data.size(); Off += 4) {
-            const uint32_t Word = (uint32_t(Sec.Data[Off]) << 24) | (uint32_t(Sec.Data[Off + 1]) << 16) |
-                                  (uint32_t(Sec.Data[Off + 2]) << 8) | Sec.Data[Off + 3];
+            const uint32_t Word = Utils::ReadBe32(Sec.Data, Off);
             if (((Word >> 26) == 18 || (Word >> 26) == 16) && !(Word & 1u)) {
                 if (auto Branch = Ppc::Decode(Word, Sec.Address + Off)) BranchTargets.insert(Branch->Target);
             }

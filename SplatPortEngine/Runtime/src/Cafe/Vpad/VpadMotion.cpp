@@ -1,5 +1,6 @@
 #include "Cafe/Vpad/VpadDetail.hpp"
 #include "Core/ControlDefaults.hpp"
+#include "Hooks/CameraAutoPitch.hpp"
 #include "Hooks/MouseCamera.hpp"
 #include "Utils.hpp"
 #include "Utils/Math.hpp"
@@ -102,6 +103,9 @@ void UpdateVpadMotion(uint8_t* Mem, uint32_t Buf, float Rx, float Ry, float Dt, 
     static const bool InvertYaw = Utils::GetEnvFlag("SPLATPORT_GYRO_INVERT_YAW");
 
     const bool UseGyro = PhysGyro && Settings::GGyro.load(std::memory_order_relaxed);
+    if (MousePitch != 0.0f || std::fabs(Ry) > 0.05f || (UseGyro && std::fabs(PhysGyro[0]) > 0.02f)) {
+        Hooks::CameraAutoPitch::NoteVerticalInput();
+    }
     float CurrentYawRate = StickYaw ? -Rx * std::fabs(Rx) * YawRate : 0.0f;
     float CurrentPitchRate = (UseGyro && !StickPitchWithGyro) ? 0.0f : -Ry * std::fabs(Ry) * PitchRate;
 
@@ -182,6 +186,7 @@ void VPADSetGyroDirection(CPUState* Cpu) {
     MotionState.Yaw = 0.0f;
     MotionState.Pitch = RestPitch();
     Hooks::MousePitchAim().Reset();
+    Hooks::CameraAutoPitch::NoteReset();
 }
 
 } // namespace SplatPortEngine::Runtime::Cafe::VpadDetail

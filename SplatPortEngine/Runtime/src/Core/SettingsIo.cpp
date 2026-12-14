@@ -3,6 +3,8 @@
 #include "Ui/DisplaySettings.hpp"
 #include "Utils.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <mutex>
@@ -56,12 +58,14 @@ static bool IsOwnedKey(const std::string& Key) {
                                             "fps_overlay",
                                             "confirm_quit",
                                             "simple_overlay",
+                                            "imgui_scale",
                                             "anisotropic_filtering",
                                             "gyro",
                                             "gyro_sensitivity",
                                             "gyro_invert_pitch",
                                             "mouse_sensitivity",
                                             "mouse_direct",
+                                            "disable_auto_pitch",
                                             "volume",
                                             "camera_fov",
                                             "camera_distance",
@@ -101,6 +105,7 @@ void WriteIni(const Values& V) {
         << "rumble=" << V.Rumble << "\n"
         << "fps_overlay=" << V.FpsOverlay << "\n"
         << "simple_overlay=" << V.SimpleOverlay << "\n"
+        << "imgui_scale=" << V.ImGuiScale << "\n"
         << "confirm_quit=" << V.ConfirmQuit << "\n"
         << "anisotropic_filtering=" << V.AnisotropicFiltering << "\n"
         << "gyro=" << V.Gyro << "\n"
@@ -108,6 +113,7 @@ void WriteIni(const Values& V) {
         << "gyro_invert_pitch=" << V.GyroInvertPitch << "\n"
         << "mouse_sensitivity=" << V.MouseSensitivity << "\n"
         << "mouse_direct=" << V.MouseDirect << "\n"
+        << "disable_auto_pitch=" << V.DisableAutoPitch << "\n"
         << "volume=" << V.Volume << "\n"
         << "camera_fov=" << V.CameraFov << "\n"
         << "camera_distance=" << V.CameraDistance << "\n"
@@ -124,6 +130,11 @@ static bool ApplyDisplayIniKey(Values& V, const std::string& Key, const std::str
                                bool& SawFrameRate) {
     if (Key == "resolution") {
         if (const int Parsed = ParseResolutionName(Val); Parsed >= 0) V.ResolutionIndex = Parsed;
+        return true;
+    }
+    if (Key == "imgui_scale") {
+        const float Parsed = std::strtof(Val.c_str(), nullptr);
+        if (std::isfinite(Parsed) && Parsed > 0.0f) V.ImGuiScale = std::clamp(Parsed, 0.5f, 3.0f);
         return true;
     }
     if (Key == "fps120") {
@@ -191,6 +202,10 @@ static bool ApplyControlIniKey(Values& V, const std::string& Key, int Num, int& 
         V.MouseDirect = Num != 0;
         return true;
     }
+    if (Key == "disable_auto_pitch") {
+        V.DisableAutoPitch = Num != 0;
+        return true;
+    }
     if (Key == "volume") {
         V.Volume = Num;
         return true;
@@ -240,6 +255,8 @@ static void ApplyGeneralEnvOverrides(Values& V) {
     if (const std::string SimpleOverlay = Utils::GetEnv("SPLATPORT_SIMPLE_OVERLAY"); !SimpleOverlay.empty())
         V.SimpleOverlay = SimpleOverlay[0] != '0';
     if (const std::string Gyro = Utils::GetEnv("SPLATPORT_GYRO"); !Gyro.empty()) V.Gyro = Gyro[0] != '0';
+    V.DisableAutoPitch =
+        Utils::GetEnvFlag({"SPLATPORT_DISABLE_AUTO_PITCH", "RBREW_DISABLE_AUTO_PITCH"}, V.DisableAutoPitch);
 }
 
 void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {

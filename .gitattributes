@@ -5,3 +5,4 @@
 *.ico binary
 *.png binary
 *.sh text eol=lf
+*.patch text eol=lf

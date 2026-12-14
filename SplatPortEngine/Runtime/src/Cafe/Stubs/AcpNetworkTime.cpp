@@ -2,7 +2,7 @@
 #include "Cafe/Stubs.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Core/OsCommon.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 
 #include <array>
 #include <chrono>
@@ -46,7 +46,7 @@ static std::array<int32_t, 10> CalendarFromSeconds(int64_t SecondsSince2000, int
 }
 
 static void ACPGetNetworkTime(CPUState* Cpu) {
-    if (!Online::GetOnlineConfig().Online) {
+    if (!Online::OnlineManager::IsOnline()) {
         Ret(Cpu) = static_cast<uint32_t>(-1);
         return;
     }

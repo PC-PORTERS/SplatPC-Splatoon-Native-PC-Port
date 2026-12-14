@@ -87,11 +87,11 @@ void Gx2Call(CPUState* Cpu) {
     if constexpr (AccessNone) {
         Function(Cpu);
     } else {
-        const uint64_t Start = Renderer::Gx2::IsPerfEnabled() ? Renderer::Gx2::PerfNowNs() : 0u;
+        const uint64_t Start = Renderer::Gx2::IsPerfEnabled() ? Utils::SteadyNowNs() : 0u;
         Renderer::Gx2::RunOnRenderThread(true, [&]() { Function(Cpu); }, ThreadCoreSlot);
         if (Start) {
             Renderer::Gx2::RecordPerfFunction(1u, reinterpret_cast<const void*>(Function),
-                                              Renderer::Gx2::PerfNowNs() - Start);
+                                              Utils::SteadyNowNs() - Start);
         }
     }
 }

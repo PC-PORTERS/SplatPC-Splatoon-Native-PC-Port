@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -16,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"splatpc-builder/proc"
 )
@@ -77,6 +80,8 @@ func UserToolsBinDirs() []string {
 	root := UserToolsDir()
 	candidates := []string{
 		filepath.Join(root, "cmake", "bin"),
+		filepath.Join(root, "git", "bin"),
+		filepath.Join(root, "git", "cmd"),
 		filepath.Join(root, "ninja", "bin"),
 		filepath.Join(root, "python", "bin"),
 		filepath.Join(root, "python"),
@@ -211,144 +216,178 @@ func setEnvDefault(env []string, key, value string) []string {
 	return append(env, key+"="+value)
 }
 
-// ToolSpecsFor returns the official upstream userspace tool definitions for
-// the given GOOS and GOARCH.
-func ToolSpecsFor(goos, goarch string) map[string]ToolSpec {
-	specs := make(map[string]ToolSpec)
-
-	switch goos + "/" + goarch {
-	case "linux/amd64":
-		specs["cmake"] = ToolSpec{
+var platformToolSpecs = map[string]map[string]ToolSpec{
+	"linux/amd64": {
+		"cmake": {
 			ID: "cmake", Name: "CMake", Version: "4.5.1",
 			URL:         "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-x86_64.tar.gz",
 			ArchiveName: "cmake-4.5.1-linux-x86_64.tar.gz",
 			SHA256:      "83b71181fb62b4fe8f26067a9321448572e7a43bd04ff6c7f54a24c33698f16d",
 			ArchiveType: "tar.gz", InstallDir: "cmake", StripTopDir: true,
-		}
-		specs["ninja"] = ToolSpec{
+		},
+		"git": {
+			ID: "git", Name: "Git", Version: "2.56.1",
+			URL:         "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-ubuntu-x64.tar.gz",
+			ArchiveName: "dugite-native-v2.56.1-238326e-ubuntu-x64.tar.gz",
+			SHA256:      "e5bc3e8e80b57a5bcd8da18d59b23f5b39533d19019ac1d50b0bd34f051d111d",
+			ArchiveType: "tar.gz", InstallDir: "git", StripTopDir: false,
+		},
+		"ninja": {
 			ID: "ninja", Name: "Ninja", Version: "1.13.2",
 			URL:         "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip",
 			ArchiveName: "ninja-linux.zip",
 			SHA256:      "5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6",
 			ArchiveType: "zip", InstallDir: filepath.Join("ninja", "bin"), StripTopDir: false,
-		}
-		specs["python3"] = ToolSpec{
+		},
+		"python3": {
 			ID: "python3", Name: "Python 3.13", Version: "3.13.18",
 			URL:         "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.13.18%2B20261110-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
 			ArchiveName: "cpython-3.13.18+20261110-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
 			SHA256:      "f2d2199eb25880e07863b391cf7124e7ffa1338b0d65600dfcec117c4223a7fb",
 			ArchiveType: "tar.gz", InstallDir: "python", StripTopDir: true,
-		}
-		specs["compiler"] = ToolSpec{
+		},
+		"compiler": {
 			ID: "compiler", Name: "Zig C/C++ Toolchain (Clang 22)", Version: "0.17.1",
 			URL:         "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
 			ArchiveName: "zig-x86_64-linux-0.17.1.tar.xz",
 			SHA256:      "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
 			ArchiveType: "tar.xz", InstallDir: "zig", StripTopDir: true,
-		}
-		specs["appimagetool"] = ToolSpec{
+		},
+		"appimagetool": {
 			ID: "appimagetool", Name: "appimagetool", Version: "1.9.1",
 			URL:         "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
 			ArchiveName: "appimagetool-x86_64.AppImage",
 			SHA256:      "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0",
 			ArchiveType: "appimage", InstallDir: "appimagetool", StripTopDir: false,
-		}
-	case "linux/arm64":
-		specs["cmake"] = ToolSpec{
+		},
+	},
+	"linux/arm64": {
+		"cmake": {
 			ID: "cmake", Name: "CMake", Version: "4.5.1",
 			URL:         "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-linux-aarch64.tar.gz",
 			ArchiveName: "cmake-4.5.1-linux-aarch64.tar.gz",
 			SHA256:      "3bec208f11ed96c173032eeaf97937c54dd246acefee22acd7794a6b4e70d536",
 			ArchiveType: "tar.gz", InstallDir: "cmake", StripTopDir: true,
-		}
-		specs["ninja"] = ToolSpec{
+		},
+		"git": {
+			ID: "git", Name: "Git", Version: "2.56.1",
+			URL:         "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-ubuntu-arm64.tar.gz",
+			ArchiveName: "dugite-native-v2.56.1-238326e-ubuntu-arm64.tar.gz",
+			SHA256:      "8626f036e1235f5b209d8331c368d85a9790988fb21a443e5f61662a178abcb6",
+			ArchiveType: "tar.gz", InstallDir: "git", StripTopDir: false,
+		},
+		"ninja": {
 			ID: "ninja", Name: "Ninja", Version: "1.13.2",
 			URL:         "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux-aarch64.zip",
 			ArchiveName: "ninja-linux-aarch64.zip",
 			SHA256:      "fd2cacc8050a7f12a16a2e48f9e06fca5c14fc4c2bee2babb67b58be17a607fc",
 			ArchiveType: "zip", InstallDir: filepath.Join("ninja", "bin"), StripTopDir: false,
-		}
-		specs["python3"] = ToolSpec{
+		},
+		"python3": {
 			ID: "python3", Name: "Python 3.13", Version: "3.13.18",
 			URL:         "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.13.18%2B20261110-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
 			ArchiveName: "cpython-3.13.18+20261110-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
 			SHA256:      "55c00325f7c1fddf325dfc621aabdfbbac4dc54adda224af88ec411dc12db239",
 			ArchiveType: "tar.gz", InstallDir: "python", StripTopDir: true,
-		}
-		specs["compiler"] = ToolSpec{
+		},
+		"compiler": {
 			ID: "compiler", Name: "Zig C/C++ Toolchain (Clang 22)", Version: "0.17.1",
 			URL:         "https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz",
 			ArchiveName: "zig-aarch64-linux-0.17.1.tar.xz",
 			SHA256:      "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
 			ArchiveType: "tar.xz", InstallDir: "zig", StripTopDir: true,
-		}
-		specs["appimagetool"] = ToolSpec{
+		},
+		"appimagetool": {
 			ID: "appimagetool", Name: "appimagetool", Version: "1.9.1",
 			URL:         "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-aarch64.AppImage",
 			ArchiveName: "appimagetool-aarch64.AppImage",
 			SHA256:      "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158",
 			ArchiveType: "appimage", InstallDir: "appimagetool", StripTopDir: false,
-		}
-	case "windows/amd64":
-		specs["cmake"] = ToolSpec{
+		},
+	},
+	"windows/amd64": {
+		"cmake": {
 			ID: "cmake", Name: "CMake", Version: "4.5.1",
 			URL:         "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip",
 			ArchiveName: "cmake-4.5.1-windows-x86_64.zip",
 			SHA256:      "bfe6eadb245dc8213e0d3feea316b520cb2aae92f5667ffd76059ba6b05c430c",
 			ArchiveType: "zip", InstallDir: "cmake", StripTopDir: true,
-		}
-		specs["ninja"] = ToolSpec{
+		},
+		"git": {
+			ID: "git", Name: "Git", Version: "2.56.1.2",
+			URL:         "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
+			ArchiveName: "MinGit-2.56.1.2-64-bit.zip",
+			SHA256:      "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28",
+			ArchiveType: "zip", InstallDir: "git", StripTopDir: false,
+		},
+		"ninja": {
 			ID: "ninja", Name: "Ninja", Version: "1.13.2",
 			URL:         "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
 			ArchiveName: "ninja-win.zip",
 			SHA256:      "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
 			ArchiveType: "zip", InstallDir: filepath.Join("ninja", "bin"), StripTopDir: false,
-		}
-		specs["python3"] = ToolSpec{
+		},
+		"python3": {
 			ID: "python3", Name: "Python 3.13", Version: "3.13.18",
 			URL:         "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.13.18%2B20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
 			ArchiveName: "cpython-3.13.18+20261110-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
 			SHA256:      "2e0fed09d48989f64c9305da9ff2d37a41c0d13ab2aa6283405b2b620dfbf805",
 			ArchiveType: "tar.gz", InstallDir: "python", StripTopDir: true,
-		}
-		specs["compiler"] = ToolSpec{
+		},
+		"compiler": {
 			ID: "compiler", Name: "LLVM-MinGW C/C++ Toolchain (UCRT)", Version: "20261117",
 			URL:         "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-x86_64.zip",
 			ArchiveName: "llvm-mingw-20261117-ucrt-x86_64.zip",
 			SHA256:      "4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412",
 			ArchiveType: "zip", InstallDir: "llvm-mingw", StripTopDir: true,
-		}
-	case "windows/arm64":
-		specs["cmake"] = ToolSpec{
+		},
+	},
+	"windows/arm64": {
+		"cmake": {
 			ID: "cmake", Name: "CMake", Version: "4.5.1",
 			URL:         "https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-arm64.zip",
 			ArchiveName: "cmake-4.5.1-windows-arm64.zip",
 			SHA256:      "6782f11382941bb85c406eb3bd32a702222d8956535ae9cec5ee77395be2cc78",
 			ArchiveType: "zip", InstallDir: "cmake", StripTopDir: true,
-		}
-		specs["ninja"] = ToolSpec{
+		},
+		"git": {
+			ID: "git", Name: "Git", Version: "2.56.1.2",
+			URL:         "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-arm64.zip",
+			ArchiveName: "MinGit-2.56.1.2-arm64.zip",
+			SHA256:      "84ae1d8b39131a6ad363004a3681cc9fa7490ce8eb82bc4f956fa047a2701caf",
+			ArchiveType: "zip", InstallDir: "git", StripTopDir: false,
+		},
+		"ninja": {
 			ID: "ninja", Name: "Ninja", Version: "1.13.2",
 			URL:         "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-winarm64.zip",
 			ArchiveName: "ninja-winarm64.zip",
 			SHA256:      "e52f0bdef9dfb1003229dbd6508a508c4073fd017247002adc66e5e806cb0391",
 			ArchiveType: "zip", InstallDir: filepath.Join("ninja", "bin"), StripTopDir: false,
-		}
-		specs["python3"] = ToolSpec{
+		},
+		"python3": {
 			ID: "python3", Name: "Python 3.13", Version: "3.13.18",
 			URL:         "https://github.com/astral-sh/python-build-standalone/releases/download/20261110/cpython-3.13.18%2B20261110-aarch64-pc-windows-msvc-install_only_stripped.tar.gz",
 			ArchiveName: "cpython-3.13.18+20261110-aarch64-pc-windows-msvc-install_only_stripped.tar.gz",
 			SHA256:      "0a8840071810ddb8565256cd406b466d4e9dc6dc523395a5477880dbc4f67eb3",
 			ArchiveType: "tar.gz", InstallDir: "python", StripTopDir: true,
-		}
-		specs["compiler"] = ToolSpec{
+		},
+		"compiler": {
 			ID: "compiler", Name: "LLVM-MinGW C/C++ Toolchain (UCRT)", Version: "20261117",
 			URL:         "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-aarch64.zip",
 			ArchiveName: "llvm-mingw-20261117-ucrt-aarch64.zip",
 			SHA256:      "c7f56de1d7aca15196c19083a799205390397b8b87a825aec3485e1e4f3c2cdd",
 			ArchiveType: "zip", InstallDir: "llvm-mingw", StripTopDir: true,
-		}
-	}
+		},
+	},
+}
 
+// ToolSpecsFor returns the official upstream userspace tool definitions for
+// the given GOOS and GOARCH.
+func ToolSpecsFor(goos, goarch string) map[string]ToolSpec {
+	specs := make(map[string]ToolSpec)
+	if src, ok := platformToolSpecs[goos+"/"+goarch]; ok {
+		maps.Copy(specs, src)
+	}
 	return specs
 }
 
@@ -400,7 +439,7 @@ func InstallUserspaceTools(ctx context.Context, ids []string, log func(string, .
 }
 
 func orderToolIDs(ids []string) []string {
-	priority := map[string]int{"python3": 0, "cmake": 1, "ninja": 2, "compiler": 3, "appimagetool": 4}
+	priority := map[string]int{"python3": 0, "cmake": 1, "git": 2, "ninja": 3, "compiler": 4, "appimagetool": 5}
 	out := slices.Clone(ids)
 	slices.SortStableFunc(out, func(a, b string) int {
 		pa, okA := priority[a]
@@ -459,6 +498,11 @@ func installOneTool(ctx context.Context, root, downloads string, spec ToolSpec, 
 			return fmt.Errorf("creating compiler wrappers: %w", err)
 		}
 	}
+	if spec.ID == "git" && runtime.GOOS != "windows" {
+		if err := createGitWrapper(destDir); err != nil {
+			return fmt.Errorf("creating git wrapper: %w", err)
+		}
+	}
 
 	_ = os.Remove(archivePath)
 	log("%s %s ready.", spec.Name, spec.Version)
@@ -491,6 +535,53 @@ func createZigWrappers(root, zigDir string) error {
 		}
 	}
 	return nil
+}
+
+func shSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func resolveRealGit(gitDir, binGit, libexecGit string) (string, error) {
+	if fileExists(libexecGit) {
+		return libexecGit, nil
+	}
+	if !fileExists(binGit) {
+		return "", fmt.Errorf("git binary not found in %s", gitDir)
+	}
+	realGit := filepath.Join(filepath.Dir(binGit), "git-real")
+	if err := os.Rename(binGit, realGit); err != nil {
+		return "", err
+	}
+	return realGit, nil
+}
+
+func createGitWrapper(gitDir string) error {
+	binDir := filepath.Join(gitDir, "bin")
+	if err := os.MkdirAll(binDir, 0755); err != nil {
+		return err
+	}
+	binGit := filepath.Join(binDir, "git")
+	libexecDir := filepath.Join(gitDir, "libexec", "git-core")
+	realGit, err := resolveRealGit(gitDir, binGit, filepath.Join(libexecDir, "git"))
+	if err != nil {
+		return err
+	}
+
+	templateDir := filepath.Join(gitDir, "share", "git-core", "templates")
+	caFile := filepath.Join(gitDir, "ssl", "cacert.pem")
+	script := fmt.Sprintf("#!/bin/sh\n"+
+		"if [ -z \"${GIT_EXEC_PATH:-}\" ]; then export GIT_EXEC_PATH=%s; fi\n"+
+		"if [ -z \"${GIT_TEMPLATE_DIR:-}\" ]; then export GIT_TEMPLATE_DIR=%s; fi\n"+
+		"if [ -z \"${GIT_SSL_CAINFO:-}\" ] && [ -f %s ]; then export GIT_SSL_CAINFO=%s; fi\n"+
+		"exec %s \"$@\"\n",
+		shSingleQuote(libexecDir),
+		shSingleQuote(templateDir),
+		shSingleQuote(caFile),
+		shSingleQuote(caFile),
+		shSingleQuote(realGit),
+	)
+	_ = os.Remove(binGit)
+	return os.WriteFile(binGit, []byte(script), 0755)
 }
 
 func installAppImageTool(ctx context.Context, archivePath, destDir string) error {
@@ -531,10 +622,52 @@ func installAppImageTool(ctx context.Context, archivePath, destDir string) error
 	return os.WriteFile(wrapperPath, []byte(script), 0755)
 }
 
+const downloadMaxAttempts = 4
+
+var downloadRetryDelay = time.Second
+
+type permanentDownloadError struct {
+	err error
+}
+
+func (e permanentDownloadError) Error() string { return e.err.Error() }
+func (e permanentDownloadError) Unwrap() error { return e.err }
+
+func isRetryableHTTPStatus(code int) bool {
+	return code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500
+}
+
 func downloadVerified(ctx context.Context, url, dest, expectedSHA256 string) error {
+	var lastErr error
+	for attempt := range downloadMaxAttempts {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := downloadVerifiedOnce(ctx, url, dest, expectedSHA256)
+		if err == nil {
+			return nil
+		}
+		var perm permanentDownloadError
+		if errors.As(err, &perm) || ctx.Err() != nil {
+			return err
+		}
+		lastErr = err
+		if attempt+1 == downloadMaxAttempts {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(downloadRetryDelay << attempt):
+		}
+	}
+	return lastErr
+}
+
+func downloadVerifiedOnce(ctx context.Context, url, dest, expectedSHA256 string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return err
+		return permanentDownloadError{err: err}
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -542,13 +675,17 @@ func downloadVerified(ctx context.Context, url, dest, expectedSHA256 string) err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %s", resp.Status)
+		httpErr := fmt.Errorf("HTTP %s", resp.Status)
+		if !isRetryableHTTPStatus(resp.StatusCode) {
+			return permanentDownloadError{err: httpErr}
+		}
+		return httpErr
 	}
 
 	tmp := dest + ".part"
 	out, err := os.Create(tmp)
 	if err != nil {
-		return err
+		return permanentDownloadError{err: err}
 	}
 	hasher := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(out, hasher), resp.Body); err != nil {
@@ -558,16 +695,19 @@ func downloadVerified(ctx context.Context, url, dest, expectedSHA256 string) err
 	}
 	if err := out.Close(); err != nil {
 		_ = os.Remove(tmp)
-		return err
+		return permanentDownloadError{err: err}
 	}
 	if expectedSHA256 != "" {
 		actual := hex.EncodeToString(hasher.Sum(nil))
 		if !strings.EqualFold(actual, expectedSHA256) {
 			_ = os.Remove(tmp)
-			return fmt.Errorf("SHA-256 mismatch for %s: got %s, expected %s", filepath.Base(dest), actual, expectedSHA256)
+			return permanentDownloadError{err: fmt.Errorf("SHA-256 mismatch for %s: got %s, expected %s", filepath.Base(dest), actual, expectedSHA256)}
 		}
 	}
-	return os.Rename(tmp, dest)
+	if err := os.Rename(tmp, dest); err != nil {
+		return permanentDownloadError{err: err}
+	}
+	return nil
 }
 
 func stripArchiveTopComponent(name string, strip bool) (string, bool) {

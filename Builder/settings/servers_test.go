@@ -17,7 +17,7 @@ func TestServerPresetsAndSettingsRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("server.public.txt", "name=Community\nserver=203.0.113.10:60000\nnncs1=203.0.113.10\nnncs2=203.0.113.11\nregister=https://example.org/register\n")
+	write("server.public.txt", "name=Community\nserver=203.0.113.10:60000\n")
 	write("server.self.txt", "# comment\nname=Self hosted\nserver=198.51.100.7:25300\naccount=https://account.example.net\nboss=https://boss.example.net/pc/boss/eur\n")
 	write("server.broken.txt", "name=No server line\n")
 

@@ -27,29 +27,24 @@ type StepSettingsView struct {
 	onlineServerEntry *widget.Entry
 	serverSelect      *widget.Select
 	serverPresets     []settings.ServerPreset
-	registerEntry     *widget.Entry
 	accountEntry      *widget.Entry
 	bossEntry         *widget.Entry
-	nncs1Entry        *widget.Entry
-	nncs2Entry        *widget.Entry
 	syncingServer     bool
-	onlineErrorLabel  *widget.Label
+	onlineErrorLabel      *widget.Label
 	resSelect             *widget.Select
 	fpsSelect             *widget.Select
 	plaza60Check          *widget.Check
-	shaderSelect          *widget.Select
 	anisoSelect           *widget.Select
 	fullscreenCheck       *widget.Check
 	gsyncCheck            *widget.Check
-	gyroCheck        *widget.Check
-	mouseDirectCheck *widget.Check
-	fovSlider        *widget.Slider
-	fovLabel         *widget.Label
-	volumeSlider     *widget.Slider
-	volumeLabel      *widget.Label
-	appImageCheck    *widget.Check
-	hdTexturesCheck  *widget.Check
-	hdTexturesStatus *widget.Label
+	gyroCheck             *widget.Check
+	mouseDirectCheck      *widget.Check
+	disableAutoPitchCheck *widget.Check
+	volumeSlider          *widget.Slider
+	volumeLabel           *widget.Label
+	appImageCheck         *widget.Check
+	hdTexturesCheck       *widget.Check
+	hdTexturesStatus      *widget.Label
 
 	importBtn *widget.Button
 	prevBtn   *widget.Button
@@ -67,7 +62,7 @@ func NewStepSettingsView(w *Wizard) *StepSettingsView {
 
 func (v *StepSettingsView) initUI() {
 	title := widget.NewLabelWithStyle("Step 2: Settings, Profile & Gameplay Options", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	desc := widget.NewLabel("Customize your player nickname, language, resolution, controls, and PC port enhancements.")
+	desc := widget.NewLabel("Customize your player nickname, language, display, controls, and PC port options.")
 
 	cfg := &v.wizard.config
 
@@ -95,7 +90,7 @@ func (v *StepSettingsView) initUI() {
 	pseudoHelp := widget.NewLabelWithStyle("Name displayed in-game (replaces the default 'default' nickname)", fyne.TextAlignLeading, fyne.TextStyle{Italic: true})
 
 	var langNames []string
-	selectedIndex := 0
+	selectedIndex := 1
 	for i, l := range settings.SupportedLanguages {
 		langNames = append(langNames, l.Name)
 		if l.ID == cfg.LanguageID {
@@ -105,7 +100,7 @@ func (v *StepSettingsView) initUI() {
 	v.langSelect = widget.NewSelect(langNames, func(selected string) {
 		for _, l := range settings.SupportedLanguages {
 			if l.Name == selected {
-				cfg.LanguageID = l.ID
+				v.wizard.config.LanguageID = l.ID
 				break
 			}
 		}
@@ -144,11 +139,8 @@ func (v *StepSettingsView) initUI() {
 		return e
 	}
 	v.onlineServerEntry = field(&cfg.OnlineServer, settings.FallbackOnlineServer)
-	v.registerEntry = field(&cfg.OnlineRegister, "https://host/register (community server sign-up)")
 	v.accountEntry = field(&cfg.OnlineAccount, "https://account.host (account server: PC account + NEX token)")
 	v.bossEntry = field(&cfg.OnlineBoss, "https://host/path (SpotPass: rotation, Splatfest)")
-	v.nncs1Entry = field(&cfg.OnlineNncs1, "NAT check server 1 (IPv4)")
-	v.nncs2Entry = field(&cfg.OnlineNncs2, "NAT check server 2 (IPv4)")
 	v.serverSelect = widget.NewSelect(names, func(name string) {
 		if v.syncingServer {
 			return
@@ -202,10 +194,8 @@ func (v *StepSettingsView) initUI() {
 
 	advanced := widget.NewAccordion(widget.NewAccordionItem("Advanced: self-hosted server addresses", container.NewVBox(
 		widget.NewLabel("Server Address (Host:Port):"), v.onlineServerEntry,
-		widget.NewLabel("Sign-up URL (community server):"), v.registerEntry,
 		widget.NewLabel("Account server URL:"), v.accountEntry,
 		widget.NewLabel("SpotPass URL:"), v.bossEntry,
-		widget.NewLabel("NAT check servers:"), v.nncs1Entry, v.nncs2Entry,
 	)))
 
 	onlineCard := widget.NewCard("🌐 Online Multiplayer", "",
@@ -271,25 +261,6 @@ func (v *StepSettingsView) initUI() {
 	})
 	v.gsyncCheck.SetChecked(cfg.GSync)
 
-	v.shaderSelect = widget.NewSelect([]string{
-		"Off (Original clean game at 60 FPS)",
-		"Low (Lightweight enhanced shaders)",
-		"Balanced (Enhanced shaders)",
-		"High (Full volumetric clouds, sky and light shafts)",
-	}, func(s string) {
-		switch s {
-		case "Off (Original clean game at 60 FPS)":
-			cfg.ShaderQuality = 0
-		case "Low (Lightweight enhanced shaders)":
-			cfg.ShaderQuality = 1
-		case "Balanced (Enhanced shaders)":
-			cfg.ShaderQuality = 2
-		case "High (Full volumetric clouds, sky and light shafts)":
-			cfg.ShaderQuality = 3
-		}
-	})
-	v.shaderSelect.SetSelectedIndex(cfg.ShaderQuality)
-
 	anisoLabels := []string{"Auto (game)", "2x", "4x", "8x", "16x"}
 	anisoIndexFor := func(af int) int {
 		switch af {
@@ -337,15 +308,12 @@ func (v *StepSettingsView) initUI() {
 		v.hdTexturesStatus.SetText(fmt.Sprintf("ℹ️ GPU: %s - HD texturing disabled (NVIDIA CUDA recommended for fast upscaling)", gpuDesc))
 	}
 
-	graphicsCard := widget.NewCard("Graphics & Display Settings (README)", "",
+	graphicsCard := widget.NewCard("Graphics & Display Settings", "",
 		container.NewVBox(
 			container.NewGridWithColumns(2,
 				container.NewVBox(widget.NewLabelWithStyle("Render Resolution:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.resSelect),
 				container.NewVBox(widget.NewLabelWithStyle("Frame Rate Cap:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.fpsSelect),
 			),
-			widget.NewSeparator(),
-			widget.NewLabelWithStyle("Shader Graphics Preset:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-			v.shaderSelect,
 			widget.NewLabelWithStyle("Anisotropic Filtering (Texture Sharpness):", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 			v.anisoSelect,
 			widget.NewSeparator(),
@@ -372,13 +340,10 @@ func (v *StepSettingsView) initUI() {
 	})
 	v.mouseDirectCheck.SetChecked(cfg.MouseDirect)
 
-	v.fovLabel = widget.NewLabel(fmt.Sprintf("%d° (Default: 55°)", cfg.CameraFOV))
-	v.fovSlider = widget.NewSlider(40, 90)
-	v.fovSlider.Value = float64(cfg.CameraFOV)
-	v.fovSlider.OnChanged = func(val float64) {
-		cfg.CameraFOV = int(val)
-		v.fovLabel.SetText(fmt.Sprintf("%d°", cfg.CameraFOV))
-	}
+	v.disableAutoPitchCheck = widget.NewCheck("Disable Auto Downward Camera Tilt (stops camera pulling down while moving)", func(b bool) {
+		cfg.DisableAutoPitch = b
+	})
+	v.disableAutoPitchCheck.SetChecked(cfg.DisableAutoPitch)
 
 	v.volumeLabel = widget.NewLabel(fmt.Sprintf("%d%%", cfg.Volume))
 	v.volumeSlider = widget.NewSlider(0, 100)
@@ -394,17 +359,10 @@ func (v *StepSettingsView) initUI() {
 				v.gyroCheck,
 				v.mouseDirectCheck,
 			),
+			v.disableAutoPitchCheck,
 			widget.NewSeparator(),
-			container.NewGridWithColumns(2,
-				container.NewVBox(
-					container.NewHBox(widget.NewLabelWithStyle("Camera Field of View (FOV):", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.fovLabel),
-					v.fovSlider,
-				),
-				container.NewVBox(
-					container.NewHBox(widget.NewLabelWithStyle("Master Volume:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.volumeLabel),
-					v.volumeSlider,
-				),
-			),
+			container.NewHBox(widget.NewLabelWithStyle("Master Volume:", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}), v.volumeLabel),
+			v.volumeSlider,
 		),
 	)
 
@@ -491,12 +449,14 @@ func (v *StepSettingsView) SyncUIFromConfig() {
 	v.syncServerFields()
 	v.setOnlineFieldsEnabled(effectiveOnline)
 
+	langIdx := 1
 	for i, l := range settings.SupportedLanguages {
 		if l.ID == cfg.LanguageID {
-			v.langSelect.SetSelectedIndex(i)
+			langIdx = i
 			break
 		}
 	}
+	v.langSelect.SetSelectedIndex(langIdx)
 
 	resLabel := cfg.Resolution
 	switch strings.ToLower(cfg.Resolution) {
@@ -510,7 +470,6 @@ func (v *StepSettingsView) SyncUIFromConfig() {
 	v.plaza60Check.SetChecked(cfg.Plaza60FPS)
 	v.fullscreenCheck.SetChecked(cfg.Fullscreen)
 	v.gsyncCheck.SetChecked(cfg.GSync)
-	v.shaderSelect.SetSelectedIndex(cfg.ShaderQuality)
 	switch cfg.AnisotropicFiltering {
 	case 2:
 		v.anisoSelect.SetSelectedIndex(1)
@@ -536,8 +495,7 @@ func (v *StepSettingsView) SyncUIFromConfig() {
 	}
 	v.gyroCheck.SetChecked(cfg.Gyro)
 	v.mouseDirectCheck.SetChecked(cfg.MouseDirect)
-	v.fovSlider.SetValue(float64(cfg.CameraFOV))
-	v.fovLabel.SetText(fmt.Sprintf("%d°", cfg.CameraFOV))
+	v.disableAutoPitchCheck.SetChecked(cfg.DisableAutoPitch)
 	v.volumeSlider.SetValue(float64(cfg.Volume))
 	v.volumeLabel.SetText(fmt.Sprintf("%d%%", cfg.Volume))
 	v.appImageCheck.SetChecked(cfg.CreateAppImage)
@@ -552,8 +510,7 @@ func (v *StepSettingsView) setOnlineFieldsEnabled(enabled bool) {
 	if v.serverSelect == nil {
 		return
 	}
-	for _, w := range []fyne.Disableable{v.serverSelect, v.onlineServerEntry, v.registerEntry, v.accountEntry,
-		v.bossEntry, v.nncs1Entry, v.nncs2Entry} {
+	for _, w := range []fyne.Disableable{v.serverSelect, v.onlineServerEntry, v.accountEntry, v.bossEntry} {
 		if enabled {
 			w.Enable()
 		} else {
@@ -567,8 +524,8 @@ func (v *StepSettingsView) syncServerFields() {
 	cfg := &v.wizard.config
 	v.syncingServer = true
 	defer func() { v.syncingServer = false }()
-	values := []string{cfg.OnlineServer, cfg.OnlineRegister, cfg.OnlineAccount, cfg.OnlineBoss, cfg.OnlineNncs1, cfg.OnlineNncs2}
-	for i, e := range []*widget.Entry{v.onlineServerEntry, v.registerEntry, v.accountEntry, v.bossEntry, v.nncs1Entry, v.nncs2Entry} {
+	values := []string{cfg.OnlineServer, cfg.OnlineAccount, cfg.OnlineBoss}
+	for i, e := range []*widget.Entry{v.onlineServerEntry, v.accountEntry, v.bossEntry} {
 		e.SetText(values[i]) // OnChanged writes the same value back
 	}
 	v.refreshServerSelectLocked()

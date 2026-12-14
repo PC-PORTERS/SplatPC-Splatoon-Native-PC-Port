@@ -2,7 +2,7 @@
 #include "Cafe/Nsysnet/NsysnetDetail.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "GameRevision.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Utils.hpp"
 
 #include <cstdio>
@@ -13,7 +13,7 @@ namespace SplatPortEngine::Runtime::Cafe::NsysnetDetail {
 static constexpr uint32_t AcResultNotConnected = 0xA0D1F400u;
 
 static bool AcOnline() {
-    return Online::GetOnlineConfig().Online;
+    return Online::OnlineManager::IsOnline();
 }
 
 static void AcInitialize(CPUState* Cpu) {
@@ -37,45 +37,17 @@ static void AcGetLastErrorCode(CPUState* Cpu) {
     Ret(Cpu) = 0u;
 }
 
-static uint32_t AssignedAddress() {
-    static const uint32_t Address = [] {
-        if (!GetNetPolicy().IsOnline()) return LoopbackAddr;
-        const auto Cfg = Online::GetOnlineConfig();
-        uint32_t Server = 0;
-        if (!Policy::ParseIpv4(Cfg.Host, Server)) return LoopbackAddr;
-
-#if defined(_WIN32)
-        WSADATA Wd;
-        WSAStartup(MAKEWORD(2, 2), &Wd);
-#endif
-        uint32_t Found = LoopbackAddr;
-        const HostSocket S = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        if (S != InvalidHostSocket) {
-            sockaddr_in To{};
-            To.sin_family = AF_INET;
-            To.sin_port = htons(Cfg.Port);
-            To.sin_addr.s_addr = htonl(Server);
-            sockaddr_in Local{};
-            socklen_t Size = sizeof(Local);
-            if (::connect(S, reinterpret_cast<sockaddr*>(&To), sizeof(To)) == 0 &&
-                ::getsockname(S, reinterpret_cast<sockaddr*>(&Local), &Size) == 0 && Local.sin_addr.s_addr != 0) {
-                Found = ntohl(Local.sin_addr.s_addr);
-            }
-            CloseHostSocket(S);
-        }
-        return Found;
-    }();
-    return Address;
-}
-
 static void AcGetAssignedAddress(CPUState* Cpu) {
-    if (Arg(Cpu, 0)) Write32(Cpu->mem, Arg(Cpu, 0), AcOnline() ? AssignedAddress() : 0u);
+    if (Arg(Cpu, 0)) {
+        const uint32_t Addr = AcOnline() ? Online::OnlineManager::ActiveBackend().AssignedAddress() : 0u;
+        Write32(Cpu->mem, Arg(Cpu, 0), Addr);
+    }
     Ret(Cpu) = 0u;
 }
 
 static void AcGetAssignedSubnet(CPUState* Cpu) {
     if (Arg(Cpu, 0)) {
-        const uint32_t Subnet = !AcOnline() ? 0u : (Policy::IsLoopback(AssignedAddress()) ? 0xFF000000u : 0xFFFFFF00u);
+        const uint32_t Subnet = AcOnline() ? Online::OnlineManager::ActiveBackend().AssignedSubnet() : 0u;
         Write32(Cpu->mem, Arg(Cpu, 0), Subnet);
     }
     Ret(Cpu) = 0u;

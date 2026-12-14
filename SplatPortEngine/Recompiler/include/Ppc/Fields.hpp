@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Utils/Binary.hpp"
+
 #include <cstdint>
 
 namespace SplatPortEngine::Recompiler::Ppc {
@@ -16,10 +18,7 @@ namespace SplatPortEngine::Recompiler::Ppc {
     return (Word >> (31 - BitIndex)) & 1u;
 }
 
-[[nodiscard]] inline constexpr int32_t SignExtend(uint32_t Val, int Bits) noexcept {
-    const uint32_t SignBit = 1u << (Bits - 1);
-    return static_cast<int32_t>((Val ^ SignBit) - SignBit);
-}
+using Utils::SignExtend;
 
 [[nodiscard]] inline constexpr int32_t SignExtend16(uint32_t Val) noexcept {
     return SignExtend(Val & 0xFFFFu, 16);

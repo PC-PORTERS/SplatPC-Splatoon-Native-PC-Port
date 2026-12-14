@@ -44,7 +44,7 @@ The `Splatoon` target is only added when `${SPLATPORT_GENERATED_DIR}/Gambit_data
 
 | Macro | Description |
 | --- | --- |
-| `SPLATPORT_GAME_REVISION` | Game revision emitted in the generated manifest header; gates the revision-288 hooks and control defaults. Guarded with `#ifndef`, so it can be overridden with `-D`. |
+| `SPLATPORT_GAME_REVISION` | Game revision emitted in the generated manifest header; gates the revision-288 hooks and control defaults, and is required for the SplatPcServer backend (only compiled into revision-288 builds). Guarded with `#ifndef`, so it can be overridden with `-D`. |
 | `SPLATPORT_HAS_GLOBAL_<NAME>` | One macro per manifest global, used by generated code to test that a global exists. |
 
 ### Set by CMake
@@ -65,8 +65,7 @@ Pass these explicitly, for example with `-DCMAKE_CXX_FLAGS="-DSPLATPORT_APP_VERS
 | Macro | Effect when defined |
 | --- | --- |
 | `SPLATPORT_HYPER_OPTIMIZE` | Assumes arena accesses are valid (`ArenaAccess` skips the bounds check) and takes the fast write path in `StoreBytes` instead of the observed/reservation path. The CMake option of the same name exists but is not forwarded to the compiler in the current tree, so the macro has to be passed manually until that is wired. |
-| `SPLATPORT_APP_VERSION` | Default application version string sent with the online install attestation. |
-| `SPLATPORT_DEFAULT_INTEGRITY_ROOT` | Default root directory searched for `scripts/integrity-manifest.txt`. |
+| `SPLATPORT_APP_VERSION` | Optional application version string injected into `SplatPortRuntime` from the release tag. |
 | `SPLAT_DEFAULT_GUEST_MEMORY_SIZE` | Guest memory arena size; defaults to `0xFA000000`. |
 
 ## Internal macros (not build switches)
@@ -77,7 +76,6 @@ These exist for code structure and are defined by the headers themselves; they a
 - `SPLAT_NOINLINE`, `SPLAT_COVERAGE_FUNCTION`, `SPLAT_COVERAGE_PC`, `SPLAT_COVERAGE_EVENT` — codegen and coverage hooks.
 - `SPLAT_NET_REG`, `SPLAT_MAP_SOCK_ERR` — nsysnet registration and socket-error mapping helpers.
 - `SPLAT_DEFINE_GUEST_HOOK`, `SPLAT_DEFINE_NATIVE_HOOK`, `SPLATMOD_EXPORT` — mod SDK entry points.
-- `SPLATPORT_CINEMA_HAS_SDL` — detected per translation unit from the available SDL headers.
 
 ## Standard compiler flags applied to every target
 

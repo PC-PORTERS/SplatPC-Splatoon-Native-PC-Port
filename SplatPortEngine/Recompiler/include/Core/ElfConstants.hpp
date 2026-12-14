@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Utils/Binary.hpp"
+
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -90,45 +92,7 @@ inline constexpr uint32_t RPpcEmbRelsda = 116u;
     return Info & 0xFFu;
 }
 
-namespace Detail {
-
-template <typename T>
-    requires std::is_integral_v<T>
-[[nodiscard]] constexpr T SwapBytes(T Value) noexcept {
-    if constexpr (sizeof(T) == 1) {
-        return Value;
-    } else if constexpr (sizeof(T) == 2) {
-        auto V = static_cast<uint16_t>(Value);
-        return static_cast<T>(static_cast<uint16_t>((V >> 8) | (V << 8)));
-    } else if constexpr (sizeof(T) == 4) {
-        auto V = static_cast<uint32_t>(Value);
-        return static_cast<T>(((V & 0xFF000000u) >> 24) | ((V & 0x00FF0000u) >> 8) | ((V & 0x0000FF00u) << 8) |
-                              ((V & 0x000000FFu) << 24));
-    } else {
-        auto V = static_cast<uint64_t>(Value);
-        return static_cast<T>(((V & 0xFF00000000000000ull) >> 56) | ((V & 0x00FF000000000000ull) >> 40) |
-                              ((V & 0x0000FF0000000000ull) >> 24) | ((V & 0x000000FF00000000ull) >> 8) |
-                              ((V & 0x00000000FF000000ull) << 8) | ((V & 0x0000000000FF0000ull) << 24) |
-                              ((V & 0x000000000000FF00ull) << 40) | ((V & 0x00000000000000FFull) << 56));
-    }
-}
-
-} // namespace Detail
-
-template <typename T>
-    requires std::is_integral_v<T>
-[[nodiscard]] constexpr T FromBe(T Value) noexcept {
-    if constexpr (std::endian::native == std::endian::big) {
-        return Value;
-    } else {
-        return Detail::SwapBytes(Value);
-    }
-}
-
-template <typename T>
-    requires std::is_integral_v<T>
-[[nodiscard]] constexpr T ToBe(T Value) noexcept {
-    return FromBe(Value);
-}
+using Utils::FromBe;
+using Utils::ToBe;
 
 } // namespace SplatPortEngine::Recompiler::Core::Elf

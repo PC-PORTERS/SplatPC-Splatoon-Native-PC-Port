@@ -194,7 +194,7 @@ func (v *StepDoneView) show(title, description string, buildRow [2]string, appIm
 		{"Executable", engine.GameExecutable(cfg.OutputDir)},
 		{"Player name", cfg.PlayerName},
 		{"Online", onlineStatus},
-		{"Resolution", fmt.Sprintf("%s at %d FPS", cfg.Resolution, cfg.FrameRate)},
+		{"Frame rate", fmt.Sprintf("%d FPS", cfg.FrameRate)},
 		{"Language", languageName(cfg.LanguageID)},
 		{"Region", cfg.ConsoleRegion},
 		{"HD texturing", hdStatus},

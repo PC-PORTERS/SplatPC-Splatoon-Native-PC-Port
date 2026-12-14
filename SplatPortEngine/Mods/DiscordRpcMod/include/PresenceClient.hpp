@@ -1,17 +1,17 @@
 #pragma once
 
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <string>
-#include <thread>
 
 namespace SplatPortEngine::Mods::DiscordRpc {
 
-class IpcTransport;
+inline constexpr const char* DefaultApplicationId = "1579974725302751455";
+inline constexpr const char* DefaultButtonLabel = "GitHub";
+inline constexpr const char* DefaultButtonUrl = "https://github.com/PC-PORTERS/SplatPC-Splatoon-Native-PC-Port";
 
-enum class RpcLogLevel {
+enum class RpcLogLevel : uint8_t {
     Info,
     Warning,
     Error,
@@ -19,13 +19,18 @@ enum class RpcLogLevel {
 };
 
 struct PresenceActivity {
-    std::string State{"Title Screen"};
-    std::string Details{"In Menus"};
-    std::string LargeImage{"default"};
+    std::string State{"Booting Game"};
+    std::string Details{"Loading..."};
+    std::string LargeImage{"logo"};
     std::string LargeText{"Splatoon Native PC Port"};
+    std::string ButtonLabel{DefaultButtonLabel};
+    std::string ButtonUrl{DefaultButtonUrl};
 };
 
-// Manages the background Discord Rich Presence worker and activity updates.
+// Resolves the Discord application ID from SPLATPORT_DISCORD_APP_ID or DefaultApplicationId.
+std::string ResolveClientId();
+
+// Manages Discord Rich Presence lifecycle and activity updates via eden-emulator/discord-rpc.
 class PresenceClient {
 public:
     using LogCallback = void (*)(RpcLogLevel Level, const char* Message);
@@ -35,26 +40,29 @@ public:
 
     PresenceClient(const PresenceClient&) = delete;
     PresenceClient& operator=(const PresenceClient&) = delete;
+    PresenceClient(PresenceClient&&) = delete;
+    PresenceClient& operator=(PresenceClient&&) = delete;
 
-    bool Start(const char* ModsDir, LogCallback LoggerFn);
+    bool Start(LogCallback LoggerFn);
     void Shutdown();
 
     void UpdateActivity(const PresenceActivity& NextActivity);
+    void PollCallbacks();
     bool IsRunning() const;
+    const std::string& ClientId() const;
 
 private:
-    void WorkerLoop();
-    bool SendHandshake(IpcTransport& Transport, const std::string& ClientId);
-    bool SendActivity(IpcTransport& Transport, uint32_t Nonce, const PresenceActivity& ActiveData);
+    static void HandleReady(const void* Request);
+    static void HandleDisconnected(int ErrorCode, const char* Message);
+    static void HandleErrored(int ErrorCode, const char* Message);
+
+    void ApplyPresenceLocked();
     void Log(RpcLogLevel Level, const std::string& Message) const;
 
     LogCallback Logger{nullptr};
     std::atomic<bool> Running{false};
-    std::thread WorkerThread;
-    std::mutex StateMutex;
-    std::condition_variable WakeCondition;
+    mutable std::mutex StateMutex;
     PresenceActivity Activity;
-    bool Dirty{true};
     int64_t StartTime{0};
     std::string ConfiguredClientId;
 };

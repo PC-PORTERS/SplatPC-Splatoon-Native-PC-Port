@@ -40,31 +40,23 @@ type Configuration struct {
 	LanguageID       int    // default 1 (English)
 	ConsoleRegion    string // "EUR", "USA", "JPN"
 	EnableOnline     bool   // default true (community multiplayer)
-	OnlineServer     string // e.g. "173.249.46.125:60000"
-	OnlineRegister   string // online_register: sign-up URL of a community server
+	OnlineServer     string // e.g. "173.249.46.125:60010"
 	OnlineAccount    string // online_account: account server URL (PC account + NEX token), e.g. Protarium
 	OnlineBoss       string // online_boss: URL of the server's SpotPass files (rotation, Splatfest)
-	OnlineNncs1      string // online_nncs1/online_nncs2: NAT check servers
-	OnlineNncs2      string
 	Resolution           string // "720p", "1080p", "1440p", "4k", "8k", "native"
 	FrameRate            int    // 30, 60, 120, 180
 	Plaza60FPS           bool
-	ShaderQuality        int    // 0: Off, 1: Low, 2: Balanced, 3: High
-	AnisotropicFiltering int    // 0: Auto, 2, 4, 8, 16
-	Fullscreen           bool   // default false
-	GSync                bool   // default false
+	AnisotropicFiltering int  // 0: Auto, 2, 4, 8, 16
+	Fullscreen           bool // default false
+	GSync                bool // default false
 	FPSOverlay           bool
 	Gyro                 bool
 	GyroSensitivity      int
 	GyroInvertPitch      bool
 	MouseSensitivity     int
 	MouseDirect          bool
+	DisableAutoPitch     bool
 	Volume               int
-	CameraFOV            int
-	DayCycle         bool
-	Clouds           bool
-	SunRays          bool
-	Bloom            int
 	CreateAppImage   bool // Linux single AppImage
 	UpscaleTextures  bool // HD Texturing (Real-ESRGAN AI Upscaling)
 	HasNvidiaGPU     bool
@@ -77,7 +69,7 @@ type Configuration struct {
 	SelectedModIDs        []string
 }
 
-const FallbackOnlineServer = "173.249.46.125:60000"
+const FallbackOnlineServer = "173.249.46.125:60010"
 
 func DefaultOnlineServer(repoRoot string) string {
 	candidates := []string{
@@ -117,7 +109,6 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		Resolution:           "1080p",
 		FrameRate:            60,
 		Plaza60FPS:           true,
-		ShaderQuality:        0, // Original clean game at 60 fps
 		AnisotropicFiltering: 0,
 		Fullscreen:           false,
 		GSync:                false,
@@ -127,12 +118,8 @@ func DefaultConfiguration(repoRoot string) Configuration {
 		GyroInvertPitch:      false,
 		MouseSensitivity:     100,
 		MouseDirect:          true,
+		DisableAutoPitch:     false,
 		Volume:               100,
-		CameraFOV:            55,
-		DayCycle:         false,
-		Clouds:           true,
-		SunRays:          true,
-		Bloom:            25,
 		CreateAppImage:   runtime.GOOS == "linux",
 		UpscaleTextures:  gpu.IsNvidia, // Automatically enabled on compatible NVIDIA GPUs!
 		HasNvidiaGPU:     gpu.IsNvidia,

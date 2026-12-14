@@ -6,6 +6,7 @@
 #include "Gx2/Surface.hpp"
 #include "Gx2/SurfaceLayout.hpp"
 #include "Gx2/WriteWatch.hpp"
+#include "Utils/Binary.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -16,26 +17,17 @@
 
 namespace SplatPortEngine::Tests {
 
-namespace {
+namespace Gx2VulkanDrawTestsDetail {
 
-void WriteBe32(std::vector<uint8_t>& Mem, uint32_t Addr, uint32_t Value) {
-    Runtime::Write32(Mem.data(), Addr, Value);
-}
-
-void WriteLe32(std::vector<uint8_t>& Mem, uint32_t Addr, uint32_t Value) {
-    std::memcpy(Mem.data() + Addr, &Value, 4u);
-}
+using Utils::WriteBe32;
+using Utils::WriteLe32;
 
 void WriteBeF32(std::vector<uint8_t>& Mem, uint32_t Addr, float Value) {
-    uint32_t Bits = 0u;
-    std::memcpy(&Bits, &Value, 4u);
-    WriteBe32(Mem, Addr, Bits);
+    Utils::WriteBeFloat(Mem, Addr, Value);
 }
 
 void WriteLeF32(std::vector<uint8_t>& Mem, uint32_t Addr, float Value) {
-    uint32_t Bits = 0u;
-    std::memcpy(&Bits, &Value, 4u);
-    WriteLe32(Mem, Addr, Bits);
+    Utils::WriteLeFloat(Mem, Addr, Value);
 }
 
 void InitSurfaceDesc(std::vector<uint8_t>& Mem, uint32_t Addr, uint32_t ImageAddr, uint32_t W, uint32_t H,
@@ -121,7 +113,9 @@ std::array<uint8_t, 4> ReadBackPixel(std::vector<uint8_t>& Mem, uint32_t SrcSurf
     return {Mem[DstImgAddr + 0u], Mem[DstImgAddr + 1u], Mem[DstImgAddr + 2u], Mem[DstImgAddr + 3u]};
 }
 
-} // namespace
+} // namespace Gx2VulkanDrawTestsDetail
+
+using namespace Gx2VulkanDrawTestsDetail;
 
 TEST_CASE("Vulkan GX2 clears and draws real shaders with VBO and UBO readback", "[renderer][vulkan][draw]") {
     using namespace Renderer::Backends::Gx2;

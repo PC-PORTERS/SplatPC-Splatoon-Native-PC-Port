@@ -25,6 +25,7 @@ Renderer::Ui::SubSettingAction ControlsSubSetting::Draw(const Renderer::Ui::SubS
     Dirty |= Ui->checkbox(Ui->user, "Controller Gyro", &V.Gyro);
     Dirty |= Ui->slider_int(Ui->user, "Gyro Sensitivity", &V.GyroSensitivity, 25, 300, "%d %%");
     Dirty |= Ui->checkbox(Ui->user, "Invert Gyro Pitch", &V.GyroInvertPitch);
+    Dirty |= Ui->checkbox(Ui->user, "Disable auto downward tilt", &V.DisableAutoPitch);
 
     Ui->separator_text(Ui->user, "Audio & General");
     Dirty |= Ui->slider_int(Ui->user, "Master Volume", &V.Volume, 0, 100, "%d %%");

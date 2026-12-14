@@ -1,5 +1,6 @@
 #include "Cafe/NnAct.hpp"
 #include "Cafe/NnNfp.hpp"
+#include "Utils/Binary.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -15,13 +16,8 @@ static constexpr uint8_t NfpReleaseDay = 29u;
 static constexpr uint16_t NfpApplicationAreaSize = 0xD8u;
 static constexpr uint8_t NfpTagTypeType2 = 1u << 1;
 
-static void PutBe16(uint8_t* Out, uint16_t Value) {
-    Out[0] = static_cast<uint8_t>(Value >> 8);
-    Out[1] = static_cast<uint8_t>(Value);
-}
-
 static void PutDate(uint8_t* Out) {
-    PutBe16(Out, NfpReleaseYear);
+    Utils::WriteBe16(Out, NfpReleaseYear);
     Out[2] = NfpReleaseMonth;
     Out[3] = NfpReleaseDay;
 }
@@ -95,7 +91,7 @@ std::array<uint8_t, NfpCommonInfoSize> NfpCommonInfo(const NfpTag& Tag) {
     Out[0x0A] = Tag.Id[4];
     Out[0x0B] = Tag.Id[5];
     Out[0x0C] = Tag.Id[3];
-    PutBe16(&Out[0x0E], NfpApplicationAreaSize);
+    Utils::WriteBe16(&Out[0x0E], NfpApplicationAreaSize);
     return Out;
 }
 
@@ -109,7 +105,7 @@ std::array<uint8_t, NfpRegisterInfoSize> NfpRegisterInfo(const NfpTag& Tag) {
     if (Name.empty() || Name.size() > NfpNicknameMax) {
         throw std::invalid_argument("amiibo nickname must be 1..10 units");
     }
-    for (size_t I = 0; I < Name.size(); ++I) PutBe16(&Out[0x60 + I * 2u], static_cast<uint16_t>(Name[I]));
+    for (size_t I = 0; I < Name.size(); ++I) Utils::WriteBe16(&Out[0x60 + I * 2u], static_cast<uint16_t>(Name[I]));
     PutDate(&Out[0x78]);
     return Out;
 }

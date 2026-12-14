@@ -2,7 +2,7 @@
 #include "Cafe/Stubs.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Core/OsCommon.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 
 #include <cstring>
 #include <stdexcept>
@@ -215,7 +215,7 @@ void RegisterStubs(CPUState* Cpu) {
     (void)NDMExitExclusiveMode;
     (void)NDMGetCurrentState;
 
-    if (Online::GetOnlineConfig().Online) RegisterOnlineStubs(Cpu);
+    if (Online::OnlineManager::IsOnline()) RegisterOnlineStubs(Cpu);
 }
 
 } // namespace Cafe

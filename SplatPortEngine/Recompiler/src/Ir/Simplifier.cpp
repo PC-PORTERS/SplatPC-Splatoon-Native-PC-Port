@@ -1,4 +1,5 @@
 #include "Ir/OptimizerDetail.hpp"
+#include "Utils/Binary.hpp"
 #include <unordered_map>
 
 namespace SplatPortEngine::Recompiler::Ir {
@@ -24,17 +25,17 @@ struct OperandKey {
 
 struct OperandKeyHash {
     size_t operator()(const OperandKey& K) const {
-        size_t H = size_t(K.Op) * 0x9E3779B97F4A7C15ull;
+        uint64_t H = uint64_t(K.Op) * Utils::GoldenRatio64;
         for (const auto& Opnd : K.Operands) {
             if (const auto* ImmVal = std::get_if<ImmOp>(&Opnd))
-                H ^= std::hash<uint64_t>{}(ImmVal->Value + 0x9E3779B97F4A7C15ull + (H << 6) + (H >> 2));
+                H = Utils::HashCombine64(H, std::hash<uint64_t>{}(ImmVal->Value));
             else if (const auto* RegVal = std::get_if<RegOp>(&Opnd))
-                H ^= std::hash<uint64_t>{}((uint64_t(RegVal->Reg.Kind) << 32 | RegVal->Reg.Index) +
-                                           0x9E3779B97F4A7C15ull + (H << 6) + (H >> 2));
+                H = Utils::HashCombine64(H,
+                                         std::hash<uint64_t>{}(uint64_t(RegVal->Reg.Kind) << 32 | RegVal->Reg.Index));
             else if (const auto* Lbl = std::get_if<LabelOp>(&Opnd))
-                H ^= std::hash<uint64_t>{}(Lbl->BlockId + 0x9E3779B97F4A7C15ull + (H << 6) + (H >> 2));
+                H = Utils::HashCombine64(H, std::hash<uint64_t>{}(Lbl->BlockId));
         }
-        return H;
+        return static_cast<size_t>(H);
     }
 };
 

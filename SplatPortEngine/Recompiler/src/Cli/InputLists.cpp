@@ -1,5 +1,7 @@
 #include "Cli/ManifestCmd.hpp"
+#include "Core/RpxModule.hpp"
 #include "Utils.hpp"
+#include <cstdlib>
 #include <fstream>
 
 namespace SplatPortEngine::Recompiler::Cli {
@@ -41,6 +43,42 @@ bool LoadExtraHooks(const std::string& Path, std::set<uint32_t>& OutHooked) {
         }
     }
     return true;
+}
+
+int HandleInspectCommands(const CliOptions& Opts, const Core::Rpx::RpxModule& Rpx) {
+    if (Opts.CommandKind == Command::Inspect) {
+        Utils::TraceStream(Utils::LogLevel::Info, nullptr)
+            << "Module: " << Rpx.Name << "\nEntry point: " << Utils::FormatHex32(Rpx.EntryPoint)
+            << "\nSDA: " << Utils::FormatHex32(Rpx.FileInfo.SdaBase)
+            << "\nSDA2: " << Utils::FormatHex32(Rpx.FileInfo.Sda2Base) << "\nSections: " << Rpx.Sections.size()
+            << "\nSymbols: " << Rpx.Symbols.size() << "\nImports: " << Rpx.Imports.size()
+            << "\nExports: " << Rpx.Exports.size() << "\nRelocations: " << Rpx.Relocations.size();
+        return EXIT_SUCCESS;
+    }
+    if (Opts.CommandKind == Command::ListSymbols) {
+        for (const auto& Sym : Rpx.Symbols)
+            Utils::TraceStream(Utils::LogLevel::Info, nullptr) << Utils::FormatHex32(Sym.Address) << "  " << Sym.Name;
+        return EXIT_SUCCESS;
+    }
+    if (Opts.CommandKind == Command::ListSections) {
+        for (const auto& Sec : Rpx.Sections)
+            Utils::TraceStream(Utils::LogLevel::Info, nullptr)
+                << Sec.Name << "  addr=" << Utils::FormatHex32(Sec.Address)
+                << "  size=" << Utils::FormatHex32(Sec.Size);
+        return EXIT_SUCCESS;
+    }
+    if (Opts.CommandKind == Command::ListExports) {
+        for (const auto& Exp : Rpx.Exports)
+            Utils::TraceStream(Utils::LogLevel::Info, nullptr) << Utils::FormatHex32(Exp.Address) << "  " << Exp.Name;
+        return EXIT_SUCCESS;
+    }
+    if (Opts.CommandKind == Command::ListImports) {
+        for (const auto& Imp : Rpx.Imports)
+            Utils::TraceStream(Utils::LogLevel::Info, nullptr)
+                << Imp.FromModule << "!" << Imp.Name << "  stub=" << Utils::FormatHex32(Imp.StubAddress);
+        return EXIT_SUCCESS;
+    }
+    return -1;
 }
 
 } // namespace SplatPortEngine::Recompiler::Cli

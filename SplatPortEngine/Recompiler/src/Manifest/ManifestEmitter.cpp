@@ -18,27 +18,6 @@ std::string MapHeaderPath(const std::string& RawPath) {
     return RawPath;
 }
 
-std::string ToUpperIdent(std::string_view Key) {
-    std::string Out;
-    Out.reserve(Key.size());
-    for (unsigned char Ch : Key) Out.push_back(static_cast<char>(std::toupper(Ch)));
-    return Out;
-}
-
-std::string ToPascalIdent(std::string_view Snake) {
-    std::string Out;
-    bool UpperNext = true;
-    for (unsigned char Ch : Snake) {
-        if (Ch == '_' || Ch == '-') {
-            UpperNext = true;
-            continue;
-        }
-        Out.push_back(static_cast<char>(UpperNext ? std::toupper(Ch) : std::tolower(Ch)));
-        UpperNext = false;
-    }
-    return Out;
-}
-
 bool EmitAddressHeaders(const ManifestDocument& Doc, const std::filesystem::path& Root, const std::string& Banner,
                         std::vector<std::string>& Written, std::string* OutError) {
     std::vector<std::string> UniqueTargets;
@@ -92,8 +71,9 @@ bool EmitRevisionAndTables(const ManifestDocument& Doc, const ManifestDocument* 
            << "inline constexpr uint32_t Sda2Base = " << Utils::FormatHex32(Doc.IdentityU32("sda2_base")) << "u;\n"
            << "} // namespace Identity\n\nnamespace Globals {\n";
     for (const auto& [Key, Val] : Doc.Globals) {
-        RevOut << "inline constexpr uint32_t " << ToPascalIdent(Key) << " = " << Utils::FormatHex32(Val) << "u;\n";
-        RevOut << "#define SPLATPORT_HAS_GLOBAL_" << ToUpperIdent(Key) << " 1\n";
+        RevOut << "inline constexpr uint32_t " << Utils::ToPascalCase(Key) << " = " << Utils::FormatHex32(Val)
+               << "u;\n";
+        RevOut << "#define SPLATPORT_HAS_GLOBAL_" << Utils::ToUpper(Key) << " 1\n";
     }
     RevOut << "} // namespace Globals\n\nconstexpr uint32_t RelocateBaseAddress(uint32_t Address) {\n";
 

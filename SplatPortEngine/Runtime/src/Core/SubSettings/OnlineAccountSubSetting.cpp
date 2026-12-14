@@ -1,107 +1,114 @@
 #include "Core/SubSettings/OnlineAccountSubSetting.hpp"
-#include "Online/OnlineBoot.hpp"
-#include "Online/OnlineIdentity.hpp"
-#include "Utils.hpp"
+#include "Online/OnlineBackendRegistry.hpp"
+#include "Online/OnlineManager.hpp"
 
-#include <cstdio>
+#include <memory>
 #include <string>
 
 namespace SplatPortEngine::Runtime::Detail {
 
-namespace OnlineAccountDetail {
+namespace OnlineUiDetail {
 
-struct LoginFormState {
-    bool Loaded{false};
-    bool Submitted{false};
-    char Pseudo[16]{};
-    char Server[64]{};
-    char RegisterUrl[256]{};
-    char Nncs1[32]{};
-    char Nncs2[32]{};
+struct StartupSelectionState {
+    bool Initialized{false};
+    std::string SelectedId;
+    std::unique_ptr<Online::Backends::OnlineBackend> PendingConfig;
 };
 
-} // namespace OnlineAccountDetail
-
-static OnlineAccountDetail::LoginFormState& GetLoginForm() {
-    static OnlineAccountDetail::LoginFormState State;
-    if (!State.Loaded) {
-        const auto Form = Online::CurrentLoginForm();
-        Utils::CopyToBuffer(State.Pseudo, sizeof(State.Pseudo), Form.Pseudo);
-        Utils::CopyToBuffer(State.Server, sizeof(State.Server), Form.Server);
-        Utils::CopyToBuffer(State.RegisterUrl, sizeof(State.RegisterUrl), Form.RegisterUrl);
-        Utils::CopyToBuffer(State.Nncs1, sizeof(State.Nncs1), Form.Nncs1);
-        Utils::CopyToBuffer(State.Nncs2, sizeof(State.Nncs2), Form.Nncs2);
-        State.Loaded = true;
-    }
+StartupSelectionState& StartupState() {
+    static StartupSelectionState State;
     return State;
 }
 
-static int DrawOnlineLoginUi(const SplatModUi* Ui, bool StartupMode) {
-    auto& F = GetLoginForm();
-    const auto St = Online::GetLoginStatus();
-
-    Ui->text_wrapped(Ui->user,
-                     "Sign in to the SplatPC community server. Your identity and session token are saved next to the "
-                     "game.");
-    Ui->separator(Ui->user);
-
-    Ui->begin_disabled(Ui->user, St.Connecting);
-    Ui->input_text(Ui->user, "Pseudo", "2-10 chars", F.Pseudo, sizeof(F.Pseudo));
-    Ui->input_text(Ui->user, "Server (IP:Port)", "IP:Port", F.Server, sizeof(F.Server));
-    Ui->input_text(Ui->user, "Register URL", "https://...", F.RegisterUrl, sizeof(F.RegisterUrl));
-    Ui->input_text(Ui->user, "NNCS1 IP", "optional", F.Nncs1, sizeof(F.Nncs1));
-    Ui->input_text(Ui->user, "NNCS2 IP", "optional", F.Nncs2, sizeof(F.Nncs2));
-    Ui->end_disabled(Ui->user);
-
-    Ui->separator(Ui->user);
-    char Buf[256]{};
-    if (St.HasIdentity)
-        std::snprintf(Buf, sizeof(Buf), "Identity (online_identity.ini): PID %08X", St.Pid);
-    else
-        std::snprintf(Buf, sizeof(Buf), "Identity (online_identity.ini): auto-created on connect");
-    Ui->text(Ui->user, Buf);
-
-    if (!St.Message.empty()) {
-        Ui->separator(Ui->user);
-        if (St.Connecting)
-            Ui->text_colored(Ui->user, 1.0f, 0.85f, 0.35f, 1.0f, St.Message.c_str());
-        else if (St.HasError)
-            Ui->text_colored(Ui->user, 1.0f, 0.45f, 0.45f, 1.0f, St.Message.c_str());
-        else
-            Ui->text_colored(Ui->user, 0.4f, 1.0f, 0.5f, 1.0f, St.Message.c_str());
-        if (!St.Detail.empty()) Ui->text_wrapped(Ui->user, St.Detail.c_str());
+Online::Backends::OnlineBackend& ResolveStartupTarget(StartupSelectionState& State) {
+    const std::string ActiveId = Online::OnlineManager::ActiveBackendId();
+    if (State.SelectedId.empty() || State.SelectedId == ActiveId) {
+        State.SelectedId = ActiveId;
+        State.PendingConfig.reset();
+        return Online::OnlineManager::ActiveBackend();
     }
-
-    Ui->separator(Ui->user);
-    Ui->begin_disabled(Ui->user, St.Connecting);
-    if (Ui->button(Ui->user, St.Connecting ? "Connecting..." : "Connect & Save Tokens", 0.0f)) {
-        F.Submitted = true;
-        Online::StartInteractiveLogin({F.Pseudo, F.Server, F.RegisterUrl, F.Nncs1, F.Nncs2});
-    }
-    if (StartupMode) {
-        Ui->same_line(Ui->user);
-        if (Ui->button(Ui->user, "Play Offline", 0.0f)) {
-            Online::SetSessionOffline(true);
-            Ui->end_disabled(Ui->user);
-            return SPLATMOD_MENU_BACK;
+    if (!State.PendingConfig || State.PendingConfig->Describe().Id != State.SelectedId) {
+        State.PendingConfig = Online::OnlineBackendRegistry::Instance().Create(State.SelectedId);
+        if (!State.PendingConfig) {
+            State.SelectedId = ActiveId;
+            return Online::OnlineManager::ActiveBackend();
         }
+        State.PendingConfig->LoadConfig(Online::OnlineManager::ActiveSettingsPath());
     }
-    if (St.HasSavedToken || St.HasRegistered) {
-        Ui->same_line(Ui->user);
-        if (Ui->button(Ui->user, "Clear Saved Tokens", 0.0f)) Online::ClearSavedTokens();
-    }
-    Ui->end_disabled(Ui->user);
-
-    if (StartupMode && F.Submitted && !St.Connecting && St.LoggedIn && !St.HasError) {
-        F.Submitted = false;
-        return SPLATMOD_MENU_BACK;
-    }
-    return SPLATMOD_MENU_STAY;
+    return *State.PendingConfig;
 }
+
+} // namespace OnlineUiDetail
 
 int DrawOnlineStartupModal(const SplatModUi* Ui, void*) {
     if (!Ui) return SPLATMOD_MENU_STAY;
-    return DrawOnlineLoginUi(Ui, true);
+
+    auto& Registry = Online::OnlineBackendRegistry::Instance();
+    Registry.EnsureBuiltInsRegistered();
+    const auto Backends = Registry.List();
+
+    auto& State = OnlineUiDetail::StartupState();
+    const std::string ActiveId = Online::OnlineManager::ActiveBackendId();
+    if (!State.Initialized) {
+        State.SelectedId = ActiveId;
+        State.PendingConfig.reset();
+        State.Initialized = true;
+    }
+
+    Ui->text_wrapped(Ui->user, "Choose the online backend for launch and adjust its configuration.");
+    Ui->separator_text(Ui->user, "Backend Selection");
+
+    for (const auto& Info : Backends) {
+        const bool IsSelected = (Info.Id == State.SelectedId);
+        const std::string Title(Info.DisplayName);
+        const std::string Desc(Info.Description);
+        const char* Badge = IsSelected ? (Info.Id == ActiveId ? "ACTIVE" : "SELECTED") : "";
+
+        bool Clicked = false;
+        if (Ui->ex && Ui->ex->option_card && Ui->ex->get_avail_size) {
+            float AvailW = 0.0f;
+            float AvailH = 0.0f;
+            Ui->ex->get_avail_size(Ui->user, &AvailW, &AvailH);
+            const float CardW = AvailW > 80.0f ? AvailW : 420.0f;
+            const std::string CardId = "##startup_backend_" + std::string(Info.Id);
+            Clicked = Ui->ex->option_card(Ui->user, CardId.c_str(), Title.c_str(), Desc.c_str(), Badge, IsSelected,
+                                          CardW, 66.0f, 0.25f, 0.72f, 0.96f);
+        } else {
+            const std::string Label = Title + (Badge[0] ? std::string(" [") + Badge + "]" : "");
+            Clicked = Ui->button(Ui->user, Label.c_str(), 0.0f);
+        }
+        if (Clicked) State.SelectedId = std::string(Info.Id);
+    }
+
+    if (State.SelectedId != ActiveId) {
+        Ui->spacing(Ui->user);
+        Ui->text_colored(Ui->user, 1.0f, 0.82f, 0.35f, 1.0f,
+                         "Backend selection saved for next launch (restart required to apply).");
+    }
+
+    bool PromptOnLaunch = Online::OnlineManager::PromptOnLaunch();
+    Ui->spacing(Ui->user);
+    if (Ui->checkbox(Ui->user, "Show this selection popup at launch", &PromptOnLaunch)) {
+        Online::OnlineManager::SetPromptOnLaunch(PromptOnLaunch);
+    }
+
+    Ui->separator_text(Ui->user, "Backend Configuration");
+    auto& Target = OnlineUiDetail::ResolveStartupTarget(State);
+    const int BackendRc = Target.DrawConfigUi(Ui, true);
+
+    Ui->separator(Ui->user);
+    if (Ui->button(Ui->user, "Save & Continue", 0.0f)) {
+        Online::OnlineManager::SaveStartupSelection(State.SelectedId, Target, PromptOnLaunch);
+        State.PendingConfig.reset();
+        State.Initialized = false;
+        return SPLATMOD_MENU_BACK;
+    }
+    if (BackendRc != SPLATMOD_MENU_STAY) {
+        State.PendingConfig.reset();
+        State.Initialized = false;
+        return BackendRc;
+    }
+    return SPLATMOD_MENU_STAY;
 }
 
 std::string_view OnlineAccountSubSetting::Title() const {
@@ -113,8 +120,28 @@ int OnlineAccountSubSetting::SortOrder() const {
 }
 
 Renderer::Ui::SubSettingAction OnlineAccountSubSetting::Draw(const Renderer::Ui::SubSettingContext& Context) {
-    if (!Context.ModUi) return Renderer::Ui::SubSettingAction::Stay;
-    return Renderer::Ui::SubSettingActionFromModResult(DrawOnlineLoginUi(Context.ModUi, false));
+    const SplatModUi* Ui = Context.ModUi;
+    if (!Ui) return Renderer::Ui::SubSettingAction::Stay;
+
+    auto& Backend = Online::OnlineManager::ActiveBackend();
+    const auto Desc = Backend.Describe();
+    const std::string ActiveLine = "Active backend: " + std::string(Desc.DisplayName);
+
+    Ui->text(Ui->user, ActiveLine.c_str());
+    if (!Desc.Description.empty()) {
+        const std::string DescStr(Desc.Description);
+        Ui->text_wrapped(Ui->user, DescStr.c_str());
+    }
+    Ui->spacing(Ui->user);
+
+    bool PromptOnLaunch = Online::OnlineManager::PromptOnLaunch();
+    if (Ui->checkbox(Ui->user, "Show backend selection popup on next launch", &PromptOnLaunch)) {
+        Online::OnlineManager::SetPromptOnLaunch(PromptOnLaunch);
+    }
+
+    Ui->separator_text(Ui->user, "Backend Configuration");
+    const int Rc = Backend.DrawConfigUi(Ui, false);
+    return Renderer::Ui::SubSettingActionFromModResult(Rc);
 }
 
 } // namespace SplatPortEngine::Runtime::Detail

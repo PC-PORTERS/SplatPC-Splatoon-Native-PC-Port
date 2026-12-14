@@ -4,7 +4,7 @@
 #include "Core/SubSettings/FriendsSubSetting.hpp"
 #include "Core/SubSettings/KeybindsSubSetting.hpp"
 #include "Core/SubSettings/OnlineAccountSubSetting.hpp"
-#include "Online/OnlineBoot.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 #include "Ui/SubSettingRegistry.hpp"
 
@@ -30,7 +30,9 @@ void RegisterDefaultMenuTabs() {
 }
 
 void SyncStartupLoginModal() {
-    if (Online::NeedsStartupLogin()) Renderer::Ui::SetStartupModal(&Detail::DrawOnlineStartupModal, nullptr, true);
+    if (Online::OnlineManager::NeedsStartupPrompt()) {
+        Renderer::Ui::SetStartupModal(&Detail::DrawOnlineStartupModal, nullptr, true);
+    }
 }
 
 } // namespace SplatPortEngine::Runtime

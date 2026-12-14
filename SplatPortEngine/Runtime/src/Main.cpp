@@ -19,8 +19,7 @@
 #include "Hooks/Hooks.hpp"
 #include "Loader/ConsoleProfile.hpp"
 #include "Mods/ModLoader.hpp"
-#include "Online/OnlineBoot.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Online/OnlineSettings.hpp"
 #include "Ui/ImGuiOverlay.hpp"
 #include "Utils.hpp"
@@ -87,7 +86,8 @@ static bool ConfigureProfile(CPUState* Cpu) {
         Cafe::SysAppConfigureTitle(Cpu, Regions.ConsoleRegion);
 
         Cafe::UcSystemProfile Uc{1u, 0u};
-        const std::string Fallback = Online::GetOnlineConfig().Online ? "1" : "";
+        std::string Fallback = Online::OnlineManager::ActiveBackend().PreferredConsoleLanguage();
+        if (Fallback.empty() && Online::OnlineManager::IsOnline()) Fallback = "1";
         const std::string Lang = Online::ResolveSetting("SPLATPORT_CONSOLE_LANGUAGE", "language", Fallback);
         if (!Lang.empty()) Uc.Language = Loader::ParseNativeUcScalar(Lang, 11u);
         if (const std::string Country = Utils::GetEnv("SPLATPORT_COUNTRY_REGISTRATION"); !Country.empty()) {
@@ -179,7 +179,7 @@ int main(int Argc, char** Argv) {
     if (const int EarlyExit = Mods::LoadAndEarlyInit(Argc, Argv, SPLATPORT_GAME_REVISION); EarlyExit >= 0) {
         return EarlyExit;
     }
-    Online::OnlineBoot();
+    Online::OnlineManager::Boot();
     Renderer::Ui::SetGameDisplayTitle("Splatoon");
 
     const size_t ArenaSize = size_t(Common::MemoryLayout::ArenaEnd);
@@ -244,6 +244,6 @@ int main(int Argc, char** Argv) {
     Mods::ShutdownMods();
     Cafe::SndCoreShutdown();
     Cafe::CoreInitAlarmShutdown();
-    Online::OnlineShutdown();
+    Online::OnlineManager::Shutdown();
     return Result;
 }

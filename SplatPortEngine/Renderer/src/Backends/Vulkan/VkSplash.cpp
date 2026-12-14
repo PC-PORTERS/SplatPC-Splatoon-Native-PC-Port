@@ -5,6 +5,7 @@
 #include "Backends/Vulkan/VkSwapchain.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 #include "Utils.hpp"
+#include "Utils/Binary.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,22 +29,15 @@ struct SplashState {
 
 SplashState State;
 
-static bool ReadFileBytes(const std::filesystem::path& Path, std::vector<uint8_t>& Out) {
-    const auto Bytes = Utils::ReadBinaryFile(Path.string(), nullptr);
-    if (!Bytes || Bytes->size() < 18u) return false;
-    Out = *Bytes;
-    return true;
-}
-
 static bool DecodeTgaRgba(const std::filesystem::path& Path, std::vector<uint8_t>& OutRgba, uint32_t& OutW,
                           uint32_t& OutH) {
     std::vector<uint8_t> Raw;
-    if (!ReadFileBytes(Path, Raw) || Raw.size() < 18u) return false;
+    if (!Utils::ReadFileBytes(Path, Raw) || Raw.size() < 18u) return false;
     const uint8_t IdLen = Raw[0];
     const uint8_t ColorMap = Raw[1];
     const uint8_t ImageType = Raw[2];
-    const uint16_t Width = static_cast<uint16_t>(Raw[12]) | (static_cast<uint16_t>(Raw[13]) << 8);
-    const uint16_t Height = static_cast<uint16_t>(Raw[14]) | (static_cast<uint16_t>(Raw[15]) << 8);
+    const uint16_t Width = Utils::ReadLe16(Raw.data() + 12u);
+    const uint16_t Height = Utils::ReadLe16(Raw.data() + 14u);
     const uint8_t Bpp = Raw[16];
     const uint8_t Desc = Raw[17];
     if (ColorMap != 0 || (ImageType != 2u && ImageType != 10u) || (Bpp != 24u && Bpp != 32u)) return false;

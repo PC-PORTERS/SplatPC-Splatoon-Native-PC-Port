@@ -1,6 +1,7 @@
 #include "Patches/ManifestPatches.hpp"
 #include "Ppc/Assembler.hpp"
 #include "Utils.hpp"
+#include "Utils/Binary.hpp"
 #include <map>
 
 namespace SplatPortEngine::Recompiler::Patches {
@@ -79,10 +80,7 @@ bool Apply(const Manifest::ManifestDocument& Doc, Core::Rpx::RpxModule& Image, s
         const uint32_t Word = Encoded[I].Word;
         std::vector<uint8_t>& Data = Image.Sections[Targets[I].Section].Data;
         const std::size_t Offset = Targets[I].Offset;
-        Data[Offset] = static_cast<uint8_t>(Word >> 24);
-        Data[Offset + 1] = static_cast<uint8_t>(Word >> 16);
-        Data[Offset + 2] = static_cast<uint8_t>(Word >> 8);
-        Data[Offset + 3] = static_cast<uint8_t>(Word);
+        Utils::WriteBe32(Data, Offset, Word);
     }
     return true;
 }

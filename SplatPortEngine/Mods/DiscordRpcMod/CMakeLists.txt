@@ -6,7 +6,7 @@ add_library(SplatPortDiscordRpcMod MODULE ${Sources})
 
 SplatPortSetCompilerOptions(SplatPortDiscordRpcMod)
 
-target_link_libraries(SplatPortDiscordRpcMod PRIVATE SplatPortModSdk SplatPortCommon)
+target_link_libraries(SplatPortDiscordRpcMod PRIVATE SplatPortModSdk SplatPortCommon discord-rpc)
 target_include_directories(SplatPortDiscordRpcMod PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
 if(NOT WIN32)

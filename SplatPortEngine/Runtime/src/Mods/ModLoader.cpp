@@ -6,7 +6,7 @@
 #include "Gx2/RenderApi.hpp"
 #include "Mods/ModHookState.hpp"
 #include "Mods/ModNativeState.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Utils.hpp"
 
 #include <algorithm>
@@ -71,26 +71,13 @@ static void LoadDisabledModsLocked() {
 
 static void SaveDisabledModsLocked() {
     const std::filesystem::path StatePath = ModsStateFilePathLocked();
-    std::error_code Ec;
-    if (StatePath.has_parent_path()) std::filesystem::create_directories(StatePath.parent_path(), Ec);
-    const std::filesystem::path TmpPath(StatePath.string() + ".tmp");
-    {
-        std::ofstream Out(TmpPath, std::ios::trunc);
-        if (!Out.is_open()) {
-            Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Failed to save mod state to '%s'",
-                            StatePath.string().c_str());
-            return;
-        }
-        Out << "# SplatPC mod state (0 = disabled)\n[mods]\n";
-        std::vector<std::string> SortedIds(DisabledModIds().begin(), DisabledModIds().end());
-        std::sort(SortedIds.begin(), SortedIds.end());
-        for (const auto& Id : SortedIds) Out << Id << "=0\n";
-    }
-    std::filesystem::rename(TmpPath, StatePath, Ec);
-    if (Ec) {
-        std::filesystem::remove(StatePath, Ec);
-        Ec.clear();
-        std::filesystem::rename(TmpPath, StatePath, Ec);
+    std::string Content = "# SplatPC mod state (0 = disabled)\n[mods]\n";
+    std::vector<std::string> SortedIds(DisabledModIds().begin(), DisabledModIds().end());
+    std::sort(SortedIds.begin(), SortedIds.end());
+    for (const auto& Id : SortedIds) Content += Id + "=0\n";
+    if (!Utils::WriteFileAtomic(StatePath, Content)) {
+        Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Failed to save mod state to '%s'",
+                        StatePath.string().c_str());
     }
 }
 
@@ -141,7 +128,7 @@ static void ApiWriteMemory(uint8_t* Mem, uint32_t Addr, const void* Bytes, uint3
     WriteMemory(Mem, Addr, Bytes, Size);
 }
 static bool ApiIsOnlineMode() {
-    return Online::GetOnlineConfig().Online;
+    return Online::OnlineManager::IsOnline();
 }
 
 static SplatModEarlyHost EarlyHostInstance = {SPLATMOD_ABI_VERSION, sizeof(SplatModEarlyHost), 0u, &HostLog,

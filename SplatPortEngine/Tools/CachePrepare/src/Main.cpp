@@ -120,7 +120,7 @@ int RunAot(const Fs::path& RomOrContent, const Fs::path& CacheDir, AotCacheMode 
     std::vector<uint8_t> FileBytes;
     std::atomic<size_t> Scanned{0u};
     {
-        ProgressReporter ScanProgress("Scanning archives", Scanned, ArchiveFiles.size());
+        Utils::ProgressReporter ScanProgress("aot", "Scanning archives", Scanned, ArchiveFiles.size());
         for (const auto& ArchivePath : ArchiveFiles) {
             if (ReadFileBytes(ArchivePath, FileBytes)) {
                 ProcessRomBlob(ArchivePath.filename().string(), FileBytes, Collector);

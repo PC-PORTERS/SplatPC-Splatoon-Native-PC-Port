@@ -26,12 +26,6 @@ const char* RelocTypeName(uint32_t Type) noexcept {
     }
 }
 
-namespace Detail {
-
-using Utils::ReadBe32;
-
-} // namespace Detail
-
 RelocationProcessor::RelocationProcessor(SymbolResolver ResolverIn, Config ConfigIn) noexcept
     : Resolver(std::move(ResolverIn)), Cfg(ConfigIn) {}
 
@@ -109,7 +103,7 @@ RelocResult RelocationProcessor::Apply(uint32_t Type, uint32_t Offset, uint32_t 
         if (Disp < -(1 << 25) || Disp > ((1 << 25) - 1)) {
             return {RelocStatus::OutOfRange, "R_PPC_REL24 displacement out of range"};
         }
-        uint32_t Instr = Detail::ReadBe32(Data, LocalOff);
+        uint32_t Instr = Utils::ReadBe32(Data, LocalOff);
         Instr = (Instr & 0xFC000003u) | (static_cast<uint32_t>(Disp) & 0x03FFFFFCu);
         PatchBe32(Data, LocalOff, Instr);
         return {};

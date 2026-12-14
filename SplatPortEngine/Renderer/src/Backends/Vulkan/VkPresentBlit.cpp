@@ -7,7 +7,7 @@
 
 namespace SplatPortEngine::Renderer::Vulkan::Detail {
 
-namespace {
+namespace VkPresentBlitDetail {
 
 constexpr const char* PresentVs = R"(#version 450
 layout(push_constant) uniform ScalePc { vec2 uvScale; } pc;
@@ -124,7 +124,9 @@ VkPipeline EnsurePresentPipeline(VkFormat TargetFormat) {
     return Pipe;
 }
 
-} // namespace
+} // namespace VkPresentBlitDetail
+
+using namespace VkPresentBlitDetail;
 
 bool CanPresentDraw(const Image& Source) {
     if (!GetDeviceState().Caps.PushDescriptor || Source.Handle == VK_NULL_HANDLE) return false;

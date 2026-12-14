@@ -1,9 +1,11 @@
 #include "Hooks/Hooks.hpp"
+#include "Hooks/CameraAutoPitch.hpp"
 #include "Hooks/CameraNanGuard.hpp"
 #include "Hooks/MouseCamera.hpp"
 #include "Hooks/PlayerNanGuard.hpp"
 #include "Core/ControlDefaults.hpp"
 #include "Core/RuntimeApi.hpp"
+#include "Core/Settings.hpp"
 #include "GameRevision.hpp"
 #include "Utils.hpp"
 #include "Utils/Math.hpp"
@@ -69,20 +71,43 @@ static void GyroPitchRate(CPUState* Cpu, uint32_t, HostFunc Original) {
     const float Target = float(Cpu->f[1]);
     const float Moved = MousePitchAim().Move(Target, -MousePitchQueue().Take() * AimPerMouseDeg);
     if (Moved != 0.0f) {
-        const float Aim = float(ReadF32(Cpu->mem, Camera + 0xFCu));
-        WriteF32(Cpu->mem, Camera + 0xFCu, std::clamp(Aim + Moved, -1.0f, 1.0f));
+        CameraAutoPitch::NoteVerticalInput();
+        const float Aim = float(ReadF32(Cpu->mem, Camera + CameraAutoPitch::CameraAimOffset));
+        WriteF32(Cpu->mem, Camera + CameraAutoPitch::CameraAimOffset, std::clamp(Aim + Moved, -1.0f, 1.0f));
     }
-    Cpu->f[1] = Cpu->f[16] = Target + MousePitchAim().Share();
+    float NextTarget = Target + MousePitchAim().Share();
+    if (Settings::GDisableAutoPitch.load(std::memory_order_relaxed)) {
+        const float CurrentAim = float(ReadF32(Cpu->mem, Camera + CameraAutoPitch::CameraAimOffset));
+        NextTarget =
+            CameraAutoPitch::FilterGyroTarget(CurrentAim, NextTarget, true, CameraAutoPitch::IsInputOrResetActive());
+    }
+    Cpu->f[1] = Cpu->f[16] = NextTarget;
     Original(Cpu);
 }
 
 static void CameraUpdateGuard(CPUState* Cpu, uint32_t, HostFunc Original) {
     static CameraNanGuard Guard;
+    static CameraAutoPitch::AutoPitchGuard AutoPitch;
+    const bool DisableAutoPitch = Settings::GDisableAutoPitch.load(std::memory_order_relaxed);
+    const uint32_t Camera = Cpu->r[3];
+    const float AimBefore =
+        DisableAutoPitch ? float(ReadF32(Cpu->mem, Camera + CameraAutoPitch::CameraAimOffset)) : 0.0f;
+    const float StickBefore =
+        DisableAutoPitch ? float(ReadF32(Cpu->mem, Camera + CameraAutoPitch::CameraStickPitchOffset)) : 0.0f;
+    const bool AllowPitchChange = DisableAutoPitch ? CameraAutoPitch::ConsumeFrameAllow() : true;
     Original(Cpu);
     GuestWords Words{Cpu->mem};
-    if (const uint32_t Repaired = Guard.Update(Words, Cpu->r[3])) {
-        Utils::TraceLog(Utils::LogLevel::Warning, "camera", "camera %08x: %u non-finite fields repaired", Cpu->r[3],
+    if (const uint32_t Repaired = Guard.Update(Words, Camera)) {
+        Utils::TraceLog(Utils::LogLevel::Warning, "camera", "camera %08x: %u non-finite fields repaired", Camera,
                         Repaired);
+    }
+    if (DisableAutoPitch) {
+        const float AimAfter = float(ReadF32(Cpu->mem, Camera + CameraAutoPitch::CameraAimOffset));
+        const float StickAfter = float(ReadF32(Cpu->mem, Camera + CameraAutoPitch::CameraStickPitchOffset));
+        const auto Fix =
+            AutoPitch.PostUpdate(Camera, AimBefore, AimAfter, StickBefore, StickAfter, true, AllowPitchChange);
+        if (Fix.RestoreAim) WriteF32(Cpu->mem, Camera + CameraAutoPitch::CameraAimOffset, Fix.Aim);
+        if (Fix.RestoreStick) WriteF32(Cpu->mem, Camera + CameraAutoPitch::CameraStickPitchOffset, Fix.Stick);
     }
 }
 

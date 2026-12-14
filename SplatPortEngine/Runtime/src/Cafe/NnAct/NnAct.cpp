@@ -2,8 +2,7 @@
 #include "Cafe/NnAct.hpp"
 #include "Core/MemoryAccess.hpp"
 #include "Core/OsCommon.hpp"
-#include "Online/OnlineBoot.hpp"
-#include "Online/OnlineIdentity.hpp"
+#include "Online/OnlineManager.hpp"
 #include "Utils.hpp"
 
 #include <atomic>
@@ -56,14 +55,14 @@ static void IsSlotOccupied(CPUState* Cpu) {
     Ret(Cpu) = IsSlotOccupied(Arg(Cpu, 0)) ? 1u : 0u;
 }
 static void IsNetworkAccount(CPUState* Cpu) {
-    Ret(Cpu) = Online::GetOnlineConfig().Online ? 1u : 0u;
+    Ret(Cpu) = Online::OnlineManager::IsOnline() ? 1u : 0u;
 }
 static void HasNfsAccount(CPUState* Cpu) {
     Ret(Cpu) = 1u;
 }
 
 static void GetPrincipalId(CPUState* Cpu) {
-    Ret(Cpu) = Online::GetOnlineConfig().Online ? Online::GetLocalIdentity().Pid : 0u;
+    Ret(Cpu) = Online::OnlineManager::ActiveBackend().GetPrincipalId();
 }
 
 static void GetSimpleAddressId(CPUState* Cpu) {
@@ -130,8 +129,9 @@ static void GetCountry(CPUState* Cpu) {
 }
 
 static void GetAccountId(CPUState* Cpu) {
+    const std::string AccountId = Online::OnlineManager::ActiveBackend().GetAccountId();
     char Id[17] = {};
-    if (Online::GetOnlineConfig().Online) std::snprintf(Id, sizeof(Id), "rb%08x", Online::GetLocalIdentity().Pid);
+    if (!AccountId.empty()) std::snprintf(Id, sizeof(Id), "%s", AccountId.c_str());
     const size_t Length = std::strlen(Id);
     RequireGuestRange(Cpu, Arg(Cpu, 0), Length + 1u, "account id output");
     for (size_t I = 0; I <= Length; ++I) {
@@ -147,38 +147,30 @@ static void AcquireNexServiceToken(CPUState* Cpu) {
     }();
     if (StubMode) return;
 
-    const Online::OnlineConfig Cfg = Online::GetOnlineConfig();
-    if (!Cfg.Online) {
+    auto& Backend = Online::OnlineManager::ActiveBackend();
+    if (!Backend.IsOnline()) {
         Ret(Cpu) = ActResultNexUnavailable;
         return;
     }
 
     const uint32_t Out = Arg(Cpu, 0);
     const uint32_t GameServer = Arg(Cpu, 1);
-    RequireGuestRange(Cpu, Out, Online::NexTokenSize, "NEX token output");
-    const Online::Identity& Id = Online::GetLocalIdentity();
-    uint8_t Buffer[Online::NexTokenSize]{};
+    RequireGuestRange(Cpu, Out, Utils::NexTokenSize, "NEX token output");
+    uint8_t Buffer[Utils::NexTokenSize]{};
 
-    if (Cfg.Account) {
-        Online::NexToken Nex;
-        std::string Error;
-        if (!Online::FetchAccountNexToken(Cfg.AccountUrl, GameServer, Id.Pid, Id.Password, Nex, Error)) {
-            Utils::TraceLog(Utils::LogLevel::Warning, "nn_act", "nex token account FAILED: %s", Error.c_str());
-            Ret(Cpu) = ActResultNexUnavailable;
-            return;
-        }
-        Online::FillNexToken(Buffer, Nex.Token, Nex.NexPassword, Nex.Host, Nex.Port);
-        Utils::TraceLog(Utils::LogLevel::Info, "nn_act", "nex token account game_server=%08x pid=%08x -> %s:%u",
-                        GameServer, Id.Pid, Nex.Host.c_str(), Nex.Port);
-    } else {
-        char Token[48]{};
-        std::snprintf(Token, sizeof(Token), "rbrew1:%08x:%08x", Id.Pid, GameServer);
-        Online::FillNexToken(Buffer, Token, Id.Password, Cfg.Host, Cfg.Port);
-        Utils::TraceLog(Utils::LogLevel::Info, "nn_act", "nex token game_server=%08x pid=%08x -> %s:%u", GameServer,
-                        Id.Pid, Cfg.Host.c_str(), Cfg.Port);
+    Online::Backends::NexAuthToken Nex;
+    std::string Error;
+    if (!Backend.AcquireNexToken(GameServer, Nex, Error)) {
+        Utils::TraceLog(Utils::LogLevel::Warning, "nn_act", "nex token FAILED: %s", Error.c_str());
+        Ret(Cpu) = ActResultNexUnavailable;
+        return;
     }
 
-    for (uint32_t I = 0; I < Online::NexTokenSize; ++I) Write8(Cpu->mem, Out + I, Buffer[I]);
+    Utils::FillNexToken(Buffer, Nex.Token, Nex.NexPassword, Nex.Host, Nex.Port);
+    Utils::TraceLog(Utils::LogLevel::Info, "nn_act", "nex token game_server=%08x pid=%08x -> %s:%u", GameServer,
+                    Backend.GetPrincipalId(), Nex.Host.c_str(), Nex.Port);
+
+    for (uint32_t I = 0; I < Utils::NexTokenSize; ++I) Write8(Cpu->mem, Out + I, Buffer[I]);
     Ret(Cpu) = 0u;
 }
 
@@ -188,7 +180,7 @@ void ActResetForTests() {
 
 void RegisterNnAct(CPUState* Cpu) {
 #ifdef ADDR_GetUuidEx__Q2_2nn3actFP7ACTUuidUc
-    if (Online::GetOnlineConfig().Online) OsRegister(Cpu, ADDR_GetUuidEx__Q2_2nn3actFP7ACTUuidUc, GetUuidEx);
+    if (Online::OnlineManager::IsOnline()) OsRegister(Cpu, ADDR_GetUuidEx__Q2_2nn3actFP7ACTUuidUc, GetUuidEx);
 #endif
 #ifdef ADDR_Initialize__Q2_2nn3actFv
     OsRegister(Cpu, ADDR_Initialize__Q2_2nn3actFv, Initialize);

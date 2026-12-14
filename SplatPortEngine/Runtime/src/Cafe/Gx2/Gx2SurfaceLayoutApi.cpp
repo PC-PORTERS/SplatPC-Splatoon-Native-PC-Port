@@ -20,21 +20,31 @@ static void GX2CalcSurfaceSizeAndAlignment(CPUState* Cpu) {
     const Renderer::Gx2::SurfaceDesc Desc{
         R(SurfOff::Dim),    R(SurfOff::Width), R(SurfOff::Height), R(SurfOff::Depth),    R(SurfOff::MipLevels),
         R(SurfOff::Format), R(SurfOff::Aa),    R(SurfOff::Use),    R(SurfOff::TileMode), R(SurfOff::Swizzle)};
-    const auto Layout = Renderer::Gx2::CalcSurfaceLayout(Desc);
-    if (!Layout) {
+    Renderer::Gx2::SurfaceLayout Resolved;
+    if (const auto Layout = Renderer::Gx2::CalcSurfaceLayout(Desc)) {
+        Resolved = *Layout;
+    } else if (Desc.Format == 0u) {
+        Utils::TraceLog(Utils::LogLevel::Warning, "gx2",
+                        "Uninitialized surface in GX2CalcSurfaceSizeAndAlignment dim=%u fmt=%X tile=%u aa=%u", Desc.Dim,
+                        Desc.Format, Desc.TileMode, Desc.Aa);
+        Resolved.Levels = Desc.Levels ? Desc.Levels : 1u;
+        Resolved.TileMode = Desc.TileMode;
+        Resolved.Swizzle = Desc.Swizzle;
+        Resolved.Alignment = 1u;
+    } else {
         Utils::TraceLog(Utils::LogLevel::Fatal, "gx2", "Unsupported surface layout dim=%u fmt=%X tile=%u aa=%u",
                         Desc.Dim, Desc.Format, Desc.TileMode, Desc.Aa);
         std::abort();
     }
-    Write32(Cpu->mem, Surf + SurfOff::MipLevels, Layout->Levels);
-    Write32(Cpu->mem, Surf + SurfOff::ImageSize, Layout->ImageSize);
-    Write32(Cpu->mem, Surf + SurfOff::MipmapSize, Layout->MipSize);
-    Write32(Cpu->mem, Surf + SurfOff::TileMode, Layout->TileMode);
-    Write32(Cpu->mem, Surf + SurfOff::Swizzle, Layout->Swizzle);
-    Write32(Cpu->mem, Surf + SurfOff::Alignment, Layout->Alignment);
-    Write32(Cpu->mem, Surf + SurfOff::Pitch, Layout->Pitch);
-    for (uint32_t I = 0; I < Layout->MipOffsets.size(); ++I) {
-        Write32(Cpu->mem, Surf + SurfOff::MipOffsets + I * 4u, Layout->MipOffsets[I]);
+    Write32(Cpu->mem, Surf + SurfOff::MipLevels, Resolved.Levels);
+    Write32(Cpu->mem, Surf + SurfOff::ImageSize, Resolved.ImageSize);
+    Write32(Cpu->mem, Surf + SurfOff::MipmapSize, Resolved.MipSize);
+    Write32(Cpu->mem, Surf + SurfOff::TileMode, Resolved.TileMode);
+    Write32(Cpu->mem, Surf + SurfOff::Swizzle, Resolved.Swizzle);
+    Write32(Cpu->mem, Surf + SurfOff::Alignment, Resolved.Alignment);
+    Write32(Cpu->mem, Surf + SurfOff::Pitch, Resolved.Pitch);
+    for (uint32_t I = 0; I < Resolved.MipOffsets.size(); ++I) {
+        Write32(Cpu->mem, Surf + SurfOff::MipOffsets + I * 4u, Resolved.MipOffsets[I]);
     }
 }
 
