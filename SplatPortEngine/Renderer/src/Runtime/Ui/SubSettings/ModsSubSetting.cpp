@@ -1,11 +1,18 @@
 #include "Runtime/Ui/SubSettings/ModsSubSetting.hpp"
 #include "HostBridge.hpp"
+#include "ModRenderBridge.hpp"
 #include "Runtime/Ui/ImGuiDetail.hpp"
 
 #include <algorithm>
+#include <type_traits>
 #include <vector>
 
 namespace SplatPortEngine::Renderer::Ui::Detail {
+
+template <class Fn> static void InvokeWithOwner(const std::string& Owner, Fn&& Callback) {
+    ModRenderBridge::InvokeInOwnerScope(
+        Owner.c_str(), [](void* Ptr) { (*static_cast<std::remove_reference_t<Fn>*>(Ptr))(); }, &Callback);
+}
 
 static const ExtensionPage* FindModPage(const std::vector<ExtensionPage>& ModPages, SplatModHookHandle Handle) {
     for (const auto& P : ModPages) {
@@ -61,7 +68,8 @@ SubSettingAction ModsSubSetting::Draw(const SubSettingContext& Context) {
             EmbeddedModPage = 0u;
         } else {
             const SplatModUi* Ui = Context.ModUi ? Context.ModUi : &GetModUiAdapter();
-            const int Result = Active->Draw(Ui, Active->User);
+            int Result = SPLATMOD_MENU_STAY;
+            InvokeWithOwner(Active->Owner, [&]() { Result = Active->Draw(Ui, Active->User); });
             if (Result == SPLATMOD_MENU_QUIT) {
                 return SubSettingAction::RequestQuit;
             }
@@ -181,7 +189,9 @@ SubSettingAction ModsSubSetting::Draw(const SubSettingContext& Context) {
                 S.ModPageDirectOpen.store(false, std::memory_order_release);
             }
             if (P.Status) {
-                if (const char* St = P.Status(P.User); St && *St) {
+                const char* St = nullptr;
+                InvokeWithOwner(P.Owner, [&]() { St = P.Status(P.User); });
+                if (St && *St) {
                     ImGui::SameLine();
                     ImGui::TextDisabled("%s", St);
                 }
@@ -221,7 +231,8 @@ void DrawDirectModPageWindow(OverlayState& S, const std::vector<ExtensionPage>& 
             S.ModBackPressed.store(false, std::memory_order_release);
             SetMenuOpen(false);
         } else {
-            const int Result = Active->Draw(&GetModUiAdapter(), Active->User);
+            int Result = SPLATMOD_MENU_STAY;
+            InvokeWithOwner(Active->Owner, [&]() { Result = Active->Draw(&GetModUiAdapter(), Active->User); });
             if (Result == SPLATMOD_MENU_QUIT) {
                 OpenQuitConfirmation();
             } else if (Result == SPLATMOD_MENU_CLOSE || Result == SPLATMOD_MENU_BACK) {

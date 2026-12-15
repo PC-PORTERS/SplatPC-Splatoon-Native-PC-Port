@@ -133,10 +133,11 @@ uint32_t CountIntermediateEdgePixels(const std::vector<uint8_t>& Pixels, uint32_
     return Count;
 }
 
-std::vector<uint8_t> RunPresentFxCase(const std::filesystem::path& TempDir, const SplatModHost& Host, SplatModInitFn InitFn,
-                                      SplatModShutdownFn ShutdownFn, Renderer::Vulkan::Image& Src, VkImageView SrcView,
-                                      uint32_t SrcW, uint32_t SrcH, const char* AaMode, const char* Upscaler,
-                                      int Sharpness, uint32_t DstW, uint32_t DstH, bool ExpectModified) {
+std::vector<uint8_t> RunPresentFxCase(const std::filesystem::path& TempDir, const SplatModHost& Host,
+                                      SplatModInitFn InitFn, SplatModShutdownFn ShutdownFn,
+                                      Renderer::Vulkan::Image& Src, VkImageView SrcView, uint32_t SrcW, uint32_t SrcH,
+                                      const char* AaMode, const char* Upscaler, int Sharpness, uint32_t DstW,
+                                      uint32_t DstH, bool ExpectModified) {
     namespace Vk = Renderer::Vulkan;
     {
         std::ofstream Ini(TempDir / "present_fx.ini", std::ios::trunc);

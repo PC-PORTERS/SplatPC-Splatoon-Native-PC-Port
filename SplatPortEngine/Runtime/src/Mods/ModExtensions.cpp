@@ -145,6 +145,17 @@ void UnregisterRenderHooksForOwner(const std::string& Owner) {
     }
 }
 
+static void InvokeInModOwnerScope(const char* Owner, void (*Body)(void*), void* BodyCtx) {
+    if (!Body) return;
+    ActiveModScope Scope(Owner ? Owner : "");
+    Body(BodyCtx);
+}
+
+void EnsureOwnerScopeInvokerRegistered() {
+    static std::once_flag Once;
+    std::call_once(Once, []() { Renderer::ModRenderBridge::SetOwnerScopeInvoker(&InvokeInModOwnerScope); });
+}
+
 static void SyncExtFlagsLocked() {
     Detail::HasVpadHooksFlag.store(!VpadEntries().empty(), std::memory_order_relaxed);
     Detail::HasKpadProvidersFlag.store(!KpadEntries().empty(), std::memory_order_relaxed);
@@ -157,7 +168,9 @@ static void SyncExtFlagsLocked() {
 SplatModHookHandle ApiAddMenuPage(const char* Title, SplatModMenuPageCallback Draw, SplatModMenuStatusCallback Status,
                                   void* User) {
     if (!Title || !*Title || !Draw) return 0;
-    const SplatModHookHandle UiHandle = Renderer::Ui::RegisterMenuPage(Title, Draw, Status, User);
+    EnsureOwnerScopeInvokerRegistered();
+    const SplatModHookHandle UiHandle =
+        Renderer::Ui::RegisterMenuPage(Title, Draw, Status, User, ActiveModId().c_str());
     const uint64_t Handle = UiHandle ? UiHandle : AllocateHandle();
     std::lock_guard Lock(ExtMutex());
     MenuPages().push_back({Handle, ActiveModId(), Title, Draw, Status, User});

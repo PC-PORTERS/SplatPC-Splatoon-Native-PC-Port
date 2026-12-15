@@ -14,6 +14,7 @@ struct RenderHookEntry {
     SplatModHookHandle Handle{0};
     SplatModRenderCallbacks Callbacks{};
     void* User{nullptr};
+    std::string Owner;
 };
 
 constexpr uint64_t kRenderHandleTag = 1ull << 63;
@@ -25,6 +26,7 @@ std::atomic<bool> HasPresentCallbacksAtomic{false};
 bool HasInitContext{false};
 SplatModVulkanContext LastContext{};
 void (*DeferCleanupHook)(std::function<void()> Fn){nullptr};
+std::atomic<ModRenderBridge::OwnerScopeInvoker> ScopeInvoker{nullptr};
 
 static uint64_t NextRenderTokenLocked() {
     static uint64_t State = []() -> uint64_t {
@@ -55,23 +57,43 @@ static void SyncFlagsLocked() {
     HasPresentCallbacksAtomic.store(HasPresent, std::memory_order_release);
 }
 
+template <class Fn> static void RunInOwnerScope(const std::string& Owner, Fn&& Callback) {
+    ModRenderBridge::InvokeInOwnerScope(
+        Owner.c_str(), [](void* Ptr) { (*static_cast<std::remove_reference_t<Fn>*>(Ptr))(); }, &Callback);
+}
+
 } // namespace Detail
 
-SplatModHookHandle ModRenderBridge::RegisterCallbacks(const SplatModRenderCallbacks& Callbacks, void* User) {
+void ModRenderBridge::SetOwnerScopeInvoker(OwnerScopeInvoker Invoker) {
+    Detail::ScopeInvoker.store(Invoker, std::memory_order_release);
+}
+
+void ModRenderBridge::InvokeInOwnerScope(const char* Owner, void (*Body)(void*), void* BodyCtx) {
+    if (!Body) return;
+    OwnerScopeInvoker Invoker = Detail::ScopeInvoker.load(std::memory_order_acquire);
+    if (Invoker && Owner && *Owner) {
+        Invoker(Owner, Body, BodyCtx);
+    } else {
+        Body(BodyCtx);
+    }
+}
+
+SplatModHookHandle ModRenderBridge::RegisterCallbacks(const SplatModRenderCallbacks& Callbacks, void* User,
+                                                      const std::string& Owner) {
     SplatModHookHandle Handle = 0;
     bool CallInit = false;
     SplatModVulkanContext Ctx{};
     {
         std::lock_guard Lock(Detail::BridgeMutex);
         Handle = Detail::NextRenderTokenLocked();
-        Detail::Entries.push_back({Handle, Callbacks, User});
+        Detail::Entries.push_back({Handle, Callbacks, User, Owner});
         Detail::SyncFlagsLocked();
         if (Detail::HasInitContext && Callbacks.on_init) {
             CallInit = true;
             Ctx = Detail::LastContext;
         }
     }
-    if (CallInit) Callbacks.on_init(&Ctx, User);
+    if (CallInit) Detail::RunInOwnerScope(Owner, [&]() { Callbacks.on_init(&Ctx, User); });
     return Handle;
 }
 
@@ -125,7 +147,7 @@ void ModRenderBridge::NotifyInit(const SplatModVulkanContext& Context) {
         Snapshot = Detail::Entries;
     }
     for (const auto& E : Snapshot) {
-        if (E.Callbacks.on_init) E.Callbacks.on_init(&Context, E.User);
+        if (E.Callbacks.on_init) Detail::RunInOwnerScope(E.Owner, [&]() { E.Callbacks.on_init(&Context, E.User); });
     }
 }
 
@@ -137,7 +159,10 @@ bool ModRenderBridge::NotifyPreDraw(const SplatModDrawInfo& DrawInfo) {
         Snapshot = Detail::Entries;
     }
     for (const auto& E : Snapshot) {
-        if (E.Callbacks.on_pre_draw && E.Callbacks.on_pre_draw(&DrawInfo, E.User)) return true;
+        if (!E.Callbacks.on_pre_draw) continue;
+        bool Skip = false;
+        Detail::RunInOwnerScope(E.Owner, [&]() { Skip = E.Callbacks.on_pre_draw(&DrawInfo, E.User); });
+        if (Skip) return true;
     }
     return false;
 }
@@ -150,7 +175,8 @@ void ModRenderBridge::NotifyPostDraw(const SplatModDrawInfo& DrawInfo) {
         Snapshot = Detail::Entries;
     }
     for (const auto& E : Snapshot) {
-        if (E.Callbacks.on_post_draw) E.Callbacks.on_post_draw(&DrawInfo, E.User);
+        if (E.Callbacks.on_post_draw)
+            Detail::RunInOwnerScope(E.Owner, [&]() { E.Callbacks.on_post_draw(&DrawInfo, E.User); });
     }
 }
 
@@ -162,7 +188,8 @@ void ModRenderBridge::NotifyPostProcess(const SplatModPostProcessInfo& Info) {
         Snapshot = Detail::Entries;
     }
     for (const auto& E : Snapshot) {
-        if (E.Callbacks.on_post_process) E.Callbacks.on_post_process(&Info, E.User);
+        if (E.Callbacks.on_post_process)
+            Detail::RunInOwnerScope(E.Owner, [&]() { E.Callbacks.on_post_process(&Info, E.User); });
     }
 }
 
@@ -178,8 +205,9 @@ bool ModRenderBridge::NotifyPresent(const SplatModPresentInfo& Info, SplatModPre
     for (const auto& E : Snapshot) {
         if (!E.Callbacks.on_present) continue;
         SplatModPresentOutput StepOut{};
-        if (E.Callbacks.on_present(&Current, &StepOut, E.User) && StepOut.image != nullptr && StepOut.width > 0u &&
-            StepOut.height > 0u) {
+        bool Ran = false;
+        Detail::RunInOwnerScope(E.Owner, [&]() { Ran = E.Callbacks.on_present(&Current, &StepOut, E.User); });
+        if (Ran && StepOut.image != nullptr && StepOut.width > 0u && StepOut.height > 0u) {
             Out = StepOut;
             Modified = true;
             Current.src_image = StepOut.image;
@@ -202,7 +230,7 @@ void ModRenderBridge::NotifyShutdown() {
         Snapshot = Detail::Entries;
     }
     for (const auto& E : Snapshot) {
-        if (E.Callbacks.on_shutdown) E.Callbacks.on_shutdown(E.User);
+        if (E.Callbacks.on_shutdown) Detail::RunInOwnerScope(E.Owner, [&]() { E.Callbacks.on_shutdown(E.User); });
     }
 }
 

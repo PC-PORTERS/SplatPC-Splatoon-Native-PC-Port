@@ -71,11 +71,11 @@ void BuildStartupModalWindow(OverlayState& S) {
 } // namespace Detail
 
 SplatModHookHandle RegisterMenuPage(const char* Title, SplatModMenuPageCallback Draw, SplatModMenuStatusCallback Status,
-                                    void* User) {
+                                    void* User, const char* Owner) {
     auto& S = Detail::GetOverlayState();
     const uint64_t Handle = S.NextHandle.fetch_add(1u, std::memory_order_relaxed);
     std::lock_guard Lock(S.ExtensionsMutex);
-    S.ModPages.push_back({Handle, Title ? Title : "Mod", Draw, Status, User});
+    S.ModPages.push_back({Handle, Title ? Title : "Mod", Draw, Status, User, Owner ? Owner : ""});
     return Handle;
 }
 
