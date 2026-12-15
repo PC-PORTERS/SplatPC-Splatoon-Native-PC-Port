@@ -10,6 +10,7 @@ func TestParseVersion(t *testing.T) {
 		expected string
 	}{
 		{"cmake version 3.25.1", "3.25.1"},
+		{"git version 2.56.1", "2.56.1"},
 		{"Python 3.12.0", "3.12.0"},
 		{"gcc (GCC) 13.2.1 20230801", "13.2.1"},
 	}

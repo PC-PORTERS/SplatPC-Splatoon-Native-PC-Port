@@ -56,6 +56,7 @@ void NetPacketLog(const char* Dir, uint32_t Fd, uint32_t AddrHost, uint16_t Port
 void NetTraceCall(const char* Name, CPUState* Cpu, uint32_t A0, uint32_t A1, uint32_t A2);
 void InstallErrProbe();
 void InstallIdleKick();
+void InstallSocketVirtualPortHook(CPUState* Cpu);
 
 #define SPLAT_NET_REG(CpuPtr, Addr, Label, Fn)                                                                         \
     OsRegister((CpuPtr), (Addr), [](CPUState* InnerCpu) {                                                              \

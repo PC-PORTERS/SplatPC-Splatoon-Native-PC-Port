@@ -2,11 +2,7 @@
 #include "Gx2/Surface.hpp"
 #include "Gx2/SurfaceLayout.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
-#include "Backends/Vulkan/VkDevice.hpp"
-#include "Backends/Vulkan/VkHazardTracker.hpp"
-#include "Backends/Vulkan/VkImages.hpp"
-#include "Backends/Vulkan/VkMemory.hpp"
-#include "Backends/Vulkan/VkSync.hpp"
+#include "Backends/Vulkan/Gx2/VkTextureBlockCopy.hpp"
 
 #include <algorithm>
 #include <optional>
@@ -15,62 +11,8 @@
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 namespace AliasDetail {
-::SplatPortEngine::Renderer::Vulkan::Buffer BlockStaging{};
+std::vector<CompressedSliceCopy> Copies;
 } // namespace AliasDetail
-
-void CopyBlockEncodedImage(::SplatPortEngine::Renderer::Vulkan::Image& Src, uint32_t SrcLevel, uint32_t SrcLayer,
-                           uint32_t SrcW, uint32_t SrcH, ::SplatPortEngine::Renderer::Vulkan::Image& Dst,
-                           uint32_t DstLevel, uint32_t DstLayer, uint32_t DstW, uint32_t DstH, uint32_t Block) {
-    EndRendering();
-    VkCommandBuffer CbCmd = ::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer();
-    ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(Src, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                                                          VK_ACCESS_2_TRANSFER_READ_BIT);
-    ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Dst, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                                                           VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
-    if (DstW % 4u != 0u || DstH % 4u != 0u) {
-        const VkDeviceSize Bytes = VkDeviceSize(SrcW) * SrcH * Block;
-        if (AliasDetail::BlockStaging.Size < Bytes) {
-            ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(AliasDetail::BlockStaging);
-            AliasDetail::BlockStaging = ::SplatPortEngine::Renderer::Vulkan::CreateBuffer(
-                std::max<VkDeviceSize>(Bytes, 1u << 16),
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                ::SplatPortEngine::Renderer::Vulkan::MemoryUse::DeviceLocal);
-        }
-        if (AliasDetail::BlockStaging.Handle) {
-            VkBufferImageCopy Out{};
-            Out.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, SrcLevel, SrcLayer, 1};
-            Out.imageExtent = {SrcW, SrcH, 1};
-            vkCmdCopyImageToBuffer(CbCmd, Src.Handle, VK_IMAGE_LAYOUT_GENERAL, AliasDetail::BlockStaging.Handle, 1,
-                                   &Out);
-            VkMemoryBarrier2 MemBar{};
-            MemBar.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-            MemBar.srcStageMask = MemBar.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-            MemBar.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-            MemBar.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
-            VkDependencyInfo Dep{};
-            Dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-            Dep.memoryBarrierCount = 1;
-            Dep.pMemoryBarriers = &MemBar;
-            vkCmdPipelineBarrier2(CbCmd, &Dep);
-
-            VkBufferImageCopy In{};
-            In.bufferRowLength = SrcW * 4u;
-            In.bufferImageHeight = SrcH * 4u;
-            In.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, DstLevel, DstLayer, 1};
-            In.imageExtent = {DstW, DstH, 1};
-            vkCmdCopyBufferToImage(CbCmd, AliasDetail::BlockStaging.Handle, Dst.Handle, VK_IMAGE_LAYOUT_GENERAL, 1,
-                                   &In);
-            ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Dst);
-            return;
-        }
-    }
-    VkImageCopy Region{};
-    Region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, SrcLevel, SrcLayer, 1};
-    Region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, DstLevel, DstLayer, 1};
-    Region.extent = {SrcW, SrcH, 1};
-    vkCmdCopyImage(CbCmd, Src.Handle, VK_IMAGE_LAYOUT_GENERAL, Dst.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
-    ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Dst);
-}
 
 bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* Data, TexTarget Target, uint32_t W,
                                  uint32_t H, uint32_t Layers, uint32_t MipLevels, uint32_t Fmt, uint32_t Word4) {
@@ -87,16 +29,9 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
     const uint32_t SurfaceLayers = std::max(1u, ReadDescriptorWord(Data, SurfaceOffset::Depth));
     const uint32_t FirstSlice = std::min(SurfaceLayers - 1u, ReadDescriptorWord(Data, TextureOffset::ViewFirstSlice));
 
-    struct SliceCopy {
-        ColorTarget* Cb;
-        uint32_t Mip;
-        uint32_t Slice;
-        bool BlockEnc;
-    };
-    std::array<SliceCopy, 32> Copies{};
-    size_t CopyCount = 0u;
+    AliasDetail::Copies.clear();
     auto CollectAtAddr = [&](uint32_t Addr, int32_t ForcedMip) {
-        if (!Addr || CopyCount >= Copies.size()) return;
+        if (!Addr) return;
         const ColorAddrBucket* Bucket = S.FindColorBucket(Addr);
         if (!Bucket) return;
         for (const auto* Pair : Bucket->Entries) {
@@ -114,9 +49,7 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
                                   Cb.Width == (Mw + 3u) / 4u && Cb.Height == (Mh + 3u) / 4u;
             const bool DirectComp =
                 (Key[1] == Fmt) && Cb.Width == Mw && Cb.Height == Mh && (ForcedMip >= 0 || Key[4] == Pitch);
-            if ((BlockEnc || DirectComp) && CopyCount < Copies.size()) {
-                Copies[CopyCount++] = {&Cb, DstMip, Key[6] - FirstSlice, BlockEnc};
-            }
+            if (BlockEnc || DirectComp) AliasDetail::Copies.push_back({&Cb, DstMip, Key[6] - FirstSlice, BlockEnc});
         }
     };
 
@@ -141,7 +74,7 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
             if (Off) CollectAtAddr(MipPtr + Off, int32_t(M));
         }
     }
-    if (CopyCount == 0u) return false;
+    if (AliasDetail::Copies.empty()) return false;
 
     const auto& D = Entry.Img.Desc;
     const bool CubeWant = (Target == TexTarget::TextureCubeArray);
@@ -155,38 +88,22 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
         Entry.CopiedSources.clear();
         Entry.CopiedDestination = Entry.Img.ContentGeneration;
     }
-    bool Copied = false;
-    for (size_t CopyIdx = 0u; CopyIdx < CopyCount; ++CopyIdx) {
-        const auto& Item = Copies[CopyIdx];
-        FlushPendingColorClear(*Item.Cb);
-        WatchAliasColorTarget(Entry, *Item.Cb);
-        const auto PrevIt = Entry.CopiedSources.find(Item.Cb->Id);
-        if (!Copied && PrevIt != Entry.CopiedSources.end() && PrevIt->second == Item.Cb->Img.ContentGeneration)
-            continue;
-        const uint32_t Mw = std::max(1u, W >> Item.Mip), Mh = std::max(1u, H >> Item.Mip);
-        if (Item.BlockEnc) {
-            CopyBlockEncodedImage(Item.Cb->Img, 0u, 0u, Item.Cb->Width, Item.Cb->Height, Entry.Img, Item.Mip,
-                                  Item.Slice, Mw, Mh, Compressed.Block);
-        } else {
-            EndRendering();
-            ::SplatPortEngine::Renderer::Vulkan::SyncImageForRead(Item.Cb->Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                                                                  VK_ACCESS_2_TRANSFER_READ_BIT);
-            ::SplatPortEngine::Renderer::Vulkan::SyncImageForWrite(Entry.Img, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
-                                                                   VK_ACCESS_2_TRANSFER_WRITE_BIT, false);
-            VkImageCopy Region{};
-            Region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
-            Region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, Item.Mip, Item.Slice, 1u};
-            Region.extent = {std::min(Item.Cb->Width, Mw), std::min(Item.Cb->Height, Mh), 1u};
-            vkCmdCopyImage(::SplatPortEngine::Renderer::Vulkan::GetCommandBuffer(), Item.Cb->Img.Handle,
-                           VK_IMAGE_LAYOUT_GENERAL, Entry.Img.Handle, VK_IMAGE_LAYOUT_GENERAL, 1, &Region);
-            ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Entry.Img);
-        }
-        Entry.CopiedDestination = Entry.Img.ContentGeneration;
-        Entry.CopiedSources[Item.Cb->Id] = Item.Cb->Img.ContentGeneration;
-        WatchAliasColorTarget(Entry, *Item.Cb);
-        Copied = true;
-    }
+    CopyCompressedAliasSlices(Entry, AliasDetail::Copies, W, H, Compressed.Block);
+    Entry.CopiedDestination = Entry.Img.ContentGeneration;
     Entry.AliasWatchesValid = true;
+    Entry.ImageAddr = ImgPtr;
+    Entry.ImageSize = ReadDescriptorWord(Data, SurfaceOffset::ImageSize);
+    Entry.MipAddr = MipPtr;
+    Entry.MipSize = ReadDescriptorWord(Data, SurfaceOffset::MipmapSize);
+    Entry.Width = W;
+    Entry.Height = H;
+    Entry.Layers = Layers;
+    Entry.Format = Fmt;
+    Entry.MipLevels = MipLevels;
+    Entry.HashValid = Entry.Verify = false;
+    Entry.InvalidateStamp =
+        TextureRegionInvalidateStamp(Entry.ImageAddr, Entry.ImageSize, Entry.MipAddr, Entry.MipSize);
+    Entry.InvalidateGen = S.TexInvalidationGen;
 
     Entry.Tex.Gx2Format = Fmt;
     Entry.Tex.ViewFormat = Compressed.Format;
@@ -205,11 +122,6 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
     Entry.Tex.Swizzle = Word4;
     BindUnit(Slot, &Entry.Tex);
     return true;
-}
-
-void ShutdownAliasStaging() {
-    ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(AliasDetail::BlockStaging);
-    AliasDetail::BlockStaging = {};
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal

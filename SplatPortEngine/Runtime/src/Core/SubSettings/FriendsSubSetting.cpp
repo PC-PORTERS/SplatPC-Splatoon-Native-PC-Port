@@ -19,13 +19,7 @@ static double NowSec() {
 static void SendFriendCmd(const char* File, const std::string& Value) {
     const auto Dir = Online::OnlineManager::ActiveBackend().GetFriendsDirectory();
     if (Dir.empty() || Value.empty()) return;
-    const auto Tmp = Dir / (std::string(File) + ".tmp");
-    {
-        std::ofstream Out(Tmp, std::ios::trunc);
-        Out << Value << '\n';
-    }
-    std::error_code Ec;
-    std::filesystem::rename(Tmp, Dir / File, Ec);
+    Utils::WriteFileAtomic(Dir / File, Value + "\n");
 }
 
 static void RefreshFriends(FriendsUiState& S) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Manifest/ManifestDocument.hpp"
+#include "Utils.hpp"
 #include <map>
 #include <optional>
 #include <string>
@@ -23,8 +24,10 @@ std::vector<std::string> HeaderPaths(const ManifestDocument& Doc);
 
 // Internal parsing helpers exposed for split translation units.
 namespace Detail {
-std::string StripComment(std::string_view Line);
-bool ParseHexU32(std::string_view Raw, uint32_t& Out);
+using Utils::StripComment;
+inline bool ParseHexU32(std::string_view Raw, uint32_t& Out) {
+    return Utils::ParseHex(Raw, Out);
+}
 std::string NormalizeAtom(std::string_view Raw);
 } // namespace Detail
 

@@ -37,6 +37,11 @@ public:
     std::string_view LastError() const noexcept { return LastErrorText; }
 
 private:
+    bool WriteGeneratedFile(const std::filesystem::path& Path, std::string_view Content);
+    bool EmitModuleSupportFiles(const std::filesystem::path& OutDir, const std::string& Hdr,
+                                const std::string& InlineHdr);
+    bool EmitFunctionShards(const std::filesystem::path& OutDir, const std::string& Hdr, const std::string& InlineHdr,
+                            std::set<std::string>& OutLiveParts);
     void EmitFilePrologue(std::ostream& Out);
     void EmitBlock(const Ir::BasicBlock& Block, const Ir::IrFunction& Func, std::ostream& Out, int Indent);
     void EmitInstr(const Ir::IrInstr& Instr, std::ostream& Out, int Indent);

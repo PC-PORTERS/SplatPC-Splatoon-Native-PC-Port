@@ -65,26 +65,18 @@ bool UpdateSettingsFile(const SettingMap& Updates, const std::filesystem::path& 
     for (const auto& [K, V] : Updates) {
         if (!Seen[K]) Lines.push_back(K + "=" + V);
     }
-    std::error_code Ec;
-    if (!Path.parent_path().empty()) std::filesystem::create_directories(Path.parent_path(), Ec);
+    std::string Body;
+    for (const auto& L : Lines) {
+        Body += L;
+        Body += '\n';
+    }
     std::filesystem::path Tmp = Path;
 #if defined(_WIN32)
     Tmp += "." + std::to_string(GetCurrentProcessId()) + ".tmp";
 #else
     Tmp += "." + std::to_string(getpid()) + ".tmp";
 #endif
-    {
-        std::ofstream Out(Tmp, std::ios::binary | std::ios::trunc);
-        if (!Out) return false;
-        for (const auto& L : Lines) Out << L << '\n';
-        if (!Out.flush()) return false;
-    }
-    std::filesystem::rename(Tmp, Path, Ec);
-    if (Ec) {
-        std::filesystem::remove(Tmp, Ec);
-        return false;
-    }
-    return true;
+    return Utils::WriteFileAtomic(Path, Tmp, Body);
 }
 
 } // namespace SplatPortEngine::Runtime::Online

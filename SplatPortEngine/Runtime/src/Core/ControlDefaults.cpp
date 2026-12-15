@@ -90,7 +90,7 @@ void ApplyLiveControls(uint8_t* Mem) {
         const uint32_t Img = Read32(Mem, SaveMgr + 0x0Cu);
         if (Img && MemoryAccessible(Mem, Img, SaveSize)) {
             PatchImage(std::span<uint8_t>(Mem + Img, SaveSize));
-            if (ReadBe32(Mem + Img + 4u) == 6u) Saved = Mem + Img;
+            if (Utils::ReadBe32(Mem + Img + 4u) == 6u) Saved = Mem + Img;
         }
     }
 
@@ -100,7 +100,7 @@ void ApplyLiveControls(uint8_t* Mem) {
     uint8_t Motion = 1u;
     if (!Tutorial) {
         if (!Saved) return;
-        Sens = ReadBe32(Saved + SensitivityOffset);
+        Sens = Utils::ReadBe32(Saved + SensitivityOffset);
         Motion = Saved[0x1Au];
     }
     if (Read32(Mem, CtrlMgr + 0x17Cu) != Sens) Write32(Mem, CtrlMgr + 0x17Cu, Sens);

@@ -54,3 +54,28 @@ func TestStepSettingsOnlineRequiresV288(t *testing.T) {
 		t.Fatalf("expected v288 error label to be hidden when v288 is present")
 	}
 }
+
+func TestStepSettingsLanguageSelectionUpdatesConfigAndIni(t *testing.T) {
+	test.NewApp()
+	outDir := t.TempDir()
+	cfg := settings.DefaultConfiguration(t.TempDir())
+	cfg.OutputDir = outDir
+	w := &Wizard{config: cfg}
+
+	view := NewStepSettingsView(w)
+	view.langSelect.SetSelected("French (Français)")
+	if w.config.LanguageID != 2 {
+		t.Fatalf("expected LanguageID=2 after selecting French, got %d", w.config.LanguageID)
+	}
+	if err := settings.WriteSettingsIni(w.config, outDir); err != nil {
+		t.Fatalf("WriteSettingsIni failed: %v", err)
+	}
+
+	var reloaded settings.Configuration
+	if err := settings.LoadSettingsIni(filepath.Join(outDir, "settings.ini"), &reloaded); err != nil {
+		t.Fatalf("LoadSettingsIni failed: %v", err)
+	}
+	if reloaded.LanguageID != 2 {
+		t.Fatalf("expected reloaded LanguageID=2 from settings.ini, got %d", reloaded.LanguageID)
+	}
+}

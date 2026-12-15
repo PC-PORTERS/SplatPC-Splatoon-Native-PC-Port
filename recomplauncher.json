@@ -23,14 +23,11 @@
       "format": "ini",
       "file": [{ "path": "{data}/Game/settings.ini" }],
       "new": {
-        "resolution": "720p",
         "plaza_60fps": "1",
         "frame_rate": "60",
         "gsync": "0",
         "fullscreen": "0",
         "simple_overlay": "0",
-        "shader_quality": "0",
-        "antialiasing": "1",
         "bindings": "2"
       }
     }
@@ -46,18 +43,6 @@
   },
   "settings": [
     {
-      "id": "resolution",
-      "label": "Resolution",
-      "help": "What the game renders at: 720p is the console's own, native is your desktop resolution.",
-      "choices": [
-        { "label": "720p", "set": { "resolution": "720p" } },
-        { "label": "1080p", "set": { "resolution": "1080p" } },
-        { "label": "1440p", "set": { "resolution": "1440p" } },
-        { "label": "Native", "set": { "resolution": "native" } }
-      ],
-      "defaults": { "resolution": "720p" }
-    },
-    {
       "id": "window",
       "label": "Window",
       "help": "Fullscreen fills the screen; windowed keeps the game in a movable window (F11 switches in game).",
@@ -70,15 +55,14 @@
     {
       "id": "frame_rate",
       "label": "Frame rate",
-      "help": "Frames per second; 120 and 180 add in-between frames, 30 suits weak PCs. Greyed out while Shader quality is above Off, which holds the game at 60.",
+      "help": "Frames per second; 120 and 180 add in-between frames, 30 suits weak PCs.",
       "choices": [
         { "label": "30 FPS", "set": { "frame_rate": "30" } },
         { "label": "60 FPS", "set": { "frame_rate": "60" } },
         { "label": "120 FPS", "set": { "frame_rate": "120" } },
         { "label": "180 FPS", "set": { "frame_rate": "180" } }
       ],
-      "defaults": { "frame_rate": "60" },
-      "when": { "shader_quality": "0" }
+      "defaults": { "frame_rate": "60" }
     },
     {
       "id": "vrr",
@@ -91,27 +75,14 @@
       "defaults": { "gsync": "0" }
     },
     {
-      "id": "shader_quality",
-      "label": "Shader quality",
-      "help": "Off is the clean original game. Low, Balanced and High turn on the port's newer shaders (shadows, sky, reflections); they need more GPU and hold the game at 60 FPS.",
-      "choices": [
-        { "label": "Off", "set": { "shader_quality": "0" } },
-        { "label": "Low", "set": { "shader_quality": "1" } },
-        { "label": "Balanced", "set": { "shader_quality": "2" } },
-        { "label": "High", "set": { "shader_quality": "3" } }
-      ],
-      "defaults": { "shader_quality": "0" }
-    },
-    {
       "id": "plaza_60fps",
       "label": "Plaza 60 FPS",
-      "help": "Runs Inkopolis Plaza at 60 FPS with normal game speed. Greyed out while Shader quality is above Off, which turns it on.",
+      "help": "Runs Inkopolis Plaza at 60 FPS with normal game speed.",
       "choices": [
         { "label": "On", "set": { "plaza_60fps": "1" } },
         { "label": "Off", "set": { "plaza_60fps": "0" } }
       ],
-      "defaults": { "plaza_60fps": "1" },
-      "when": { "shader_quality": "0" }
+      "defaults": { "plaza_60fps": "1" }
     },
     {
       "id": "fps",
@@ -122,16 +93,6 @@
         { "label": "On", "set": { "simple_overlay": "1" } }
       ],
       "defaults": { "simple_overlay": "0" }
-    },
-    {
-      "id": "antialiasing",
-      "label": "Anti-aliasing",
-      "help": "FXAA softens the jagged edges of the picture. Costs very little.",
-      "choices": [
-        { "label": "On", "set": { "antialiasing": "1" } },
-        { "label": "Off", "set": { "antialiasing": "0" } }
-      ],
-      "defaults": { "antialiasing": "1" }
     }
   ],
   "saves": ["{data}/Game/save", "{data}/Game/settings.ini"],

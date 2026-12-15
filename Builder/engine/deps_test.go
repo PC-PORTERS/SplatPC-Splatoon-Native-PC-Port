@@ -1,9 +1,13 @@
 package engine
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -171,5 +175,29 @@ func TestWriteNlohmannConfigPreservesMtime(t *testing.T) {
 	}
 	if !info.ModTime().Truncate(time.Second).Equal(oldTime) {
 		t.Errorf("expected nlohmann_jsonConfig.cmake mtime to be preserved: got %v, want %v", info.ModTime(), oldTime)
+	}
+}
+
+func TestDownloadFileRetriesTransientErrors(t *testing.T) {
+	origDelay := downloadRetryDelay
+	downloadRetryDelay = time.Millisecond
+	t.Cleanup(func() { downloadRetryDelay = origDelay })
+
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			http.Error(w, "temporary failure", http.StatusBadGateway)
+			return
+		}
+		_, _ = w.Write([]byte("ok-body"))
+	}))
+	defer srv.Close()
+
+	dest := filepath.Join(t.TempDir(), "archive.tar.gz")
+	if err := downloadFile(context.Background(), srv.URL, dest); err != nil {
+		t.Fatalf("downloadFile failed: %v", err)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Errorf("attempts = %d, want 2", got)
 	}
 }

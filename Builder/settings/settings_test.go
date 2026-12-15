@@ -67,7 +67,7 @@ func TestWriteSettingsIniFresh(t *testing.T) {
 
 	cfg := DefaultConfiguration("/tmp")
 	cfg.PlayerName = "TestSquid"
-	cfg.Resolution = "1440p"
+	cfg.LanguageID = 2
 	cfg.FrameRate = 120
 	cfg.Plaza60FPS = true
 
@@ -86,8 +86,8 @@ func TestWriteSettingsIniFresh(t *testing.T) {
 	if !strings.Contains(content, "player_name=TestSquid") {
 		t.Errorf("Expected player_name=TestSquid in settings.ini")
 	}
-	if !strings.Contains(content, "resolution=1440p") {
-		t.Errorf("Expected resolution=1440p in settings.ini")
+	if !strings.Contains(content, "language=2") {
+		t.Errorf("Expected language=2 in settings.ini, got:\n%s", content)
 	}
 	if !strings.Contains(content, "frame_rate=120") {
 		t.Errorf("Expected frame_rate=120 in settings.ini")
@@ -134,9 +134,9 @@ look_1=custom_look_data
 		t.Errorf("Expected imported fps_overlay=true, got %v", cfg.FPSOverlay)
 	}
 
-	// Change only nickname and resolution in Builder
+	// Change only nickname and language in Builder
 	cfg.PlayerName = "OctolingHero"
-	cfg.Resolution = "1440p"
+	cfg.LanguageID = 2
 
 	// Write back
 	if err := WriteSettingsIni(cfg, tempDir); err != nil {
@@ -167,8 +167,8 @@ look_1=custom_look_data
 	if !strings.Contains(saved, "player_name=OctolingHero") {
 		t.Errorf("Expected updated player_name=OctolingHero")
 	}
-	if !strings.Contains(saved, "resolution=1440p") {
-		t.Errorf("Expected updated resolution=1440p")
+	if !strings.Contains(saved, "language=2") {
+		t.Errorf("Expected updated language=2")
 	}
 }
 
@@ -264,7 +264,7 @@ func TestLoadThenWriteKeepsPlayerSettings(t *testing.T) {
 
 	// A settings file as the game and the launcher leave it.
 	iniPath := filepath.Join(tempDir, "settings.ini")
-	content := "# Splatoon PC port settings (ESC menu)\nresolution=1440p\nframe_rate=120\nfullscreen=0\nshader_quality=2\nsimple_overlay=1\n"
+	content := "# Splatoon PC port settings (ESC menu)\nlanguage=2\nframe_rate=120\nfullscreen=0\nsimple_overlay=1\n"
 	if err := os.WriteFile(iniPath, []byte(content), 0644); err != nil {
 		t.Fatalf("Failed to write settings.ini: %v", err)
 	}
@@ -272,6 +272,9 @@ func TestLoadThenWriteKeepsPlayerSettings(t *testing.T) {
 	cfg := DefaultConfiguration("/tmp/splatpc")
 	if err := LoadSettingsIni(iniPath, &cfg); err != nil {
 		t.Fatalf("LoadSettingsIni failed: %v", err)
+	}
+	if cfg.LanguageID != 2 {
+		t.Fatalf("Expected LanguageID=2, got %d", cfg.LanguageID)
 	}
 	if err := WriteSettingsIni(cfg, tempDir); err != nil {
 		t.Fatalf("WriteSettingsIni failed: %v", err)
@@ -282,9 +285,49 @@ func TestLoadThenWriteKeepsPlayerSettings(t *testing.T) {
 		t.Fatalf("Failed to read settings.ini: %v", err)
 	}
 	written := string(data)
-	for _, expected := range []string{"resolution=1440p", "frame_rate=120", "fullscreen=0", "shader_quality=2", "simple_overlay=1"} {
+	for _, expected := range []string{"language=2", "frame_rate=120", "fullscreen=0", "simple_overlay=1"} {
 		if !strings.Contains(written, expected) {
 			t.Errorf("Expected settings.ini to keep %q, got:\n%s", expected, written)
+		}
+	}
+}
+
+func TestResolutionAndAnisotropySettingsRoundTrip(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "test_res_af_settings_*")
+	if err != nil {
+		t.Fatalf("Failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	for _, res := range []string{"4k", "8k"} {
+		cfg := DefaultConfiguration("/tmp/splatpc")
+		cfg.Resolution = res
+		cfg.AnisotropicFiltering = 16
+
+		if err := WriteSettingsIni(cfg, tempDir); err != nil {
+			t.Fatalf("WriteSettingsIni(%s) failed: %v", res, err)
+		}
+		iniPath := filepath.Join(tempDir, "settings.ini")
+		data, err := os.ReadFile(iniPath)
+		if err != nil {
+			t.Fatalf("ReadFile failed: %v", err)
+		}
+		content := string(data)
+		for _, want := range []string{
+			"resolution=" + res,
+			"anisotropic_filtering=16",
+		} {
+			if !strings.Contains(content, want) {
+				t.Errorf("Expected %q in settings.ini, got:\n%s", want, content)
+			}
+		}
+
+		loaded := DefaultConfiguration("/tmp/splatpc")
+		if err := LoadSettingsIni(iniPath, &loaded); err != nil {
+			t.Fatalf("LoadSettingsIni(%s) failed: %v", res, err)
+		}
+		if loaded.Resolution != res || loaded.AnisotropicFiltering != 16 {
+			t.Errorf("Round-trip mismatch for %s: %+v", res, loaded)
 		}
 	}
 }

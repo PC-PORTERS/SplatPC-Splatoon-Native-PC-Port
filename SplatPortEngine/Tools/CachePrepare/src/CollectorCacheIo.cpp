@@ -26,7 +26,7 @@ bool AotCollector::WriteOutputs(const Fs::path& TranslatedDir) const {
     const unsigned Workers = std::clamp(std::thread::hardware_concurrency(), 2u, 8u);
     std::vector<std::thread> Pool;
     {
-        ProgressReporter Progress("Writing .tl cache", Written, Sorted.size());
+        Utils::ProgressReporter Progress("aot", "Writing .tl cache", Written, Sorted.size());
         for (unsigned W = 0u; W < Workers; ++W) {
             Pool.emplace_back([&] {
                 std::vector<uint8_t> Blob;
@@ -63,29 +63,26 @@ bool AotCollector::WriteOutputs(const Fs::path& TranslatedDir) const {
     }
 
     const Fs::path WarmPath = TranslatedDir / (std::string(CachePrefix) + "warm.bin");
-    const Fs::path WarmTmp = WarmPath.string() + ".tmp";
-    {
-        std::FILE* File = std::fopen(WarmTmp.string().c_str(), "wb");
-        if (!File) return false;
-        const uint32_t Hdr[2] = {WarmMagic, WarmVersion};
-        bool Ok = std::fwrite(Hdr, 4u, 2u, File) == 2u;
-        auto WriteRec = [&](uint32_t Tag, const void* Data, uint32_t Bytes) {
-            Ok = Ok && std::fwrite(&Tag, 4u, 1u, File) == 1u && std::fwrite(&Bytes, 4u, 1u, File) == 1u &&
-                 std::fwrite(Data, 1u, Bytes, File) == Bytes;
-        };
-        for (const auto& [Base, Reads] : Masks) {
-            WarmMasksRecord M{Base, Reads};
-            WriteRec(static_cast<uint32_t>(WarmTag::Masks), &M, sizeof(M));
-        }
-        for (const auto& Wp : WarmPrograms) WriteRec(static_cast<uint32_t>(WarmTag::Program), &Wp, sizeof(Wp));
-        Ok = (std::fclose(File) == 0) && Ok;
-        if (Ok) Fs::rename(WarmTmp, WarmPath, Error);
-        if (!Ok || Error) {
-            Fs::remove(WarmTmp, Error);
-            return false;
-        }
+    std::vector<uint8_t> WarmBytes;
+    WarmBytes.reserve(8u + Masks.size() * (8u + sizeof(WarmMasksRecord)) +
+                      WarmPrograms.size() * (8u + sizeof(WarmProgramRecord)));
+    auto AppendBytes = [&](const void* Data, size_t Bytes) {
+        const auto* Ptr = static_cast<const uint8_t*>(Data);
+        WarmBytes.insert(WarmBytes.end(), Ptr, Ptr + Bytes);
+    };
+    const uint32_t Hdr[2] = {WarmMagic, WarmVersion};
+    AppendBytes(Hdr, sizeof(Hdr));
+    auto AppendRec = [&](uint32_t Tag, const void* Data, uint32_t Bytes) {
+        AppendBytes(&Tag, sizeof(Tag));
+        AppendBytes(&Bytes, sizeof(Bytes));
+        AppendBytes(Data, Bytes);
+    };
+    for (const auto& [Base, Reads] : Masks) {
+        WarmMasksRecord M{Base, Reads};
+        AppendRec(static_cast<uint32_t>(WarmTag::Masks), &M, sizeof(M));
     }
-    return true;
+    for (const auto& Wp : WarmPrograms) AppendRec(static_cast<uint32_t>(WarmTag::Program), &Wp, sizeof(Wp));
+    return WriteFileAtomic(WarmPath, WarmBytes.data(), WarmBytes.size());
 }
 
 void HarvestExistingCache(const Fs::path& TranslatedDir, AotCollector& Collector) {

@@ -70,3 +70,17 @@ func TestStepBuildingViewCancelAndRetryStates(t *testing.T) {
 		t.Errorf("expected Reset on retry to restore Cancel Build and hide Retry/Back")
 	}
 }
+
+func TestStepBuildingViewSanitizesColoredLogs(t *testing.T) {
+	test.NewApp()
+	v := NewStepBuildingView(&Wizard{})
+
+	v.AppendLog("\x1b[32m[1/2]\x1b[0m Building \x1b[1mMain.cpp\x1b[0m")
+	v.AppendLog("Progress 10%\rProgress 100%")
+	v.showNewLines()
+
+	want := "[1/2] Building Main.cpp\nProgress 100%"
+	if v.logBox.Text != want {
+		t.Errorf("logBox.Text = %q, want %q", v.logBox.Text, want)
+	}
+}

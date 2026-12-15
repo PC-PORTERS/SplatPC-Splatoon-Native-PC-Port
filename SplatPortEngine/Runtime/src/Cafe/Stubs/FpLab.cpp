@@ -38,21 +38,11 @@ static void PublishLocalPresence() {
     const uint32_t LocalPid = Online::OnlineManager::ActiveBackend().GetPrincipalId();
     char Name[16]{};
     std::snprintf(Name, sizeof(Name), "%08x", LocalPid);
-    std::string Hex;
-    for (uint8_t Byte : FpLocalMode) {
-        char Pair[3]{};
-        std::snprintf(Pair, sizeof(Pair), "%02x", Byte);
-        Hex += Pair;
-    }
-
-    const std::filesystem::path Tmp = FpFriendsDir / (std::string(Name) + ".tmp");
-    {
-        std::ofstream Out(Tmp, std::ios::trunc);
-        Out << "pid=" << Name << "\nname=" << Online::OnlineManager::ActiveBackend().GetMiiNameUtf8()
-            << "\nmode=" << Hex << "\n";
-    }
-    std::error_code Ec;
-    std::filesystem::rename(Tmp, FpFriendsDir / (std::string(Name) + ".txt"), Ec);
+    const std::string Hex = Utils::ToHex(FpLocalMode);
+    const std::string Body = "pid=" + std::string(Name) +
+                             "\nname=" + Online::OnlineManager::ActiveBackend().GetMiiNameUtf8() + "\nmode=" + Hex +
+                             "\n";
+    Utils::WriteFileAtomic(FpFriendsDir / (std::string(Name) + ".txt"), Body);
 }
 
 static std::map<uint32_t, FpFriendEntry> LoadFriends() {

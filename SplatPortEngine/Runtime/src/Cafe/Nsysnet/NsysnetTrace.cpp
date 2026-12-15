@@ -194,6 +194,8 @@ void NetNote(const char* What, const char* Detail) {
 }
 
 void InstallNetProbes(CPUState* Cpu) {
+    NsysnetDetail::InstallSocketVirtualPortHook(Cpu);
+
     const std::string ProbeEnv = Utils::GetEnv("SPLATPORT_NET_PROBE");
     const char* List = ProbeEnv.c_str();
     if (!*List || !NsysnetDetail::NetTraceFile()) return;

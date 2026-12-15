@@ -267,7 +267,6 @@ TEST_CASE("PresentFxMod executes FXAA, SMAA, FSR 1.0, and Anime4K via ModRenderB
 
     if (!Vk::IsDeviceReady() && !Vk::InitDevice(nullptr, true)) SKIP("No Vulkan ICD available");
     InitRenderer();
-
     const fs::path ModPath(SPLATPORT_PRESENT_FX_MOD_PATH);
     REQUIRE(fs::exists(ModPath));
     const fs::path TempDir = fs::temp_directory_path() / "splatport_present_fx_mod_test";
@@ -362,14 +361,15 @@ TEST_CASE("PresentFxMod executes FXAA, SMAA, FSR 1.0, and Anime4K via ModRenderB
 #ifdef _WIN32
                 _putenv_s(E.Name, E.Saved ? E.Saved->c_str() : "");
 #else
-                if (E.Saved) setenv(E.Name, E.Saved->c_str(), 1);
-                else unsetenv(E.Name);
+                if (E.Saved)
+                    setenv(E.Name, E.Saved->c_str(), 1);
+                else
+                    unsetenv(E.Name);
 #endif
             }
         }
     } EnvGuard({"SPLATPORT_AA_MODE", "RBREW_AA_MODE", "SPLATPORT_ANTIALIASING", "RBREW_ANTIALIASING",
-                "SPLATPORT_UPSCALER", "RBREW_UPSCALER", "SPLATPORT_UPSCALER_SHARPNESS",
-                "RBREW_UPSCALER_SHARPNESS"});
+                "SPLATPORT_UPSCALER", "RBREW_UPSCALER", "SPLATPORT_UPSCALER_SHARPNESS", "RBREW_UPSCALER_SHARPNESS"});
 
     auto RunCase = [&](const char* AaMode, const char* Upscaler, int Sharpness, uint32_t DstW, uint32_t DstH,
                        bool ExpectModified) {
@@ -428,5 +428,21 @@ TEST_CASE("PresentFxMod executes FXAA, SMAA, FSR 1.0, and Anime4K via ModRenderB
     fs::remove_all(TempDir, Ec);
 }
 #endif
+
+TEST_CASE("Vulkan 8K display resolution limit checks", "[renderer][vulkan][resolution]") {
+    using namespace Renderer::Backends::Gx2;
+    using namespace Renderer::Backends::Gx2::Internal;
+    namespace Vk = Renderer::Vulkan;
+
+    if (!Vk::IsDeviceReady() && !Vk::InitDevice(nullptr, true)) SKIP("No Vulkan ICD available");
+    InitRenderer();
+
+    const auto& Lim = Vk::GetCaps().Limits;
+    const bool Ok8k = SetDisplayResolution(7680u, 4320u);
+    const bool Supported8k = 7680u <= Lim.maxImageDimension2D && 4320u <= Lim.maxImageDimension2D &&
+                             7680u <= Lim.maxFramebufferWidth && 4320u <= Lim.maxFramebufferHeight;
+    REQUIRE(Ok8k == Supported8k);
+    REQUIRE_FALSE(SetDisplayResolution(Lim.maxImageDimension2D + 1u, 720u));
+}
 
 } // namespace SplatPortEngine::Tests

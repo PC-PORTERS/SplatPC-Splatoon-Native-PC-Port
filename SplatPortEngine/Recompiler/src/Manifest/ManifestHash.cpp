@@ -8,44 +8,15 @@
 
 namespace SplatPortEngine::Recompiler::Manifest::Detail {
 
-bool AllHex(std::string_view Text) {
-    if (Text.empty()) return false;
-    for (unsigned char Ch : Text) {
-        if (!std::isxdigit(Ch)) return false;
-    }
-    return true;
-}
-
-std::string StripComment(std::string_view Line) {
-    for (size_t Index = 0; Index < Line.size(); ++Index) {
-        if (Line[Index] == '#') return std::string(Line.substr(0, Index));
-        if (Line[Index] == '/' && Index + 1 < Line.size() && Line[Index + 1] == '/') {
-            return std::string(Line.substr(0, Index));
-        }
-    }
-    return std::string(Line);
-}
-
-bool ParseHexU32(std::string_view Raw, uint32_t& Out) {
-    std::string Clean = Utils::Trim(Raw);
-    if (Clean.size() > 2 && Clean[0] == '0' && (Clean[1] == 'x' || Clean[1] == 'X')) Clean = Clean.substr(2);
-    while (!Clean.empty() && (Clean.back() == 'u' || Clean.back() == 'U')) Clean.pop_back();
-    if (Clean.empty() || Clean.size() > 8 || !AllHex(Clean)) return false;
-    const auto Parsed = Utils::ParseHexU64(Clean);
-    if (!Parsed || *Parsed > UINT32_MAX) return false;
-    Out = static_cast<uint32_t>(*Parsed);
-    return true;
-}
-
 std::string NormalizeAtom(std::string_view Raw) {
     const std::string Trimmed = Utils::Trim(Raw);
     if (Trimmed.size() > 2 && Trimmed[0] == '0' && (Trimmed[1] == 'x' || Trimmed[1] == 'X')) {
         std::string Tail = Trimmed.substr(2);
         while (!Tail.empty() && (Tail.back() == 'u' || Tail.back() == 'U')) Tail.pop_back();
-        if (AllHex(Tail)) return "0x" + Utils::ToLower(Tail);
+        if (Utils::IsHex(Tail)) return "0x" + Utils::ToLower(Tail);
         return Trimmed;
     }
-    if (AllHex(Trimmed)) return Utils::ToLower(Trimmed);
+    if (Utils::IsHex(Trimmed)) return Utils::ToLower(Trimmed);
     return Trimmed;
 }
 

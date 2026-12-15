@@ -32,9 +32,9 @@ if(SPLATPORT_BUILD_MODS)
     FetchContent_Declare(
         discord-rpc
         GIT_REPOSITORY https://github.com/eden-emulator/discord-rpc.git
-        GIT_TAG master
+        GIT_TAG 2f5ef314a894023af39e7525010daad4d8fb5795
         GIT_SHALLOW TRUE
-        PATCH_COMMAND git apply "${CMAKE_CURRENT_LIST_DIR}/discord-rpc-buttons.patch"
+        PATCH_COMMAND git checkout -- include/discord_rpc.h src/serialization.cpp COMMAND git apply "${CMAKE_CURRENT_LIST_DIR}/discord-rpc-buttons.patch"
     )
     FetchContent_MakeAvailable(discord-rpc)
     set_target_properties(discord-rpc PROPERTIES POSITION_INDEPENDENT_CODE ON)

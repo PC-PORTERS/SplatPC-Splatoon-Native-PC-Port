@@ -33,6 +33,7 @@ type errorExcerpt struct {
 }
 
 func (e *errorExcerpt) offer(line string) {
+	line = SanitizeLogLine(line)
 	if len(e.lines) == 0 {
 		if errorLinePattern.MatchString(line) {
 			e.lines = []string{strings.TrimSpace(line)}

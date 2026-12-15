@@ -49,39 +49,30 @@ std::string SpirvDiskPath(const ShaderModuleKey& Key) {
 }
 
 bool LoadSpirvFromDisk(const std::string& Path, size_t SourceSize, std::vector<uint32_t>& OutSpirv) {
-    std::FILE* File = std::fopen(Path.c_str(), "rb");
-    if (!File) return false;
-    bool Ok = false;
-    if (std::fseek(File, 0, SEEK_END) == 0) {
-        const long Bytes = std::ftell(File);
-        if (Bytes >= long(sizeof(uint64_t) * 2u) && std::fseek(File, 0, SEEK_SET) == 0) {
-            uint64_t Header[2]{};
-            if (std::fread(Header, 1, sizeof(Header), File) == sizeof(Header) && Header[0] == MagicHeader &&
-                Header[1] != 0u && (Header[1] >> 32) == SourceSize) {
-                const uint32_t Words = static_cast<uint32_t>(Header[1]);
-                if (uint64_t(Bytes) == sizeof(Header) + uint64_t(Words) * 4u && Words > 0u) {
-                    OutSpirv.resize(Words);
-                    Ok = std::fread(OutSpirv.data(), 4u, Words, File) == Words && OutSpirv[0] == 0x07230203u;
-                    if (!Ok) OutSpirv.clear();
-                }
-            }
-        }
+    std::vector<uint8_t> Raw;
+    if (!Utils::ReadFileBytes(Path, Raw) || Raw.size() < sizeof(uint64_t) * 2u) return false;
+    uint64_t Header[2]{};
+    std::memcpy(Header, Raw.data(), sizeof(Header));
+    if (Header[0] != MagicHeader || Header[1] == 0u || (Header[1] >> 32) != SourceSize) return false;
+    const uint32_t Words = static_cast<uint32_t>(Header[1]);
+    if (Raw.size() != sizeof(Header) + uint64_t(Words) * 4u || Words == 0u) return false;
+    OutSpirv.resize(Words);
+    std::memcpy(OutSpirv.data(), Raw.data() + sizeof(Header), uint64_t(Words) * 4u);
+    if (OutSpirv[0] != 0x07230203u) {
+        OutSpirv.clear();
+        return false;
     }
-    std::fclose(File);
-    return Ok;
+    return true;
 }
 
 void StoreSpirvToDisk(const std::string& Path, size_t SourceSize, const std::vector<uint32_t>& Spirv) {
-    std::error_code Error;
-    const std::string TempPath = Path + ".tmp";
-    std::FILE* File = std::fopen(TempPath.c_str(), "wb");
-    if (!File) return;
     const uint64_t Header[2] = {MagicHeader, (uint64_t(SourceSize) << 32) | Spirv.size()};
-    const bool Written = std::fwrite(Header, 1, sizeof(Header), File) == sizeof(Header) &&
-                         std::fwrite(Spirv.data(), 4u, Spirv.size(), File) == Spirv.size();
-    const bool Closed = std::fclose(File) == 0;
-    if (Written && Closed) std::filesystem::rename(TempPath, Path, Error);
-    if (!Written || !Closed || Error) std::filesystem::remove(TempPath, Error);
+    std::vector<uint8_t> Bytes(sizeof(Header) + Spirv.size() * sizeof(uint32_t));
+    std::memcpy(Bytes.data(), Header, sizeof(Header));
+    if (!Spirv.empty()) {
+        std::memcpy(Bytes.data() + sizeof(Header), Spirv.data(), Spirv.size() * sizeof(uint32_t));
+    }
+    Utils::WriteFileAtomic(Path, Bytes.data(), Bytes.size());
 }
 
 bool LoadCachedSpirv(const ShaderModuleKey& Key, std::vector<uint32_t>& OutSpirv) {

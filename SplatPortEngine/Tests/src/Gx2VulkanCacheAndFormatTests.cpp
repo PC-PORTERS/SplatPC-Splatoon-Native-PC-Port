@@ -17,7 +17,7 @@
 
 namespace SplatPortEngine::Tests {
 
-namespace {
+namespace Gx2VulkanCacheAndFormatTestsDetail {
 
 void WriteBe32(std::vector<uint8_t>& Mem, uint32_t Addr, uint32_t Value) {
     Runtime::Write32(Mem.data(), Addr, Value);
@@ -54,7 +54,9 @@ void InitTexDesc(std::vector<uint8_t>& Mem, uint32_t Addr, uint32_t ImgAddr, uin
     WriteBe32(Mem, Addr + Tex::CompMap, 0x00010203u);
 }
 
-} // namespace
+} // namespace Gx2VulkanCacheAndFormatTestsDetail
+
+using namespace Gx2VulkanCacheAndFormatTestsDetail;
 
 TEST_CASE("Vulkan UBO batch caching and VBO frame-epoch caching reuse and invalidate properly",
           "[renderer][vulkan][cache]") {

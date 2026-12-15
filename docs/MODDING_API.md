@@ -29,7 +29,7 @@ Mods only need the two pure C/C++ headers in `recompiler/port/include/`:
 - `splat_mod_api.h`: ABI version (`SPLATMOD_ABI_VERSION == 1`), `SplatModInfo`, `SplatModEarlyHost`, `SplatModHost`, `SplatModUi`, big-endian guest memory helpers (`splatmod_read32`, `splatmod_write32`, etc.), and trampoline macros.
 - `splat_cpu_state.h`: `CPUState` and `HostFunc` definitions.
 
-Plugins do not link `gambit_runtime`, Vulkan, SDL2, or Dear ImGui, avoiding C++/CRT ABI mismatches across compilers.
+Plugins do not link `gambit_runtime`, Vulkan, SDL3, or Dear ImGui, avoiding C++/CRT ABI mismatches across compilers.
 
 ---
 

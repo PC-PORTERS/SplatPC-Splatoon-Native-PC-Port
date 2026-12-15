@@ -1,5 +1,6 @@
 #include "Core/Settings.hpp"
 #include "Core/Paths.hpp"
+#include "Ui/DisplaySettings.hpp"
 #include "Utils.hpp"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <string_view>
 
 namespace SplatPortEngine::Runtime::Settings::Detail {
 
@@ -15,7 +17,20 @@ const char* const ActionKeys[ActionCount] = {
     "a",  "b",    "x",    "y",     "l",       "r",       "zl",      "zr",        "plus",      "minus",     "home",
     "up", "down", "left", "right", "stick_l", "stick_r", "move_up", "move_down", "move_left", "move_right"};
 
-const char* const ResolutionNames[static_cast<int>(Resolution::Count)] = {"720p", "1080p", "1440p", "native"};
+const char* const ResolutionNames[static_cast<int>(Resolution::Count)] = {"720p", "1080p", "1440p",
+                                                                          "4k",   "8k",    "native"};
+
+static int ParseResolutionName(std::string_view Value) {
+    for (int I = 0; I < static_cast<int>(Resolution::Count); ++I) {
+        if (Value == ResolutionNames[I]) return I;
+    }
+    if (Value == "1280x720") return static_cast<int>(Resolution::P720);
+    if (Value == "1920x1080") return static_cast<int>(Resolution::P1080);
+    if (Value == "2560x1440") return static_cast<int>(Resolution::P1440);
+    if (Value == "2160p" || Value == "3840x2160" || Value == "4K") return static_cast<int>(Resolution::P4K);
+    if (Value == "4320p" || Value == "7680x4320" || Value == "8K") return static_cast<int>(Resolution::P8K);
+    return -1;
+}
 
 std::mutex& Lock() {
     static std::mutex M;
@@ -44,6 +59,7 @@ static bool IsOwnedKey(const std::string& Key) {
                                             "confirm_quit",
                                             "simple_overlay",
                                             "imgui_scale",
+                                            "anisotropic_filtering",
                                             "gyro",
                                             "gyro_sensitivity",
                                             "gyro_invert_pitch",
@@ -91,6 +107,7 @@ void WriteIni(const Values& V) {
         << "simple_overlay=" << V.SimpleOverlay << "\n"
         << "imgui_scale=" << V.ImGuiScale << "\n"
         << "confirm_quit=" << V.ConfirmQuit << "\n"
+        << "anisotropic_filtering=" << V.AnisotropicFiltering << "\n"
         << "gyro=" << V.Gyro << "\n"
         << "gyro_sensitivity=" << V.GyroSensitivity << "\n"
         << "gyro_invert_pitch=" << V.GyroInvertPitch << "\n"
@@ -109,6 +126,139 @@ void WriteIni(const Values& V) {
     Out << Foreign;
 }
 
+static bool ApplyDisplayIniKey(Values& V, const std::string& Key, const std::string& Val, int Num, bool& LegacyFps120,
+                               bool& SawFrameRate) {
+    if (Key == "resolution") {
+        if (const int Parsed = ParseResolutionName(Val); Parsed >= 0) V.ResolutionIndex = Parsed;
+        return true;
+    }
+    if (Key == "imgui_scale") {
+        const float Parsed = std::strtof(Val.c_str(), nullptr);
+        if (std::isfinite(Parsed) && Parsed > 0.0f) V.ImGuiScale = std::clamp(Parsed, 0.5f, 3.0f);
+        return true;
+    }
+    if (Key == "fps120") {
+        LegacyFps120 = Num != 0;
+        return true;
+    }
+    if (Key == "frame_rate") {
+        V.FrameRate = Num;
+        SawFrameRate = true;
+        return true;
+    }
+    if (Key == "gsync") {
+        V.Gsync = Num != 0;
+        return true;
+    }
+    if (Key == "fullscreen") {
+        V.Fullscreen = Num != 0;
+        return true;
+    }
+    if (Key == "borderless") {
+        V.Borderless = Num != 0;
+        return true;
+    }
+    if (Key == "fps_overlay") {
+        V.FpsOverlay = Num != 0;
+        return true;
+    }
+    if (Key == "simple_overlay") {
+        V.SimpleOverlay = Num != 0;
+        return true;
+    }
+    if (Key == "anisotropic_filtering") {
+        V.AnisotropicFiltering = Num;
+        return true;
+    }
+    return false;
+}
+
+static bool ApplyControlIniKey(Values& V, const std::string& Key, int Num, int& BindingsVersion) {
+    if (Key == "rumble") {
+        V.Rumble = Num != 0;
+        return true;
+    }
+    if (Key == "confirm_quit") {
+        V.ConfirmQuit = Num != 0;
+        return true;
+    }
+    if (Key == "gyro") {
+        V.Gyro = Num != 0;
+        return true;
+    }
+    if (Key == "gyro_sensitivity") {
+        V.GyroSensitivity = Num;
+        return true;
+    }
+    if (Key == "gyro_invert_pitch") {
+        V.GyroInvertPitch = Num != 0;
+        return true;
+    }
+    if (Key == "mouse_sensitivity") {
+        V.MouseSensitivity = Num;
+        return true;
+    }
+    if (Key == "mouse_direct") {
+        V.MouseDirect = Num != 0;
+        return true;
+    }
+    if (Key == "disable_auto_pitch") {
+        V.DisableAutoPitch = Num != 0;
+        return true;
+    }
+    if (Key == "volume") {
+        V.Volume = Num;
+        return true;
+    }
+    if (Key == "camera_fov") {
+        V.CameraFov = Num;
+        return true;
+    }
+    if (Key == "camera_distance") {
+        V.CameraDistance = Num;
+        return true;
+    }
+    if (Key == "camera_height") {
+        V.CameraHeight = Num;
+        return true;
+    }
+    if (Key == "bindings") {
+        BindingsVersion = Num;
+        return true;
+    }
+    return false;
+}
+
+static void ApplyBindingIniKey(Values& V, const std::string& Key, int Num) {
+    for (int I = 0; I < ActionCount; ++I) {
+        if (Key == std::string("key_") + ActionKeys[I]) V.Keys[I] = Num;
+        if (Key == std::string("pad_") + ActionKeys[I]) V.Pad[I] = Num;
+    }
+}
+
+static void ApplyGraphicsEnvOverrides(Values& V) {
+    if (const std::string ResEnv = Utils::GetEnv({"SPLATPORT_RENDER_RESOLUTION", "RBREW_RENDER_RESOLUTION"});
+        !ResEnv.empty()) {
+        if (const int Parsed = ParseResolutionName(ResEnv); Parsed >= 0) V.ResolutionIndex = Parsed;
+    }
+    if (const std::string AfEnv = Utils::GetEnv({"SPLATPORT_ANISOTROPIC_FILTERING", "RBREW_ANISOTROPIC_FILTERING"});
+        !AfEnv.empty()) {
+        V.AnisotropicFiltering = std::atoi(AfEnv.c_str());
+    }
+}
+
+static void ApplyGeneralEnvOverrides(Values& V) {
+    if (const std::string FrameRate = Utils::GetEnv("SPLATPORT_FRAME_RATE"); !FrameRate.empty())
+        V.FrameRate = std::atoi(FrameRate.c_str());
+    if (const std::string FpsOverlay = Utils::GetEnv("SPLATPORT_FPS_OVERLAY"); !FpsOverlay.empty())
+        V.FpsOverlay = FpsOverlay[0] != '0';
+    if (const std::string SimpleOverlay = Utils::GetEnv("SPLATPORT_SIMPLE_OVERLAY"); !SimpleOverlay.empty())
+        V.SimpleOverlay = SimpleOverlay[0] != '0';
+    if (const std::string Gyro = Utils::GetEnv("SPLATPORT_GYRO"); !Gyro.empty()) V.Gyro = Gyro[0] != '0';
+    V.DisableAutoPitch =
+        Utils::GetEnvFlag({"SPLATPORT_DISABLE_AUTO_PITCH", "RBREW_DISABLE_AUTO_PITCH"}, V.DisableAutoPitch);
+}
+
 void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
     bool LegacyFps120 = false;
     std::ifstream In(ResolveSettingsPath());
@@ -118,73 +268,15 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
         if (Line.empty() || Line[0] == '#' || Eq == std::string::npos) continue;
         const std::string Key = Line.substr(0, Eq), Val = Line.substr(Eq + 1);
         const int Num = std::atoi(Val.c_str());
-        if (Key == "resolution") {
-            for (int I = 0; I < static_cast<int>(Resolution::Count); ++I)
-                if (Val == ResolutionNames[I]) V.ResolutionIndex = I;
-        } else if (Key == "fps120")
-            LegacyFps120 = Num != 0;
-        else if (Key == "frame_rate") {
-            V.FrameRate = Num;
-            SawFrameRate = true;
-        } else if (Key == "gsync")
-            V.Gsync = Num != 0;
-        else if (Key == "fullscreen")
-            V.Fullscreen = Num != 0;
-        else if (Key == "borderless")
-            V.Borderless = Num != 0;
-        else if (Key == "rumble")
-            V.Rumble = Num != 0;
-        else if (Key == "fps_overlay")
-            V.FpsOverlay = Num != 0;
-        else if (Key == "simple_overlay")
-            V.SimpleOverlay = Num != 0;
-        else if (Key == "imgui_scale") {
-            const float Parsed = std::strtof(Val.c_str(), nullptr);
-            if (std::isfinite(Parsed) && Parsed > 0.0f) V.ImGuiScale = std::clamp(Parsed, 0.5f, 3.0f);
-        } else if (Key == "confirm_quit")
-            V.ConfirmQuit = Num != 0;
-        else if (Key == "gyro")
-            V.Gyro = Num != 0;
-        else if (Key == "gyro_sensitivity")
-            V.GyroSensitivity = Num;
-        else if (Key == "gyro_invert_pitch")
-            V.GyroInvertPitch = Num != 0;
-        else if (Key == "mouse_sensitivity")
-            V.MouseSensitivity = Num;
-        else if (Key == "mouse_direct")
-            V.MouseDirect = Num != 0;
-        else if (Key == "disable_auto_pitch")
-            V.DisableAutoPitch = Num != 0;
-        else if (Key == "volume")
-            V.Volume = Num;
-        else if (Key == "camera_fov")
-            V.CameraFov = Num;
-        else if (Key == "camera_distance")
-            V.CameraDistance = Num;
-        else if (Key == "camera_height")
-            V.CameraHeight = Num;
-        else if (Key == "bindings")
-            BindingsVersion = Num;
-        else {
-            for (int I = 0; I < ActionCount; ++I) {
-                if (Key == std::string("key_") + ActionKeys[I]) V.Keys[I] = Num;
-                if (Key == std::string("pad_") + ActionKeys[I]) V.Pad[I] = Num;
-            }
+        if (!ApplyDisplayIniKey(V, Key, Val, Num, LegacyFps120, SawFrameRate) &&
+            !ApplyControlIniKey(V, Key, Num, BindingsVersion)) {
+            ApplyBindingIniKey(V, Key, Num);
         }
     }
     if (!SawFrameRate && LegacyFps120) V.FrameRate = 120;
-    if (const std::string FrameRate = Utils::GetEnv("SPLATPORT_FRAME_RATE"); !FrameRate.empty())
-        V.FrameRate = std::atoi(FrameRate.c_str());
-    if (const std::string FpsOverlay = Utils::GetEnv("SPLATPORT_FPS_OVERLAY"); !FpsOverlay.empty())
-        V.FpsOverlay = FpsOverlay[0] != '0';
-    if (const std::string SimpleOverlay = Utils::GetEnv("SPLATPORT_SIMPLE_OVERLAY"); !SimpleOverlay.empty())
-        V.SimpleOverlay = SimpleOverlay[0] != '0';
-    if (const std::string Gyro = Utils::GetEnv("SPLATPORT_GYRO"); !Gyro.empty()) V.Gyro = Gyro[0] != '0';
-    if (const std::string AutoPitchEnv = Utils::GetEnv({"SPLATPORT_DISABLE_AUTO_PITCH", "RBREW_DISABLE_AUTO_PITCH"});
-        !AutoPitchEnv.empty()) {
-        const std::string Lower = Utils::ToLower(AutoPitchEnv);
-        V.DisableAutoPitch = (Lower == "1" || Lower == "true" || Lower == "on" || Lower == "yes");
-    }
+
+    ApplyGraphicsEnvOverrides(V);
+    ApplyGeneralEnvOverrides(V);
 }
 
 } // namespace SplatPortEngine::Runtime::Settings::Detail

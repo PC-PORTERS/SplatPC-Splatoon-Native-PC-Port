@@ -122,12 +122,6 @@ void RecordPerfFunction(unsigned Table, const void* Fn, uint64_t Ns) {
     }
 }
 
-uint64_t PerfNowNs() {
-    return static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
-            .count());
-}
-
 void SetPerfDetailCallback(void (*Callback)(FILE* File, unsigned Frames)) {
     Detail::PerfDetailCallback = Callback;
 }

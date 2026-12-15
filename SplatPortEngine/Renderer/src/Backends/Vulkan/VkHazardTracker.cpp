@@ -5,7 +5,7 @@
 
 namespace SplatPortEngine::Renderer::Vulkan {
 
-namespace {
+namespace VkHazardTrackerDetail {
 
 void ErasePendingWriteImage(Detail::SyncState& S, Image& Img) {
     if (!Img.InPendingWriteList) return;
@@ -46,7 +46,9 @@ void EmitMemoryBarrier(VkPipelineStageFlags2 SrcStage, VkAccessFlags2 SrcAccess,
     ++S.Barriers;
 }
 
-} // namespace
+} // namespace VkHazardTrackerDetail
+
+using namespace VkHazardTrackerDetail;
 
 void NotePrologueWrite() {
     Detail::GetSyncState().PrologueDirty = true;

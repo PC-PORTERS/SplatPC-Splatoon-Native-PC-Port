@@ -17,13 +17,13 @@ const wingetFlags = "-e --accept-source-agreements --accept-package-agreements"
 
 // linuxPackages names the package that provides each check, per package manager.
 var linuxPackages = map[string]map[string]string{
-	"debian": {"cmake": "cmake", "python3": "python3", "compiler": "g++", "vulkan": "libvulkan-dev",
+	"debian": {"cmake": "cmake", "git": "git", "python3": "python3", "compiler": "g++", "vulkan": "libvulkan-dev",
 		"zlib": "zlib1g-dev", "libcurl": "libcurl4-openssl-dev"},
-	"fedora": {"cmake": "cmake", "python3": "python3", "compiler": "gcc-c++", "vulkan": "vulkan-headers",
+	"fedora": {"cmake": "cmake", "git": "git", "python3": "python3", "compiler": "gcc-c++", "vulkan": "vulkan-headers",
 		"zlib": "zlib-devel", "libcurl": "libcurl-devel"},
-	"arch": {"cmake": "cmake", "python3": "python", "compiler": "gcc", "vulkan": "vulkan-headers",
+	"arch": {"cmake": "cmake", "git": "git", "python3": "python", "compiler": "gcc", "vulkan": "vulkan-headers",
 		"zlib": "zlib", "libcurl": "curl"},
-	"opensuse": {"cmake": "cmake", "python3": "python3", "compiler": "gcc-c++", "vulkan": "vulkan-headers",
+	"opensuse": {"cmake": "cmake", "git": "git", "python3": "python3", "compiler": "gcc-c++", "vulkan": "vulkan-headers",
 		"zlib": "zlib-devel", "libcurl": "libcurl-devel"},
 }
 
@@ -78,6 +78,8 @@ func windowsInstallSteps(missing []string, partialVS *VisualStudio) []InstallSte
 		switch id {
 		case "cmake":
 			steps = append(steps, InstallStep{"CMake", "winget install --id Kitware.CMake " + wingetFlags})
+		case "git":
+			steps = append(steps, InstallStep{"Git", "winget install --id Git.Git " + wingetFlags})
 		case "python3":
 			// PrependPath puts python.exe on PATH; the py launcher comes either way.
 			steps = append(steps, InstallStep{"Python 3.13",
@@ -99,7 +101,7 @@ func windowsInstallSteps(missing []string, partialVS *VisualStudio) []InstallSte
 }
 
 // manualInstallHint is shown when no install command is known for this system.
-const manualInstallHint = "Install with your package manager: cmake, a C++ compiler (g++ or clang++), python3 (3.12 or newer), " +
+const manualInstallHint = "Install with your package manager: cmake, git, a C++ compiler (g++ or clang++), python3 (3.12 or newer), " +
 	"and the Vulkan headers, zlib and libcurl development packages"
 
 func installScript(steps []InstallStep, missing []string) string {

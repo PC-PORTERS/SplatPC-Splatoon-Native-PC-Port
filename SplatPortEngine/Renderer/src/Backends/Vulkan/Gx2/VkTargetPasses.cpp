@@ -8,6 +8,7 @@
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkTextureViewFormat.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
+#include "Utils/Math.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkHazardTracker.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
@@ -43,12 +44,6 @@ static void UnormBitWidths(VkFormat Format, uint32_t Bits[4]) {
     }
 }
 
-static float QuantizeUnorm(float Value, uint32_t Bits) {
-    if (!Bits || !(Value == Value)) return Value;
-    const double MaxVal = double((1ull << Bits) - 1u);
-    return float(std::floor(std::clamp(double(Value), 0.0, 1.0) * MaxVal + 0.5) / MaxVal);
-}
-
 namespace Internal {
 VkClearColorValue MakeTargetClearColor(const ColorTarget& Target, const std::array<float, 4>& Color) {
     VkClearColorValue Val{};
@@ -62,7 +57,7 @@ VkClearColorValue MakeTargetClearColor(const ColorTarget& Target, const std::arr
     } else {
         uint32_t Bits[4]{};
         UnormBitWidths(Target.Fmt.Attachment, Bits);
-        for (unsigned C = 0; C < 4u; ++C) Val.float32[C] = QuantizeUnorm(Color[C], Bits[C]);
+        for (unsigned C = 0; C < 4u; ++C) Val.float32[C] = Utils::QuantizeUnorm(Color[C], Bits[C]);
     }
     return Val;
 }

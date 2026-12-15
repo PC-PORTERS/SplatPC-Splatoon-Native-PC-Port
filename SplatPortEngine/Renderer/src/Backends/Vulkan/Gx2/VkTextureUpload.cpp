@@ -33,16 +33,7 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
         (S.BoundTextures[Slot].Address == TexAddr &&
          std::memcmp(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28) == 0);
     if (auto* Entry = SameBoundDesc ? S.TextureEntries[Slot] : nullptr;
-        Entry && Entry->Img.Handle && Entry->Tex.CompleteStorage && !Internal::IsTextureVerifyDirty(S, *Entry, Data) &&
-        Entry->HashValid && Entry->NoDepthAlias && Entry->NoColorAlias &&
-        Entry->DepthRevision == S.EffectiveDepthRevision() && Entry->ColorRevision == S.EffectiveColorRevision() &&
-        !Internal::OverlapsPendingStreamout(Entry->ImageAddr, Entry->ImageSize)) {
-        bool MetaValid = false;
-        Internal::SyncSlotTexRegs(S, Slot, Data, *Entry, MetaValid);
-        const uint32_t Word4 = MetaValid ? Entry->CachedWord4 : Internal::ComputeTexWord4(Data);
-        Internal::PopulateTexEntryMeta(S, Slot, Data, Word4, *Entry, MetaValid);
-        Entry->Tex.Swizzle = Word4;
-        Internal::BindUnit(Slot, &Entry->Tex);
+        Entry && Internal::TryBindCachedTexEntry(S, Slot, Data, *Entry, std::nullopt)) {
         return;
     }
     S.BoundAliasMemoEntries[Slot] = {};
@@ -57,14 +48,7 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
     Internal::SyncSlotTexRegs(S, Slot, Data, Entry, MetaValid);
     const uint32_t Word4 = MetaValid ? Entry.CachedWord4 : Internal::ComputeTexWord4(Data);
     Internal::PopulateTexEntryMeta(S, Slot, Data, Word4, Entry, MetaValid);
-    if (Entry.Img.Handle && Entry.Tex.CompleteStorage && !Internal::IsTextureVerifyDirty(S, Entry, Data) &&
-        Entry.HashValid && Entry.NoDepthAlias && Entry.NoColorAlias &&
-        Entry.DepthRevision == S.EffectiveDepthRevision() && Entry.ColorRevision == S.EffectiveColorRevision() &&
-        !Internal::OverlapsPendingStreamout(Entry.ImageAddr, Entry.ImageSize)) {
-        Entry.Tex.Swizzle = Word4;
-        Internal::BindUnit(Slot, &Entry.Tex);
-        return;
-    }
+    if (Internal::TryBindCachedTexEntry(S, Slot, Data, Entry, Word4)) return;
     if (Internal::HasPendingStreamouts()) {
         Internal::FlushStreamoutsIfOverlaps(Mem, Internal::ReadDescriptorWord(Data, SurfaceOffset::Image),
                                             Internal::ReadDescriptorWord(Data, SurfaceOffset::ImageSize));
