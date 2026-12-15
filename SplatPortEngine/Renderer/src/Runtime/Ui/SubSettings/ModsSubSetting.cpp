@@ -93,6 +93,11 @@ SubSettingAction ModsSubSetting::Draw(const SubSettingContext& Context) {
     }
 
     const auto& Host = GetHostCallbacks();
+    if (Host.ConsumeModError) {
+        std::string AsyncErr;
+        Host.ConsumeModError(AsyncErr, Host.User);
+        if (!AsyncErr.empty()) ModToggleError = std::move(AsyncErr);
+    }
     std::vector<HostModEntry> LoadedMods;
     if (Host.ListMods) Host.ListMods(LoadedMods, Host.User);
 

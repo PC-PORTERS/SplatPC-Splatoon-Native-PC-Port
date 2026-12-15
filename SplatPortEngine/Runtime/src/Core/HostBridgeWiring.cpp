@@ -118,6 +118,9 @@ static bool SetModEnabledCb(const char* ModId, bool Enabled, std::string* OutErr
 static bool DeleteModCb(const char* ModId, std::string* OutError, void*) {
     return ModId && Mods::DeleteMod(ModId, OutError);
 }
+static void ConsumeModErrorCb(std::string& OutError, void*) {
+    OutError = Mods::ConsumeLastModError();
+}
 static size_t RescanModsCb(void*) {
     return Mods::RescanMods();
 }
@@ -187,6 +190,7 @@ void InstallRendererHostBridge() {
     Cb.ListMods = &Detail::ListModsCb;
     Cb.SetModEnabled = &Detail::SetModEnabledCb;
     Cb.DeleteMod = &Detail::DeleteModCb;
+    Cb.ConsumeModError = &Detail::ConsumeModErrorCb;
     Cb.RescanMods = &Detail::RescanModsCb;
     Cb.IsDualViewActive = &Detail::IsDualViewActive;
     Cb.CurrentScreenMode = &Detail::CurrentScreenModeCb;

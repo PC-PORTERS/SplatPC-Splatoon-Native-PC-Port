@@ -406,12 +406,13 @@ static bool EnsureUpscaleImages(const PassContext& C) {
 }
 
 static bool ApplyFsr(const PassContext& C, ImageRef& Cur) {
-    if (!EnsureUpscaleImages(C)) return false;
     if (Cur.Width == C.DstW && Cur.Height == C.DstH) {
+        if (!EnsurePooledImage(Fx.UpA, C.DstW, C.DstH)) return false;
         if (!RunPass(C, kPipeFsrRcas, Cur, {}, Fx.UpA)) return false;
         Cur = RefOf(Fx.UpA);
         return true;
     }
+    if (!EnsureUpscaleImages(C)) return false;
     if (!RunPass(C, kPipeFsrEasu, Cur, {}, Fx.UpA)) return false;
     if (!RunPass(C, kPipeFsrRcas, RefOf(Fx.UpA), {}, Fx.UpB)) return false;
     Cur = RefOf(Fx.UpB);
@@ -476,6 +477,17 @@ void OnVulkanInit(const SplatModVulkanContext* Ctx, void*) {
     Detail::Fx.GetRecordingSerial = Ctx->get_recording_serial;
     Detail::Fx.GetCompletedSerial = Ctx->get_completed_serial;
     volkLoadInstance(Detail::Fx.Instance);
+    uint32_t FamilyCount = 0u;
+    vkGetPhysicalDeviceQueueFamilyProperties(Detail::Fx.PhysicalDevice, &FamilyCount, nullptr);
+    std::vector<VkQueueFamilyProperties> Families(FamilyCount);
+    if (FamilyCount > 0u) {
+        vkGetPhysicalDeviceQueueFamilyProperties(Detail::Fx.PhysicalDevice, &FamilyCount, Families.data());
+    }
+    if (Ctx->queue_family >= FamilyCount || (Families[Ctx->queue_family].queueFlags & VK_QUEUE_COMPUTE_BIT) == 0u) {
+        Detail::LogMsg(SPLATMOD_LOG_WARN, "Vulkan queue family lacks compute support; disabling PresentFxMod");
+        OnVulkanShutdown(nullptr);
+        return;
+    }
     volkLoadDevice(Detail::Fx.Device);
     Detail::Fx.Ready = true;
     Detail::Fx.Failed = false;

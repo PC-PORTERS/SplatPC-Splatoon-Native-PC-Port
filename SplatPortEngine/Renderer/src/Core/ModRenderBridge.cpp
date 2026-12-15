@@ -79,7 +79,8 @@ void ModRenderBridge::InvokeInOwnerScope(const char* Owner, void (*Body)(void*),
 }
 
 SplatModHookHandle ModRenderBridge::RegisterCallbacks(const SplatModRenderCallbacks& Callbacks, void* User,
-                                                      const std::string& Owner) {
+                                                      const std::string& Owner,
+                                                      std::function<void(SplatModHookHandle)> OnRegistered) {
     SplatModHookHandle Handle = 0;
     bool CallInit = false;
     SplatModVulkanContext Ctx{};
@@ -93,6 +94,7 @@ SplatModHookHandle ModRenderBridge::RegisterCallbacks(const SplatModRenderCallba
             Ctx = Detail::LastContext;
         }
     }
+    if (OnRegistered) OnRegistered(Handle);
     if (CallInit) Detail::RunInOwnerScope(Owner, [&]() { Callbacks.on_init(&Ctx, User); });
     return Handle;
 }

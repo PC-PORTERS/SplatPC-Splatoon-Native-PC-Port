@@ -221,12 +221,13 @@ SplatModHookHandle ApiSetRenderHook(const SplatModRenderCallbacks* Callbacks, vo
         return 0;
     }
     EnsureOwnerScopeInvokerRegistered();
-    const SplatModHookHandle H = Renderer::ModRenderBridge::RegisterCallbacks(*Callbacks, User, ActiveModId());
-    if (H != 0) {
-        std::lock_guard Lock(ExtMutex());
-        RenderHooks().emplace_back(H, ActiveModId());
-    }
-    return H;
+    const std::string Owner = ActiveModId();
+    return Renderer::ModRenderBridge::RegisterCallbacks(*Callbacks, User, Owner, [&](SplatModHookHandle Handle) {
+        if (Handle != 0) {
+            std::lock_guard Lock(ExtMutex());
+            RenderHooks().emplace_back(Handle, Owner);
+        }
+    });
 }
 
 } // namespace ModDetail

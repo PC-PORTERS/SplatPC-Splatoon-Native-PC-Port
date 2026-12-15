@@ -33,6 +33,7 @@ struct HostCallbacks {
     void (*ListMods)(std::vector<HostModEntry>& OutMods, void* User){nullptr};
     bool (*SetModEnabled)(const char* ModId, bool Enabled, std::string* OutError, void* User){nullptr};
     bool (*DeleteMod)(const char* ModId, std::string* OutError, void* User){nullptr};
+    void (*ConsumeModError)(std::string& OutError, void* User){nullptr};
     size_t (*RescanMods)(void* User){nullptr};
 
     bool (*IsDualViewActive)(void* User){nullptr};

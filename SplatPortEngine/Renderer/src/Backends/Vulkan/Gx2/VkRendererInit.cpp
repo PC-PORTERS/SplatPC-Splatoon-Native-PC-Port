@@ -222,7 +222,7 @@ static void ConfigureResolutionAndBridge(const Ui::DisplayConfig& Cfg) {
     VkCtx.free_spirv = &ModFreeSpirv;
     VkCtx.get_recording_serial = &::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial;
     VkCtx.get_completed_serial = &::SplatPortEngine::Renderer::Vulkan::GetCompletedSerial;
-    ModRenderBridge::SetDeferCleanupHook(&::SplatPortEngine::Renderer::Vulkan::DeferCleanup);
+    ModRenderBridge::SetDeferCleanupHook(&::SplatPortEngine::Renderer::Vulkan::QueueDeferredCleanup);
     ModRenderBridge::NotifyInit(VkCtx);
     Utils::TraceLog(Utils::LogLevel::Info, "gx2_render", "Vulkan backend initialized (%s, %ux%u)\n",
                     ::SplatPortEngine::Renderer::Vulkan::GetCaps().DeviceName.c_str(), S.DisplayExtent.width,
@@ -270,6 +270,7 @@ void InitRenderer() {
 void ShutdownRenderer() {
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return;
     Internal::EndRendering();
+    ::SplatPortEngine::Renderer::Vulkan::FlushQueuedDeferredCleanups();
     ::SplatPortEngine::Renderer::Vulkan::FinishCommands();
     ModRenderBridge::NotifyShutdown();
     ModRenderBridge::SetDeferCleanupHook(nullptr);

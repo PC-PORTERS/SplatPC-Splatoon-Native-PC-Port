@@ -17,11 +17,12 @@ struct ModState {
     std::atomic<int> AaMode{static_cast<int>(AntiAliasingMode::Fxaa)};
     std::atomic<int> Upscaler{static_cast<int>(UpscalerMode::Off)};
     std::atomic<int> Sharpness{70};
+    std::atomic<bool> SaveFailed{false};
 };
 
 ModState& GetModState();
 void LoadConfig();
-void SaveConfig();
+bool SaveConfig();
 int ParseAaMode(const std::string& Value);
 int ParseUpscalerMode(const std::string& Value);
 

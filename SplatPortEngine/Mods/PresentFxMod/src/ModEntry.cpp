@@ -52,7 +52,10 @@ static int DrawMenuTab(const SplatModUi* Ui, void*) {
     }
     Ui->end_disabled(Ui->user);
 
-    if (Dirty) SaveConfig();
+    if (Dirty) State.SaveFailed.store(!SaveConfig(), std::memory_order_relaxed);
+    if (State.SaveFailed.load(std::memory_order_relaxed) && Ui->text_colored) {
+        Ui->text_colored(Ui->user, 1.0f, 0.45f, 0.45f, 1.0f, "Failed to save Present FX settings.");
+    }
     return SPLATMOD_MENU_STAY;
 }
 

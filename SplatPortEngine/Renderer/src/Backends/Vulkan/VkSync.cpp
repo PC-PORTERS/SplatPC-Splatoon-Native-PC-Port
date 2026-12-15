@@ -153,6 +153,34 @@ void DeferCleanup(std::function<void()> Fn) {
     S.Deferred.push_back({S.NextSerial, std::move(Fn)});
 }
 
+namespace Detail {
+static std::mutex& QueuedDeferMutex() {
+    static std::mutex M;
+    return M;
+}
+static std::vector<std::function<void()>>& QueuedDefers() {
+    static std::vector<std::function<void()>> V;
+    return V;
+}
+} // namespace Detail
+
+void QueueDeferredCleanup(std::function<void()> Fn) {
+    if (!Fn) return;
+    std::lock_guard Lock(Detail::QueuedDeferMutex());
+    Detail::QueuedDefers().push_back(std::move(Fn));
+}
+
+void FlushQueuedDeferredCleanups() {
+    std::vector<std::function<void()>> Pending;
+    {
+        std::lock_guard Lock(Detail::QueuedDeferMutex());
+        if (Detail::QueuedDefers().empty()) return;
+        Pending = std::move(Detail::QueuedDefers());
+        Detail::QueuedDefers().clear();
+    }
+    for (auto& Fn : Pending) DeferCleanup(std::move(Fn));
+}
+
 void RetainUntilCurrentSubmission(uint64_t SinceSerial) {
     auto& S = Detail::GetSyncState();
     Detail::RetainUploadChunksSince(SinceSerial);

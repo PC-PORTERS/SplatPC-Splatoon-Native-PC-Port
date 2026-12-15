@@ -14,7 +14,8 @@ public:
     using OwnerScopeInvoker = void (*)(const char* Owner, void (*Body)(void*), void* BodyCtx);
 
     static SplatModHookHandle RegisterCallbacks(const SplatModRenderCallbacks& Callbacks, void* User,
-                                                const std::string& Owner = {});
+                                                const std::string& Owner = {},
+                                                std::function<void(SplatModHookHandle)> OnRegistered = {});
     static bool UnregisterCallbacks(SplatModHookHandle Handle);
     static void Clear();
 

@@ -59,6 +59,7 @@ void CloseLib(void* Lib) {
 
 bool TryLoadModLocked(const std::filesystem::path& FilePath, LoadedMod*& OutMod) {
     OutMod = nullptr;
+    if (IsModDeletionPendingLocked({}, FilePath)) return false;
     void* Lib = OpenLib(FilePath);
     if (!Lib) {
         Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Failed to load mod '%s'", FilePath.string().c_str());
@@ -74,6 +75,10 @@ bool TryLoadModLocked(const std::filesystem::path& FilePath, LoadedMod*& OutMod)
     }
     const SplatModInfo* Info = InfoFn();
     if (!Info || Info->abi_version != SPLATMOD_ABI_VERSION || !Info->id || !*Info->id || !Info->name || !*Info->name) {
+        CloseLib(Lib);
+        return false;
+    }
+    if (IsModDeletionPendingLocked(Info->id, FilePath)) {
         CloseLib(Lib);
         return false;
     }

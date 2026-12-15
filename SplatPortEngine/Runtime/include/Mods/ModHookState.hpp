@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -64,6 +65,7 @@ void ResetAllGuestHooksLocked();
 void ResetAllNativeHooksLocked();
 void RemoveGuestHooksByOwnerLocked(const std::string& ModId);
 void RemoveNativeHooksByOwnerLocked(const std::string& ModId);
+bool IsModDeletionPendingLocked(const std::string& ModId, const std::filesystem::path& FilePath);
 void ResetAllExtensions();
 bool ResetExtensionsByOwner(const std::string& ModId);
 

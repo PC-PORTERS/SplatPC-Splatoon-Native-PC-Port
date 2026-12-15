@@ -451,7 +451,8 @@ TEST_CASE("PresentFxMod executes FXAA, SMAA, FSR 1.0, and Anime4K via ModRenderB
 
     TestDetail::ScopedEnvReset EnvGuard({"SPLATPORT_AA_MODE", "RBREW_AA_MODE", "SPLATPORT_ANTIALIASING",
                                          "RBREW_ANTIALIASING", "SPLATPORT_UPSCALER", "RBREW_UPSCALER",
-                                         "SPLATPORT_UPSCALER_SHARPNESS", "RBREW_UPSCALER_SHARPNESS"});
+                                         "SPLATPORT_UPSCALER_SHARPNESS", "RBREW_UPSCALER_SHARPNESS",
+                                         "SPLATPORT_PRESENT_FX_SHADERS_DIR"});
 
     auto Run = [&](const char* AaMode, const char* Upscaler, int Sharpness, uint32_t DstW, uint32_t DstH,
                    bool ExpectModified) {

@@ -105,9 +105,9 @@ void LoadConfig() {
     State.Sharpness.store(Sharp, std::memory_order_relaxed);
 }
 
-void SaveConfig() {
+bool SaveConfig() {
     const std::filesystem::path Path = ResolveConfigPath();
-    if (Path.empty()) return;
+    if (Path.empty()) return false;
     const ModState& State = GetModState();
     static constexpr const char* AaNames[3] = {"off", "fxaa", "smaa"};
     static constexpr const char* UpNames[3] = {"off", "fsr", "anime4k"};
@@ -120,7 +120,7 @@ void SaveConfig() {
     Out << "upscaler_sharpness=" << Sharp << '\n';
     std::error_code Ec;
     if (!Path.parent_path().empty()) std::filesystem::create_directories(Path.parent_path(), Ec);
-    Utils::WriteTextFile(Path.string(), Out.str());
+    return Utils::WriteTextFile(Path.string(), Out.str());
 }
 
 } // namespace SplatPortEngine::Mods::PresentFx

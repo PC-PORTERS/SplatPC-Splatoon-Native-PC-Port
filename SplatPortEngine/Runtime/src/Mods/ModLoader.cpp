@@ -46,6 +46,31 @@ static std::unordered_set<std::string>& PendingTeardowns() {
     static std::unordered_set<std::string> S;
     return S;
 }
+struct PendingDeletion {
+    std::string Id;
+    std::string Path;
+};
+static std::vector<PendingDeletion>& PendingDeletions() {
+    static std::vector<PendingDeletion> V;
+    return V;
+}
+static std::string& LastAsyncModError() {
+    static std::string Err;
+    return Err;
+}
+bool IsModDeletionPendingLocked(const std::string& ModId, const std::filesystem::path& FilePath) {
+    for (const auto& P : PendingDeletions()) {
+        if (!ModId.empty() && P.Id == ModId) return true;
+        if (!FilePath.empty()) {
+            std::error_code Ec;
+            if (P.Path == FilePath.string() ||
+                (!P.Path.empty() && std::filesystem::equivalent(std::filesystem::path(P.Path), FilePath, Ec))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 static void EnsureModsDirInitializedLocked() {
     if (ModsDirCache().empty()) ModsDirCache() = ResolveModsDirectory().string();
@@ -110,8 +135,13 @@ static bool RemoveModFile(const std::string& ModId, const std::string& ModPath, 
 }
 
 static bool ExtractModForDeletion(const std::string& ModId, bool& OutWasInit, SplatModShutdownFn& OutShutdown,
-                                  void*& OutLibHandle, std::string& OutModPath) {
+                                  void*& OutLibHandle, std::string& OutModPath, bool& OutBusy) {
+    OutBusy = false;
     std::lock_guard Lock(ModMutex());
+    if (PendingTeardowns().contains(ModId) || IsModDeletionPendingLocked(ModId, {})) {
+        OutBusy = true;
+        return false;
+    }
     for (size_t I = 0; I < LoadedMods().size(); ++I) {
         if (LoadedMods()[I].Id == ModId) {
             OutWasInit = LoadedMods()[I].Initialized;
@@ -125,6 +155,24 @@ static bool ExtractModForDeletion(const std::string& ModId, bool& OutWasInit, Sp
         }
     }
     return false;
+}
+
+static void FinishDeferredDelete(SplatModShutdownFn ShutdownFn, void* LibHandle, const std::string& ModId,
+                                 const std::string& ModPath) {
+    if (ShutdownFn) {
+        ActiveModScope Scope(ModId);
+        ShutdownFn();
+    }
+    CloseLib(LibHandle);
+    std::string RmErr;
+    const bool Removed = RemoveModFile(ModId, ModPath, &RmErr);
+    std::lock_guard Lock(ModMutex());
+    std::erase_if(PendingDeletions(), [&](const PendingDeletion& P) { return P.Id == ModId && P.Path == ModPath; });
+    if (!Removed) {
+        LastAsyncModError() = ModId + ": " + (RmErr.empty() ? "Failed to delete mod file" : RmErr);
+        DisabledModIds().insert(ModId);
+        SaveDisabledModsLocked();
+    }
 }
 
 static void HostLog(SplatModLogLevel Level, const char* Tag, const char* Fmt, ...) {
@@ -515,32 +563,44 @@ bool SetModEnabled(const std::string& ModId, bool Enabled, std::string* OutError
     return true;
 }
 
+std::string ConsumeLastModError() {
+    std::lock_guard Lock(ModDetail::ModMutex());
+    std::string Out = std::move(ModDetail::LastAsyncModError());
+    ModDetail::LastAsyncModError().clear();
+    return Out;
+}
+
 bool DeleteMod(const std::string& ModId, std::string* OutError) {
     if (OutError) OutError->clear();
     std::lock_guard ToggleLock(ModDetail::ToggleMutex());
 
     bool WasInit = false;
+    bool Busy = false;
     SplatModShutdownFn ShutdownFn = nullptr;
     void* LibHandle = nullptr;
     std::string ModPath;
-    if (!ModDetail::ExtractModForDeletion(ModId, WasInit, ShutdownFn, LibHandle, ModPath)) {
-        if (OutError) *OutError = "Mod not found";
+    if (!ModDetail::ExtractModForDeletion(ModId, WasInit, ShutdownFn, LibHandle, ModPath, Busy)) {
+        if (OutError) *OutError = Busy ? "Mod is still shutting down; try again" : "Mod not found";
         return false;
     }
     if (WasInit) {
         const bool HadRenderHooks = ModDetail::CleanupModHooksAndExtensions(ModId);
-        auto Teardown = [ShutdownFn, LibHandle, ModId, ModPath]() {
-            if (ShutdownFn) {
-                ModDetail::ActiveModScope Scope(ModId);
-                ShutdownFn();
+        if (HadRenderHooks) {
+            {
+                std::lock_guard Lock(ModDetail::ModMutex());
+                ModDetail::PendingDeletions().push_back({ModId, ModPath});
             }
-            ModDetail::CloseLib(LibHandle);
-            ModDetail::RemoveModFile(ModId, ModPath, nullptr);
-        };
-        if (HadRenderHooks && Renderer::ModRenderBridge::DeferAfterCurrentGpuWork(Teardown)) {
-            Utils::TraceLog(Utils::LogLevel::Info, "mods", "Scheduled deferred deletion of mod '%s' (%s)",
-                            ModId.c_str(), ModPath.c_str());
-            return true;
+            auto Teardown = [ShutdownFn, LibHandle, ModId, ModPath]() {
+                ModDetail::FinishDeferredDelete(ShutdownFn, LibHandle, ModId, ModPath);
+            };
+            if (Renderer::ModRenderBridge::DeferAfterCurrentGpuWork(Teardown)) {
+                Utils::TraceLog(Utils::LogLevel::Info, "mods", "Scheduled deferred deletion of mod '%s' (%s)",
+                                ModId.c_str(), ModPath.c_str());
+                return true;
+            }
+            std::lock_guard Lock(ModDetail::ModMutex());
+            std::erase_if(ModDetail::PendingDeletions(),
+                          [&](const ModDetail::PendingDeletion& P) { return P.Id == ModId && P.Path == ModPath; });
         }
         if (ShutdownFn) {
             ModDetail::ActiveModScope Scope(ModId);
@@ -594,7 +654,7 @@ size_t RescanMods() {
                     break;
                 }
             }
-            if (AlreadyLoaded) continue;
+            if (AlreadyLoaded || ModDetail::IsModDeletionPendingLocked({}, FilePath)) continue;
             ModDetail::LoadedMod* Mod = nullptr;
             if (ModDetail::TryLoadModLocked(FilePath, Mod) && Mod) {
                 ++AddedCount;

@@ -88,7 +88,9 @@ static ModPresentResult RunModPresentHooks(const SwapchainState& S, VkCommandBuf
                           VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT |
                               VK_ACCESS_2_TRANSFER_WRITE_BIT);
     } else {
-        SyncImageForRead(Source, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+        SyncImageForRead(Source,
+                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                             VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
                          VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
     }
     const ImageViewDesc ViewDesc = PresentSourceViewDesc(Source);
@@ -349,6 +351,8 @@ bool PresentImage(Image& Source, uint32_t Width, uint32_t Height) {
     Buffer Readback{};
     if (S.CapturePresents) Readback = Detail::RecordReadback(S, F);
     Detail::RecordTransitionToPresent(F);
+
+    FlushQueuedDeferredCleanups();
 
     VkSemaphore Rendered = S.Rendered[Index];
     const uint64_t Serial = SubmitWithSemaphores(

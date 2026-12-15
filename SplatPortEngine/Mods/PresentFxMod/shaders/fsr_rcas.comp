@@ -27,11 +27,15 @@ void main() {
     float fL = f.b * 0.5 + f.r * 0.5 + f.g;
     float hL = h.b * 0.5 + h.r * 0.5 + h.g;
 
+    vec3 mn4 = min(min(b, d), min(f, h));
+    vec3 mx4 = max(max(b, d), max(f, h));
+    vec3 hitMin = min(mn4, e) / max(4.0 * mx4, vec3(1e-4));
+    vec3 hitMax = (vec3(1.0) - max(mx4, e)) / min(4.0 * mn4 - vec3(4.0), vec3(-1e-4));
+    vec3 lobeRgb = max(-hitMin, hitMax);
+    float lobe = max(lobeRgb.r, max(lobeRgb.g, lobeRgb.b));
+
     float mn4L = min(min(bL, dL), min(fL, hL));
     float mx4L = max(max(bL, dL), max(fL, hL));
-    float hitMin = min(mn4L, eL) / max(4.0 * mx4L, 1e-4);
-    float hitMax = (1.0 - max(mx4L, eL)) / max(4.0 * mn4L - 4.0, -1e-4);
-    float lobe = max(-hitMin, hitMax);
 
     float sharp = clamp(pc.params.x, 0.0, 1.0);
     float peak = -1.0 / mix(16.0, 4.5, sharp);

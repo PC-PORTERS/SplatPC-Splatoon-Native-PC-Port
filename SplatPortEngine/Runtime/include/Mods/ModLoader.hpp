@@ -64,6 +64,7 @@ std::vector<ModMenuPageView> ListMenuPages();
 bool IsModEnabled(const std::string& ModId);
 bool SetModEnabled(const std::string& ModId, bool Enabled, std::string* OutError = nullptr);
 bool DeleteMod(const std::string& ModId, std::string* OutError = nullptr);
+std::string ConsumeLastModError();
 size_t RescanMods();
 
 inline bool HasVpadHooks() {
