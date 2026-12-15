@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -62,26 +64,41 @@ static void ReportUnhandled(CPUState* Cpu, uint8_t* Mem, uint32_t GuestAddr) {
             Utils::TraceLog(Utils::LogLevel::Info, "dispatch", "unhandled 0x%08X seen %llu times (last lr=0x%08X)",
                             GuestAddr, static_cast<unsigned long long>(Occurrence), Cpu->lr);
         }
-        return;
     }
-    Utils::TraceLog(Utils::LogLevel::Warning, "dispatch", "unhandled 0x%08X (lr=0x%08X r1=0x%08X ctr=0x%08X r3=0x%08X)",
-                    GuestAddr, Cpu->lr, Cpu->r[1], Cpu->ctr, Cpu->r[3]);
-    uint32_t Sp = Cpu->r[1];
-    for (int I = 0; I < 6 && Sp >= 0x10000000u && Sp < 0x1FC10000u; ++I) {
-        if (!MemoryAccessible(Mem, Sp, 8)) break;
-        const uint32_t SavedLr = Read32(Mem, Sp + 4);
-        const uint32_t SavedSp = Read32(Mem, Sp);
-        Utils::TraceLog(Utils::LogLevel::Debug, "dispatch", "  frame[%d] lr=0x%08X", I, SavedLr);
-        if (SavedSp == 0 || SavedSp == Sp) break;
-        Sp = SavedSp;
+    if (Occurrence <= 8 || StopOnUnhandled) {
+        Utils::TraceLog(Utils::LogLevel::Warning, "dispatch",
+                        "unhandled 0x%08X (lr=0x%08X r1=0x%08X ctr=0x%08X r3=0x%08X)", GuestAddr, Cpu->lr, Cpu->r[1],
+                        Cpu->ctr, Cpu->r[3]);
+        uint32_t Sp = Cpu->r[1];
+        for (int I = 0; I < 6 && Sp >= 0x10000000u && Sp < 0x1FC10000u; ++I) {
+            if (!MemoryAccessible(Mem, Sp, 8)) break;
+            const uint32_t SavedLr = Read32(Mem, Sp + 4);
+            const uint32_t SavedSp = Read32(Mem, Sp);
+            Utils::TraceLog(Utils::LogLevel::Debug, "dispatch", "  frame[%d] lr=0x%08X", I, SavedLr);
+            if (SavedSp == 0 || SavedSp == Sp) break;
+            Sp = SavedSp;
+        }
     }
-    if (StopOnUnhandled) {
-        Utils::TraceLog(Utils::LogLevel::Fatal, "dispatch", "Stopping at first unresolved guest dispatch");
-        std::exit(2);
+    if (ShouldAbortUnhandled(GuestAddr, Occurrence, StopOnUnhandled)) {
+        if (StopOnUnhandled) {
+            Utils::TraceLog(Utils::LogLevel::Fatal, "dispatch", "Stopping at first unresolved guest dispatch");
+        } else {
+            Utils::TraceLog(Utils::LogLevel::Fatal, "dispatch",
+                            "Aborting after %llu null (0x%08X) guest dispatches (last lr=0x%08X r1=0x%08X); "
+                            "likely missing/corrupt content (e.g. Font/BmpFont_*.szs) or null object pointer",
+                            static_cast<unsigned long long>(Occurrence), GuestAddr, Cpu->lr, Cpu->r[1]);
+        }
+        std::fflush(nullptr);
+        std::_Exit(2);
     }
 }
 
 } // namespace Detail
+
+bool ShouldAbortUnhandled(uint32_t GuestAddr, uint64_t Occurrence, bool StopOnUnhandled) {
+    if (StopOnUnhandled) return true;
+    return GuestAddr == 0u && Occurrence >= NullDispatchAbortThreshold;
+}
 
 void DispatchMem(CPUState* Cpu, uint8_t* Mem, uint32_t GuestAddr) {
     const uint32_t Index = GuestAddr >> 2;
