@@ -250,7 +250,7 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    const float BaseScale = Extent.height >= 2800u ? 4.0f : (Extent.height >= 1400u ? 2.0f : 1.0f);
+    const float BaseScale = std::clamp(static_cast<float>(Extent.height) / 720.0f, 1.15f, 4.0f);
     const float UserScale = std::clamp(GetDisplayConfig().ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
     ImGui::GetIO().FontGlobalScale = BaseScale * UserScale;
 
@@ -265,6 +265,7 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
 
     Gx2::SetPerfLive(ShowPerf);
     Gx2::SetSimplePerfLive(ShowSimple);
+    ImGui::GetIO().FontGlobalScale = 1.0f;
     if (ShowPerf) Detail::BuildPerformanceAndDebugWindows(S, Extent.width, Extent.height);
     if (ShowSimple) Detail::BuildSimpleFpsOverlay(S);
 
