@@ -6,6 +6,7 @@
 #include "Core/Reservations.hpp"
 #include "Core/ScreenMode.hpp"
 #include "Core/Settings.hpp"
+#include "Gx2/AsyncContext.hpp"
 #include "Gx2/FrameInterp.hpp"
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/WriteWatch.hpp"
@@ -128,6 +129,8 @@ static int CurrentScreenModeCb(void*) {
     return static_cast<int>(CurrentScreenMode.load(std::memory_order_relaxed));
 }
 static void RequestQuitCb(void*) {
+    Renderer::Gx2::StopRenderThread();
+    Renderer::Gx2::ShutdownRenderer();
     Mods::ShutdownMods();
     Renderer::Gx2::WaitCacheWrites(2000u);
     std::fflush(nullptr);

@@ -9,6 +9,8 @@
 #include "Core/Reservations.hpp"
 #include "Core/Settings.hpp"
 #include "Hooks/CameraAutoPitch.hpp"
+#include "ModRenderBridge.hpp"
+#include "Mods/ModHookState.hpp"
 #include "Mods/ModLoader.hpp"
 #include "Ui/DisplaySettings.hpp"
 #include "Ui/ImGuiOverlay.hpp"
@@ -474,6 +476,72 @@ TEST_CASE("DisableAutoPitch setting persists and round-trips through settings.in
     REQUIRE(Settings::GDisableAutoPitch.load(std::memory_order_relaxed));
     REQUIRE(Settings::Get().ImGuiScale == 1.75f);
     REQUIRE(Renderer::Ui::GetDisplayConfig().ImGuiScale.load(std::memory_order_relaxed) == 1.75f);
+}
+
+TEST_CASE("Render hook unhook enforces owner isolation and preserves GPU teardown tracking",
+          "[runtime][mods][render_bridge]") {
+    using namespace Runtime;
+
+    Mods::UnloadModsForTest();
+    Renderer::ModRenderBridge::Clear();
+
+    static std::function<void()> DeferredCleanup;
+    DeferredCleanup = nullptr;
+    Renderer::ModRenderBridge::SetDeferCleanupHook([](std::function<void()> Fn) { DeferredCleanup = std::move(Fn); });
+    struct BridgeCleanup {
+        ~BridgeCleanup() {
+            DeferredCleanup = nullptr;
+            Renderer::ModRenderBridge::SetDeferCleanupHook(nullptr);
+            Renderer::ModRenderBridge::Clear();
+            Mods::UnloadModsForTest();
+        }
+    } CleanupGuard;
+
+    const SplatModHost* Host = Mods::HostApi();
+    REQUIRE(Host != nullptr);
+    REQUIRE(Host->set_render_hook != nullptr);
+    REQUIRE(Host->unhook_extension != nullptr);
+
+    SplatModRenderCallbacks Cb{};
+    Cb.on_present = [](const SplatModPresentInfo*, SplatModPresentOutput*, void*) -> bool { return false; };
+
+    SplatModHookHandle HandleA = 0u;
+    SplatModHookHandle HandleB = 0u;
+    {
+        Mods::ModDetail::ActiveModScope Scope("mod_a");
+        HandleA = Host->set_render_hook(&Cb, nullptr);
+    }
+    {
+        Mods::ModDetail::ActiveModScope Scope("mod_b");
+        HandleB = Host->set_render_hook(&Cb, nullptr);
+    }
+    REQUIRE(HandleA != 0u);
+    REQUIRE(HandleB != 0u);
+    REQUIRE(HandleA != HandleB);
+    REQUIRE(Renderer::ModRenderBridge::HasActiveCallbacks());
+
+    // mod_a must not be able to unhook mod_b's handle or clear mod_b's hook via set_render_hook(nullptr).
+    {
+        Mods::ModDetail::ActiveModScope Scope("mod_a");
+        REQUIRE_FALSE(Host->unhook_extension(HandleB));
+        REQUIRE(Renderer::ModRenderBridge::HasActiveCallbacks());
+        Host->set_render_hook(nullptr, nullptr);
+    }
+    REQUIRE(Renderer::ModRenderBridge::HasActiveCallbacks());
+
+    // mod_b can unhook its own handle, and teardown tracking stays pending until GPU drain completes.
+    {
+        Mods::ModDetail::ActiveModScope Scope("mod_b");
+        REQUIRE(Host->unhook_extension(HandleB));
+    }
+    REQUIRE_FALSE(Renderer::ModRenderBridge::HasActiveCallbacks());
+    REQUIRE(DeferredCleanup != nullptr);
+    REQUIRE(Mods::ModDetail::ResetExtensionsByOwner("mod_b"));
+
+    auto Fn = std::move(DeferredCleanup);
+    DeferredCleanup = nullptr;
+    Fn();
+    REQUIRE_FALSE(Mods::ModDetail::ResetExtensionsByOwner("mod_b"));
 }
 
 } // namespace SplatPortEngine::Tests

@@ -301,16 +301,19 @@ void ShutdownMods() {
         std::lock_guard Lock(ModDetail::ModMutex());
         ModDetail::RuntimeInitializedFlag() = false;
     }
-    std::vector<SplatModShutdownFn> ToShutdown;
+    std::vector<std::pair<std::string, SplatModShutdownFn>> ToShutdown;
     {
         std::lock_guard Lock(ModDetail::ModMutex());
         for (size_t I = ModDetail::LoadedMods().size(); I > 0; --I) {
             auto& M = ModDetail::LoadedMods()[I - 1];
-            if (M.Initialized && M.Shutdown) ToShutdown.push_back(M.Shutdown);
+            if (M.Initialized && M.Shutdown) ToShutdown.emplace_back(M.Id, M.Shutdown);
             M.Initialized = false;
         }
     }
-    for (auto Fn : ToShutdown) Fn();
+    for (const auto& [Id, Fn] : ToShutdown) {
+        ModDetail::ActiveModScope Scope(Id);
+        Fn();
+    }
     {
         std::lock_guard Lock(ModDetail::HookMutex());
         ModDetail::ResetAllGuestHooksLocked();
@@ -424,15 +427,22 @@ bool SetModEnabled(const std::string& ModId, bool Enabled, std::string* OutError
                         ModDetail::PendingTeardowns().insert(ModId);
                     }
                     if (!Renderer::ModRenderBridge::DeferAfterCurrentGpuWork([ModId, ShutdownFn]() {
-                            ShutdownFn();
+                            {
+                                ModDetail::ActiveModScope Scope(ModId);
+                                ShutdownFn();
+                            }
                             std::lock_guard Lock(ModDetail::ModMutex());
                             ModDetail::PendingTeardowns().erase(ModId);
                         })) {
-                        ShutdownFn();
+                        {
+                            ModDetail::ActiveModScope Scope(ModId);
+                            ShutdownFn();
+                        }
                         std::lock_guard Lock(ModDetail::ModMutex());
                         ModDetail::PendingTeardowns().erase(ModId);
                     }
                 } else {
+                    ModDetail::ActiveModScope Scope(ModId);
                     ShutdownFn();
                 }
             }
@@ -520,7 +530,10 @@ bool DeleteMod(const std::string& ModId, std::string* OutError) {
     if (WasInit) {
         const bool HadRenderHooks = ModDetail::CleanupModHooksAndExtensions(ModId);
         auto Teardown = [ShutdownFn, LibHandle, ModId, ModPath]() {
-            if (ShutdownFn) ShutdownFn();
+            if (ShutdownFn) {
+                ModDetail::ActiveModScope Scope(ModId);
+                ShutdownFn();
+            }
             ModDetail::CloseLib(LibHandle);
             ModDetail::RemoveModFile(ModId, ModPath, nullptr);
         };
@@ -529,7 +542,10 @@ bool DeleteMod(const std::string& ModId, std::string* OutError) {
                             ModId.c_str(), ModPath.c_str());
             return true;
         }
-        if (ShutdownFn) ShutdownFn();
+        if (ShutdownFn) {
+            ModDetail::ActiveModScope Scope(ModId);
+            ShutdownFn();
+        }
     }
     ModDetail::CloseLib(LibHandle);
     if (!ModDetail::RemoveModFile(ModId, ModPath, OutError)) return false;

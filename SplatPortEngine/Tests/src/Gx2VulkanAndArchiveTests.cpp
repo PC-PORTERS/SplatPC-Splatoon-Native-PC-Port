@@ -85,11 +85,19 @@ VkImageView CreatePresentFxTestSource(Renderer::Vulkan::Image& Src, uint32_t W, 
     REQUIRE(Span.Data != nullptr);
     for (uint32_t Y = 0u; Y < H; ++Y) {
         for (uint32_t X = 0u; X < W; ++X) {
-            const bool Hi = (int(X) - int(Y) * 2) > 0;
+            uint8_t Val = ((int(X) - int(Y) * 2) > 0) ? 240u : 20u;
+            if (X >= 96u && X < 112u && Y >= 40u && Y < 64u) {
+                if (X < 103u)
+                    Val = 70u;
+                else if (X == 103u)
+                    Val = 80u;
+                else
+                    Val = 90u;
+            }
             uint8_t* P = Span.Data + (size_t(Y) * W + X) * 4u;
-            P[0] = Hi ? 240u : 20u;
-            P[1] = Hi ? 240u : 20u;
-            P[2] = Hi ? 240u : 20u;
+            P[0] = Val;
+            P[1] = Val;
+            P[2] = Val;
             P[3] = 255u;
         }
     }
@@ -110,10 +118,25 @@ VkImageView CreatePresentFxTestSource(Renderer::Vulkan::Image& Src, uint32_t W, 
     return SrcView;
 }
 
-void RunPresentFxCase(const std::filesystem::path& TempDir, const SplatModHost& Host, SplatModInitFn InitFn,
-                      SplatModShutdownFn ShutdownFn, Renderer::Vulkan::Image& Src, VkImageView SrcView, uint32_t SrcW,
-                      uint32_t SrcH, const char* AaMode, const char* Upscaler, int Sharpness, uint32_t DstW,
-                      uint32_t DstH, bool ExpectModified) {
+uint32_t CountIntermediateEdgePixels(const std::vector<uint8_t>& Pixels, uint32_t DstW, uint32_t Scale) {
+    uint32_t Count = 0u;
+    const int Band = static_cast<int>(2u * Scale + 1u);
+    for (uint32_t Y = 4u * Scale; Y < 32u * Scale; ++Y) {
+        const int CenterX = static_cast<int>(2u * Y);
+        const int MinX = std::max(0, CenterX - Band);
+        const int MaxX = std::min(static_cast<int>(DstW) - 1, CenterX + Band);
+        for (int X = MinX; X <= MaxX; ++X) {
+            const uint8_t R = Pixels[(size_t(Y) * DstW + static_cast<uint32_t>(X)) * 4u];
+            if (R > 30u && R < 230u) ++Count;
+        }
+    }
+    return Count;
+}
+
+std::vector<uint8_t> RunPresentFxCase(const std::filesystem::path& TempDir, const SplatModHost& Host, SplatModInitFn InitFn,
+                                      SplatModShutdownFn ShutdownFn, Renderer::Vulkan::Image& Src, VkImageView SrcView,
+                                      uint32_t SrcW, uint32_t SrcH, const char* AaMode, const char* Upscaler,
+                                      int Sharpness, uint32_t DstW, uint32_t DstH, bool ExpectModified) {
     namespace Vk = Renderer::Vulkan;
     {
         std::ofstream Ini(TempDir / "present_fx.ini", std::ios::trunc);
@@ -136,6 +159,7 @@ void RunPresentFxCase(const std::filesystem::path& TempDir, const SplatModHost& 
     SplatModPresentOutput Out{};
     const bool Modified = Renderer::ModRenderBridge::NotifyPresent(Info, Out);
     REQUIRE(Modified == ExpectModified);
+    std::vector<uint8_t> Pixels;
     if (ExpectModified) {
         REQUIRE(Out.image != nullptr);
         REQUIRE(Out.view != nullptr);
@@ -146,7 +170,6 @@ void RunPresentFxCase(const std::filesystem::path& TempDir, const SplatModHost& 
         OutWrap.Desc.Format = VK_FORMAT_R8G8B8A8_UNORM;
         OutWrap.Desc.Width = Out.width;
         OutWrap.Desc.Height = Out.height;
-        std::vector<uint8_t> Pixels;
         REQUIRE(Vk::ReadImageSubresource(OutWrap, VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, DstW, DstH, Pixels));
         const uint32_t Scale = DstW / SrcW;
         REQUIRE(Pixels[(2u * Scale * DstW + 100u * Scale) * 4u] >= 230u);
@@ -154,6 +177,7 @@ void RunPresentFxCase(const std::filesystem::path& TempDir, const SplatModHost& 
     }
     REQUIRE(Vk::FinishCommands());
     ShutdownFn();
+    return Pixels;
 }
 #endif
 
@@ -430,17 +454,32 @@ TEST_CASE("PresentFxMod executes FXAA, SMAA, FSR 1.0, and Anime4K via ModRenderB
 
     auto Run = [&](const char* AaMode, const char* Upscaler, int Sharpness, uint32_t DstW, uint32_t DstH,
                    bool ExpectModified) {
-        TestDetail::RunPresentFxCase(TempDir, Host, InitFn, ShutdownFn, Src, SrcView, kW, kH, AaMode, Upscaler,
-                                     Sharpness, DstW, DstH, ExpectModified);
+        return TestDetail::RunPresentFxCase(TempDir, Host, InitFn, ShutdownFn, Src, SrcView, kW, kH, AaMode, Upscaler,
+                                            Sharpness, DstW, DstH, ExpectModified);
     };
 
-    Run("off", "off", 70, 256u, 144u, false);
-    Run("fxaa", "off", 70, kW, kH, true);
-    Run("smaa", "off", 70, kW, kH, true);
-    Run("off", "fsr", 80, kW * 2u, kH * 2u, true);
-    Run("off", "fsr", 80, kW, kH, true);
-    Run("off", "fsr", 100, kW, kH, true);
-    Run("smaa", "anime4k", 75, kW * 2u, kH * 2u, true);
+    REQUIRE(Run("off", "off", 70, 256u, 144u, false).empty());
+
+    const auto FxaaPixels = Run("fxaa", "off", 70, kW, kH, true);
+    REQUIRE(TestDetail::CountIntermediateEdgePixels(FxaaPixels, kW, 1u) > 0u);
+
+    const auto SmaaPixels = Run("smaa", "off", 70, kW, kH, true);
+    REQUIRE(TestDetail::CountIntermediateEdgePixels(SmaaPixels, kW, 1u) > 0u);
+
+    const auto Fsr2xPixels = Run("off", "fsr", 80, kW * 2u, kH * 2u, true);
+    REQUIRE(TestDetail::CountIntermediateEdgePixels(Fsr2xPixels, kW * 2u, 2u) > 0u);
+
+    const auto Fsr80 = Run("off", "fsr", 80, kW, kH, true);
+    const auto Fsr100 = Run("off", "fsr", 100, kW, kH, true);
+    REQUIRE(Fsr80 != Fsr100);
+    const uint8_t Fsr80Left = Fsr80[(52u * kW + 102u) * 4u];
+    const uint8_t Fsr100Left = Fsr100[(52u * kW + 102u) * 4u];
+    const uint8_t Fsr80Right = Fsr80[(52u * kW + 104u) * 4u];
+    const uint8_t Fsr100Right = Fsr100[(52u * kW + 104u) * 4u];
+    REQUIRE((Fsr80Left != Fsr100Left || Fsr80Right != Fsr100Right));
+
+    const auto Anime4kPixels = Run("smaa", "anime4k", 75, kW * 2u, kH * 2u, true);
+    REQUIRE(TestDetail::CountIntermediateEdgePixels(Anime4kPixels, kW * 2u, 2u) > 0u);
 
     REQUIRE(Vk::GetValidationErrorCount() == 0u);
     Vk::DestroyImage(Src);

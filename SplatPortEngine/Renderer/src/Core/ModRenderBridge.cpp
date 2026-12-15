@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <random>
 #include <vector>
 
 namespace SplatPortEngine::Renderer {
@@ -18,13 +19,34 @@ struct RenderHookEntry {
 constexpr uint64_t kRenderHandleTag = 1ull << 63;
 
 std::mutex BridgeMutex;
-std::atomic<uint64_t> NextHandle{1};
 std::vector<RenderHookEntry> Entries;
 std::atomic<bool> HasCallbacksAtomic{false};
 std::atomic<bool> HasPresentCallbacksAtomic{false};
 bool HasInitContext{false};
 SplatModVulkanContext LastContext{};
 void (*DeferCleanupHook)(std::function<void()> Fn){nullptr};
+
+static uint64_t NextRenderTokenLocked() {
+    static uint64_t State = []() -> uint64_t {
+        std::random_device Rd;
+        const uint64_t Lo = static_cast<uint64_t>(Rd());
+        const uint64_t Hi = static_cast<uint64_t>(Rd());
+        uint64_t Seed = (Hi << 32) ^ Lo ^ 0x9E3779B97F4A7C15ull;
+        return Seed ? Seed : 0xD1B54A32D192ED03ull;
+    }();
+    for (;;) {
+        State += 0x9E3779B97F4A7C15ull;
+        uint64_t Z = State;
+        Z = (Z ^ (Z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        Z = (Z ^ (Z >> 27)) * 0x94D049BB133111EBull;
+        Z = Z ^ (Z >> 31);
+        const uint64_t Candidate = kRenderHandleTag | (Z & ~kRenderHandleTag);
+        if ((Candidate & ~kRenderHandleTag) == 0u) continue;
+        const bool Collision = std::any_of(Entries.begin(), Entries.end(),
+                                           [Candidate](const RenderHookEntry& E) { return E.Handle == Candidate; });
+        if (!Collision) return Candidate;
+    }
+}
 
 static void SyncFlagsLocked() {
     HasCallbacksAtomic.store(!Entries.empty(), std::memory_order_release);
@@ -41,7 +63,7 @@ SplatModHookHandle ModRenderBridge::RegisterCallbacks(const SplatModRenderCallba
     SplatModVulkanContext Ctx{};
     {
         std::lock_guard Lock(Detail::BridgeMutex);
-        Handle = Detail::kRenderHandleTag | Detail::NextHandle.fetch_add(1u, std::memory_order_relaxed);
+        Handle = Detail::NextRenderTokenLocked();
         Detail::Entries.push_back({Handle, Callbacks, User});
         Detail::SyncFlagsLocked();
         if (Detail::HasInitContext && Callbacks.on_init) {

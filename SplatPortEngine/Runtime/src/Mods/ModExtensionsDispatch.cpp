@@ -28,6 +28,7 @@ std::atomic<bool>& QuitRequestedFlag();
 std::atomic<uint64_t>& OpenMenuPageReq();
 std::atomic<bool>& CloseMenuReq();
 std::vector<std::pair<uint64_t, std::string>>& RenderHooks();
+void UnregisterRenderHooksForOwner(const std::string& Owner);
 
 } // namespace SplatPortEngine::Runtime::Mods::ModDetail
 
@@ -200,9 +201,7 @@ void ApiCloseMenu() {
 }
 SplatModHookHandle ApiSetRenderHook(const SplatModRenderCallbacks* Callbacks, void* User) {
     if (!Callbacks) {
-        Renderer::ModRenderBridge::Clear();
-        std::lock_guard Lock(ExtMutex());
-        RenderHooks().clear();
+        UnregisterRenderHooksForOwner(ActiveModId());
         return 0;
     }
     const SplatModHookHandle H = Renderer::ModRenderBridge::RegisterCallbacks(*Callbacks, User);

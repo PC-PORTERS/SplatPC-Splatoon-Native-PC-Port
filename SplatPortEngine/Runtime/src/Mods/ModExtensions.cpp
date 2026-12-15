@@ -7,6 +7,7 @@
 
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace SplatPortEngine::Runtime::Mods {
@@ -98,6 +99,51 @@ std::vector<std::pair<uint64_t, std::string>>& RenderHooks() {
     static std::vector<std::pair<uint64_t, std::string>> Hooks;
     return Hooks;
 }
+std::unordered_map<std::string, uint32_t>& RenderHooksPendingGpu() {
+    static std::unordered_map<std::string, uint32_t> Pending;
+    return Pending;
+}
+
+static void DecrementPendingGpuLocked(const std::string& Owner) {
+    auto It = RenderHooksPendingGpu().find(Owner);
+    if (It != RenderHooksPendingGpu().end() && --It->second == 0u) RenderHooksPendingGpu().erase(It);
+}
+
+static void ScheduleRenderHookGpuDrain(const std::string& Owner) {
+    if (Owner.empty()) return;
+    if (!Renderer::ModRenderBridge::DeferAfterCurrentGpuWork([Owner]() {
+            std::lock_guard Lock(ExtMutex());
+            DecrementPendingGpuLocked(Owner);
+        })) {
+        std::lock_guard Lock(ExtMutex());
+        DecrementPendingGpuLocked(Owner);
+    }
+}
+
+void UnregisterRenderHooksForOwner(const std::string& Owner) {
+    if (Owner.empty()) {
+        Renderer::ModRenderBridge::Clear();
+        std::lock_guard Lock(ExtMutex());
+        RenderHooks().clear();
+        return;
+    }
+    std::vector<uint64_t> Handles;
+    {
+        std::lock_guard Lock(ExtMutex());
+        std::erase_if(RenderHooks(), [&Owner, &Handles](const auto& Entry) {
+            if (Entry.second == Owner) {
+                Handles.push_back(Entry.first);
+                return true;
+            }
+            return false;
+        });
+        if (!Handles.empty()) RenderHooksPendingGpu()[Owner] += static_cast<uint32_t>(Handles.size());
+    }
+    for (uint64_t H : Handles) {
+        Renderer::ModRenderBridge::UnregisterCallbacks(H);
+        ScheduleRenderHookGpuDrain(Owner);
+    }
+}
 
 static void SyncExtFlagsLocked() {
     Detail::HasVpadHooksFlag.store(!VpadEntries().empty(), std::memory_order_relaxed);
@@ -178,9 +224,22 @@ SplatModHookHandle ApiAddSdlEventHook(SplatModSdlEventCallback Cb, void* User) {
 
 bool ApiUnhookExtension(SplatModHookHandle Handle) {
     if (!Handle) return false;
-    if (Renderer::ModRenderBridge::UnregisterCallbacks(Handle)) {
-        std::lock_guard Lock(ExtMutex());
-        std::erase_if(RenderHooks(), [Handle](const auto& Entry) { return Entry.first == Handle; });
+    constexpr uint64_t kRenderHandleTag = 1ull << 63;
+    if ((Handle & kRenderHandleTag) != 0u) {
+        std::string Owner;
+        {
+            std::lock_guard Lock(ExtMutex());
+            auto It = std::find_if(RenderHooks().begin(), RenderHooks().end(),
+                                   [Handle](const auto& Entry) { return Entry.first == Handle; });
+            if (It == RenderHooks().end()) return false;
+            const std::string& Caller = ActiveModId();
+            if (!It->second.empty() && Caller != It->second) return false;
+            Owner = std::move(It->second);
+            RenderHooks().erase(It);
+            if (!Owner.empty()) ++RenderHooksPendingGpu()[Owner];
+        }
+        Renderer::ModRenderBridge::UnregisterCallbacks(Handle);
+        ScheduleRenderHookGpuDrain(Owner);
         return true;
     }
     Renderer::Ui::UnregisterMenuPage(Handle);
@@ -215,6 +274,7 @@ void ResetAllExtensions() {
         CaptureEntry() = {};
         MenuPages().clear();
         RenderHooks().clear();
+        RenderHooksPendingGpu().clear();
         WindowTitleOverride().clear();
         SyncExtFlagsLocked();
         Detail::HasWindowTitleOverrideFlag.store(false, std::memory_order_release);
@@ -235,6 +295,7 @@ bool ResetExtensionsByOwner(const std::string& ModId) {
     if (ModId.empty()) return false;
     std::vector<uint64_t> RemovedPages;
     std::vector<uint64_t> RenderHandles;
+    bool HasPendingGpu = false;
     {
         std::lock_guard Lock(ExtMutex());
         auto EraseByOwner = [&ModId](auto& Vec) {
@@ -260,6 +321,7 @@ bool ResetExtensionsByOwner(const std::string& ModId) {
             }
             return false;
         });
+        HasPendingGpu = RenderHooksPendingGpu().contains(ModId);
         SyncExtFlagsLocked();
     }
     for (uint64_t H : RemovedPages) {
@@ -268,7 +330,7 @@ bool ResetExtensionsByOwner(const std::string& ModId) {
         OpenMenuPageReq().compare_exchange_strong(Expected, 0, std::memory_order_acq_rel);
     }
     for (uint64_t H : RenderHandles) Renderer::ModRenderBridge::UnregisterCallbacks(H);
-    return !RenderHandles.empty();
+    return !RenderHandles.empty() || HasPendingGpu;
 }
 
 } // namespace ModDetail
