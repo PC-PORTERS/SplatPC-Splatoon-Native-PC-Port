@@ -97,6 +97,36 @@ static bool CleanupModHooksAndExtensions(const std::string& ModId) {
     return ResetExtensionsByOwner(ModId);
 }
 
+static bool RemoveModFile(const std::string& ModId, const std::string& ModPath, std::string* OutError) {
+    std::error_code Ec;
+    const std::filesystem::path FilePath(ModPath);
+    if (!std::filesystem::remove(FilePath, Ec) && std::filesystem::exists(FilePath, Ec)) {
+        if (OutError) *OutError = Ec ? Ec.message() : "Failed to delete mod file";
+        Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Unloaded mod '%s' but could not delete '%s': %s",
+                        ModId.c_str(), ModPath.c_str(), Ec.message().c_str());
+        return false;
+    }
+    return true;
+}
+
+static bool ExtractModForDeletion(const std::string& ModId, bool& OutWasInit, SplatModShutdownFn& OutShutdown,
+                                  void*& OutLibHandle, std::string& OutModPath) {
+    std::lock_guard Lock(ModMutex());
+    for (size_t I = 0; I < LoadedMods().size(); ++I) {
+        if (LoadedMods()[I].Id == ModId) {
+            OutWasInit = LoadedMods()[I].Initialized;
+            OutShutdown = LoadedMods()[I].Shutdown;
+            OutLibHandle = LoadedMods()[I].LibHandle;
+            OutModPath = LoadedMods()[I].Path;
+            LoadedMods().erase(LoadedMods().begin() + ptrdiff_t(I));
+            DisabledModIds().erase(ModId);
+            SaveDisabledModsLocked();
+            return true;
+        }
+    }
+    return false;
+}
+
 static void HostLog(SplatModLogLevel Level, const char* Tag, const char* Fmt, ...) {
     char Buf[2048];
     va_list Ap;
@@ -479,42 +509,20 @@ bool DeleteMod(const std::string& ModId, std::string* OutError) {
     if (OutError) OutError->clear();
     std::lock_guard ToggleLock(ModDetail::ToggleMutex());
 
-    bool Found = false;
     bool WasInit = false;
     SplatModShutdownFn ShutdownFn = nullptr;
     void* LibHandle = nullptr;
     std::string ModPath;
-    {
-        std::lock_guard Lock(ModDetail::ModMutex());
-        for (size_t I = 0; I < ModDetail::LoadedMods().size(); ++I) {
-            if (ModDetail::LoadedMods()[I].Id == ModId) {
-                Found = true;
-                WasInit = ModDetail::LoadedMods()[I].Initialized;
-                ShutdownFn = ModDetail::LoadedMods()[I].Shutdown;
-                LibHandle = ModDetail::LoadedMods()[I].LibHandle;
-                ModPath = ModDetail::LoadedMods()[I].Path;
-                ModDetail::LoadedMods().erase(ModDetail::LoadedMods().begin() + ptrdiff_t(I));
-                ModDetail::DisabledModIds().erase(ModId);
-                ModDetail::SaveDisabledModsLocked();
-                break;
-            }
-        }
-    }
-    if (!Found) {
+    if (!ModDetail::ExtractModForDeletion(ModId, WasInit, ShutdownFn, LibHandle, ModPath)) {
         if (OutError) *OutError = "Mod not found";
         return false;
     }
     if (WasInit) {
         const bool HadRenderHooks = ModDetail::CleanupModHooksAndExtensions(ModId);
-        const std::filesystem::path FilePath(ModPath);
-        auto Teardown = [ShutdownFn, LibHandle, FilePath, ModId, ModPath]() {
+        auto Teardown = [ShutdownFn, LibHandle, ModId, ModPath]() {
             if (ShutdownFn) ShutdownFn();
             ModDetail::CloseLib(LibHandle);
-            std::error_code Ec;
-            if (!std::filesystem::remove(FilePath, Ec) && std::filesystem::exists(FilePath, Ec)) {
-                Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Unloaded mod '%s' but could not delete '%s': %s",
-                                ModId.c_str(), ModPath.c_str(), Ec.message().c_str());
-            }
+            ModDetail::RemoveModFile(ModId, ModPath, nullptr);
         };
         if (HadRenderHooks && Renderer::ModRenderBridge::DeferAfterCurrentGpuWork(Teardown)) {
             Utils::TraceLog(Utils::LogLevel::Info, "mods", "Scheduled deferred deletion of mod '%s' (%s)",
@@ -524,15 +532,7 @@ bool DeleteMod(const std::string& ModId, std::string* OutError) {
         if (ShutdownFn) ShutdownFn();
     }
     ModDetail::CloseLib(LibHandle);
-
-    std::error_code Ec;
-    const std::filesystem::path FilePath(ModPath);
-    if (!std::filesystem::remove(FilePath, Ec) && std::filesystem::exists(FilePath, Ec)) {
-        if (OutError) *OutError = Ec ? Ec.message() : "Failed to delete mod file";
-        Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Unloaded mod '%s' but could not delete '%s': %s",
-                        ModId.c_str(), ModPath.c_str(), Ec.message().c_str());
-        return false;
-    }
+    if (!ModDetail::RemoveModFile(ModId, ModPath, OutError)) return false;
     Utils::TraceLog(Utils::LogLevel::Info, "mods", "Deleted mod '%s' (%s)", ModId.c_str(), ModPath.c_str());
     return true;
 }
