@@ -78,13 +78,18 @@ static ImageViewDesc PresentSourceViewDesc(const Image& Source) {
 static ModPresentResult RunModPresentHooks(const SwapchainState& S, VkCommandBuffer Cb, Image& Source, uint32_t Width,
                                            uint32_t Height) {
     ModPresentResult Result;
-    if (!ModRenderBridge::HasPresentCallbacks() || Source.Handle == VK_NULL_HANDLE || Width == 0u || Height == 0u) {
+    if (!ModRenderBridge::HasPresentCallbacks() || Source.Handle == VK_NULL_HANDLE ||
+        (Source.Desc.Usage & VK_IMAGE_USAGE_SAMPLED_BIT) == 0u || Width == 0u || Height == 0u) {
         return Result;
     }
     if (IsGpuDirty()) {
-        BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        BarrierIfDirtyFor(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                              VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                          VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT |
+                              VK_ACCESS_2_TRANSFER_WRITE_BIT);
     } else {
-        SyncImageForRead(Source, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        SyncImageForRead(Source, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                         VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_TRANSFER_READ_BIT);
     }
     const ImageViewDesc ViewDesc = PresentSourceViewDesc(Source);
     const VkImageView SrcView = GetImageView(Source, ViewDesc);
@@ -101,7 +106,8 @@ static ModPresentResult RunModPresentHooks(const SwapchainState& S, VkCommandBuf
     Info.dst_height = S.Extent.height;
     Info.src_tex_width = Source.Desc.Width;
     Info.src_tex_height = Source.Desc.Height;
-    Result.Has = ModRenderBridge::NotifyPresent(Info, Result.Out) && Result.Out.image != nullptr;
+    Result.Has = ModRenderBridge::NotifyPresent(Info, Result.Out) && Result.Out.image != nullptr &&
+                 Result.Out.width > 0u && Result.Out.height > 0u;
     return Result;
 }
 

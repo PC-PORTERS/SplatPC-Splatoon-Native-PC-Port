@@ -3,6 +3,7 @@
 #include "SplatModApi.hpp"
 
 #include <cstdint>
+#include <functional>
 
 namespace SplatPortEngine::Renderer {
 
@@ -12,6 +13,9 @@ public:
     static SplatModHookHandle RegisterCallbacks(const SplatModRenderCallbacks& Callbacks, void* User);
     static bool UnregisterCallbacks(SplatModHookHandle Handle);
     static void Clear();
+
+    static void SetDeferCleanupHook(void (*Hook)(std::function<void()> Fn));
+    static bool DeferAfterCurrentGpuWork(std::function<void()> Fn);
 
     static void NotifyInit(const SplatModVulkanContext& Context);
     static bool NotifyPreDraw(const SplatModDrawInfo& DrawInfo);

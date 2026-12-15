@@ -231,8 +231,8 @@ void ResetAllExtensions() {
     CloseMenuReq().store(false, std::memory_order_relaxed);
 }
 
-void ResetExtensionsByOwner(const std::string& ModId) {
-    if (ModId.empty()) return;
+bool ResetExtensionsByOwner(const std::string& ModId) {
+    if (ModId.empty()) return false;
     std::vector<uint64_t> RemovedPages;
     std::vector<uint64_t> RenderHandles;
     {
@@ -268,6 +268,7 @@ void ResetExtensionsByOwner(const std::string& ModId) {
         OpenMenuPageReq().compare_exchange_strong(Expected, 0, std::memory_order_acq_rel);
     }
     for (uint64_t H : RenderHandles) Renderer::ModRenderBridge::UnregisterCallbacks(H);
+    return !RenderHandles.empty();
 }
 
 } // namespace ModDetail

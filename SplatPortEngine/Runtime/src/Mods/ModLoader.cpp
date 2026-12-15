@@ -1,3 +1,4 @@
+#include "ModRenderBridge.hpp"
 #include "Mods/ModLoader.hpp"
 #include "Core/ControlDefaults.hpp"
 #include "Core/MemoryAccess.hpp"
@@ -17,6 +18,7 @@
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -39,6 +41,10 @@ static bool& RuntimeInitializedFlag() {
 static int (*&SceneProvider())() {
     static int (*Fn)() = nullptr;
     return Fn;
+}
+static std::unordered_set<std::string>& PendingTeardowns() {
+    static std::unordered_set<std::string> S;
+    return S;
 }
 
 static void EnsureModsDirInitializedLocked() {
@@ -94,14 +100,14 @@ static void SaveDisabledModsLocked() {
     }
 }
 
-static void CleanupModHooksAndExtensions(const std::string& ModId) {
-    if (ModId.empty()) return;
+static bool CleanupModHooksAndExtensions(const std::string& ModId) {
+    if (ModId.empty()) return false;
     {
         std::lock_guard Lock(HookMutex());
         RemoveGuestHooksByOwnerLocked(ModId);
         RemoveNativeHooksByOwnerLocked(ModId);
     }
-    ResetExtensionsByOwner(ModId);
+    return ResetExtensionsByOwner(ModId);
 }
 
 static void HostLog(SplatModLogLevel Level, const char* Tag, const char* Fmt, ...) {
@@ -393,8 +399,26 @@ bool SetModEnabled(const std::string& ModId, bool Enabled, std::string* OutError
             return false;
         }
         if (WasInit) {
-            if (ShutdownFn) ShutdownFn();
-            ModDetail::CleanupModHooksAndExtensions(ModId);
+            const bool HadRenderHooks = ModDetail::CleanupModHooksAndExtensions(ModId);
+            if (ShutdownFn) {
+                if (HadRenderHooks) {
+                    {
+                        std::lock_guard Lock(ModDetail::ModMutex());
+                        ModDetail::PendingTeardowns().insert(ModId);
+                    }
+                    if (!Renderer::ModRenderBridge::DeferAfterCurrentGpuWork([ModId, ShutdownFn]() {
+                            ShutdownFn();
+                            std::lock_guard Lock(ModDetail::ModMutex());
+                            ModDetail::PendingTeardowns().erase(ModId);
+                        })) {
+                        ShutdownFn();
+                        std::lock_guard Lock(ModDetail::ModMutex());
+                        ModDetail::PendingTeardowns().erase(ModId);
+                    }
+                } else {
+                    ShutdownFn();
+                }
+            }
         }
         Utils::TraceLog(Utils::LogLevel::Info, "mods", "Disabled mod '%s'", ModId.c_str());
         return true;
@@ -403,16 +427,18 @@ bool SetModEnabled(const std::string& ModId, bool Enabled, std::string* OutError
     bool Found = false;
     bool RuntimeReady = false;
     bool AlreadyInit = false;
+    bool TeardownPending = false;
     SplatModInitFn InitFn = nullptr;
     {
         std::lock_guard Lock(ModDetail::ModMutex());
         RuntimeReady = ModDetail::RuntimeInitializedFlag();
+        TeardownPending = ModDetail::PendingTeardowns().contains(ModId);
         for (auto& M : ModDetail::LoadedMods()) {
             if (M.Id == ModId) {
                 Found = true;
                 AlreadyInit = M.Initialized;
                 InitFn = M.Init;
-                if (!RuntimeReady || AlreadyInit) {
+                if (!TeardownPending && (!RuntimeReady || AlreadyInit)) {
                     M.Enabled = true;
                     ModDetail::DisabledModIds().erase(ModId);
                     ModDetail::SaveDisabledModsLocked();
@@ -423,6 +449,10 @@ bool SetModEnabled(const std::string& ModId, bool Enabled, std::string* OutError
     }
     if (!Found) {
         if (OutError) *OutError = "Mod not found";
+        return false;
+    }
+    if (TeardownPending) {
+        if (OutError) *OutError = "Mod is still shutting down; try again";
         return false;
     }
     if (!RuntimeReady || AlreadyInit) return true;
@@ -488,8 +518,23 @@ bool DeleteMod(const std::string& ModId, std::string* OutError) {
         return false;
     }
     if (WasInit) {
+        const bool HadRenderHooks = ModDetail::CleanupModHooksAndExtensions(ModId);
+        const std::filesystem::path FilePath(ModPath);
+        auto Teardown = [ShutdownFn, LibHandle, FilePath, ModId, ModPath]() {
+            if (ShutdownFn) ShutdownFn();
+            ModDetail::CloseLib(LibHandle);
+            std::error_code Ec;
+            if (!std::filesystem::remove(FilePath, Ec) && std::filesystem::exists(FilePath, Ec)) {
+                Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Unloaded mod '%s' but could not delete '%s': %s",
+                                ModId.c_str(), ModPath.c_str(), Ec.message().c_str());
+            }
+        };
+        if (HadRenderHooks && Renderer::ModRenderBridge::DeferAfterCurrentGpuWork(Teardown)) {
+            Utils::TraceLog(Utils::LogLevel::Info, "mods", "Scheduled deferred deletion of mod '%s' (%s)",
+                            ModId.c_str(), ModPath.c_str());
+            return true;
+        }
         if (ShutdownFn) ShutdownFn();
-        ModDetail::CleanupModHooksAndExtensions(ModId);
     }
     ModDetail::CloseLib(LibHandle);
 

@@ -65,7 +65,7 @@ void ResetAllNativeHooksLocked();
 void RemoveGuestHooksByOwnerLocked(const std::string& ModId);
 void RemoveNativeHooksByOwnerLocked(const std::string& ModId);
 void ResetAllExtensions();
-void ResetExtensionsByOwner(const std::string& ModId);
+bool ResetExtensionsByOwner(const std::string& ModId);
 
 void ApiSetDualViewActive(bool Active);
 void ApiSetSuppressCinemaHud(bool Suppress);

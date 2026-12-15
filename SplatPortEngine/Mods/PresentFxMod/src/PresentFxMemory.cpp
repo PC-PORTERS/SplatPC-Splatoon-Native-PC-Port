@@ -73,6 +73,7 @@ bool EnsureFxImage(VkDevice Device, VkPhysicalDevice PhysicalDevice, FxImage& Im
 
     Img.Width = Width;
     Img.Height = Height;
+    Img.Initialized = false;
     return true;
 }
 

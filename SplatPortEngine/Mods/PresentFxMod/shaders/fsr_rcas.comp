@@ -34,7 +34,7 @@ void main() {
     float lobe = max(-hitMin, hitMax);
 
     float sharp = clamp(pc.params.x, 0.0, 1.0);
-    float peak = -1.0 / mix(16.0, 4.0, sharp);
+    float peak = -1.0 / mix(16.0, 4.5, sharp);
     float w = clamp(lobe, peak, 0.0);
     float nz = 0.25 * (bL + dL + fL + hL) - eL;
     nz = clamp(abs(nz) / max(mx4L - mn4L, 1e-4), 0.0, 1.0);

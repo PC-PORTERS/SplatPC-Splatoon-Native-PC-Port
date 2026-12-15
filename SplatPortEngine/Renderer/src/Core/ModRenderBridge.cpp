@@ -15,6 +15,8 @@ struct RenderHookEntry {
     void* User{nullptr};
 };
 
+constexpr uint64_t kRenderHandleTag = 1ull << 63;
+
 std::mutex BridgeMutex;
 std::atomic<uint64_t> NextHandle{1};
 std::vector<RenderHookEntry> Entries;
@@ -22,6 +24,7 @@ std::atomic<bool> HasCallbacksAtomic{false};
 std::atomic<bool> HasPresentCallbacksAtomic{false};
 bool HasInitContext{false};
 SplatModVulkanContext LastContext{};
+void (*DeferCleanupHook)(std::function<void()> Fn){nullptr};
 
 static void SyncFlagsLocked() {
     HasCallbacksAtomic.store(!Entries.empty(), std::memory_order_release);
@@ -38,7 +41,7 @@ SplatModHookHandle ModRenderBridge::RegisterCallbacks(const SplatModRenderCallba
     SplatModVulkanContext Ctx{};
     {
         std::lock_guard Lock(Detail::BridgeMutex);
-        Handle = Detail::NextHandle.fetch_add(1u, std::memory_order_relaxed);
+        Handle = Detail::kRenderHandleTag | Detail::NextHandle.fetch_add(1u, std::memory_order_relaxed);
         Detail::Entries.push_back({Handle, Callbacks, User});
         Detail::SyncFlagsLocked();
         if (Detail::HasInitContext && Callbacks.on_init) {
@@ -51,6 +54,7 @@ SplatModHookHandle ModRenderBridge::RegisterCallbacks(const SplatModRenderCallba
 }
 
 bool ModRenderBridge::UnregisterCallbacks(SplatModHookHandle Handle) {
+    if ((Handle & Detail::kRenderHandleTag) == 0u) return false;
     std::lock_guard Lock(Detail::BridgeMutex);
     const size_t OldSize = Detail::Entries.size();
     std::erase_if(Detail::Entries, [Handle](const Detail::RenderHookEntry& E) { return E.Handle == Handle; });
@@ -63,6 +67,23 @@ void ModRenderBridge::Clear() {
     std::lock_guard Lock(Detail::BridgeMutex);
     Detail::Entries.clear();
     Detail::SyncFlagsLocked();
+}
+
+void ModRenderBridge::SetDeferCleanupHook(void (*Hook)(std::function<void()> Fn)) {
+    std::lock_guard Lock(Detail::BridgeMutex);
+    Detail::DeferCleanupHook = Hook;
+}
+
+bool ModRenderBridge::DeferAfterCurrentGpuWork(std::function<void()> Fn) {
+    if (!Fn) return false;
+    void (*Hook)(std::function<void()> Fn) = nullptr;
+    {
+        std::lock_guard Lock(Detail::BridgeMutex);
+        Hook = Detail::DeferCleanupHook;
+    }
+    if (!Hook) return false;
+    Hook(std::move(Fn));
+    return true;
 }
 
 bool ModRenderBridge::HasActiveCallbacks() {
@@ -135,7 +156,8 @@ bool ModRenderBridge::NotifyPresent(const SplatModPresentInfo& Info, SplatModPre
     for (const auto& E : Snapshot) {
         if (!E.Callbacks.on_present) continue;
         SplatModPresentOutput StepOut{};
-        if (E.Callbacks.on_present(&Current, &StepOut, E.User) && StepOut.image != nullptr) {
+        if (E.Callbacks.on_present(&Current, &StepOut, E.User) && StepOut.image != nullptr && StepOut.width > 0u &&
+            StepOut.height > 0u) {
             Out = StepOut;
             Modified = true;
             Current.src_image = StepOut.image;

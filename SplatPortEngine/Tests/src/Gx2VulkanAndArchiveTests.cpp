@@ -20,6 +20,8 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace SplatPortEngine::Tests {
@@ -324,6 +326,7 @@ TEST_CASE("PresentFxMod executes FXAA, SMAA, FSR 1.0, and Anime4K via ModRenderB
         }
     }
     VkBufferImageCopy Region{};
+    Region.bufferOffset = Span.Offset;
     Region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
     Region.imageExtent = {kW, kH, 1u};
     Vk::SyncImageForWrite(Src, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, true);
@@ -336,6 +339,37 @@ TEST_CASE("PresentFxMod executes FXAA, SMAA, FSR 1.0, and Anime4K via ModRenderB
     ViewDesc.Aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     const VkImageView SrcView = Vk::GetImageView(Src, ViewDesc);
     REQUIRE(SrcView != VK_NULL_HANDLE);
+
+    struct ScopedEnvReset {
+        struct Entry {
+            const char* Name;
+            std::optional<std::string> Saved;
+        };
+        std::vector<Entry> Entries;
+        explicit ScopedEnvReset(std::initializer_list<const char*> Names) {
+            for (const char* Name : Names) {
+                const char* Val = std::getenv(Name);
+                Entries.push_back({Name, Val ? std::optional<std::string>(Val) : std::nullopt});
+#ifdef _WIN32
+                _putenv_s(Name, "");
+#else
+                unsetenv(Name);
+#endif
+            }
+        }
+        ~ScopedEnvReset() {
+            for (const auto& E : Entries) {
+#ifdef _WIN32
+                _putenv_s(E.Name, E.Saved ? E.Saved->c_str() : "");
+#else
+                if (E.Saved) setenv(E.Name, E.Saved->c_str(), 1);
+                else unsetenv(E.Name);
+#endif
+            }
+        }
+    } EnvGuard({"SPLATPORT_AA_MODE", "RBREW_AA_MODE", "SPLATPORT_ANTIALIASING", "RBREW_ANTIALIASING",
+                "SPLATPORT_UPSCALER", "RBREW_UPSCALER", "SPLATPORT_UPSCALER_SHARPNESS",
+                "RBREW_UPSCALER_SHARPNESS"});
 
     auto RunCase = [&](const char* AaMode, const char* Upscaler, int Sharpness, uint32_t DstW, uint32_t DstH,
                        bool ExpectModified) {
@@ -385,6 +419,7 @@ TEST_CASE("PresentFxMod executes FXAA, SMAA, FSR 1.0, and Anime4K via ModRenderB
     RunCase("smaa", "off", 70, kW, kH, true);
     RunCase("off", "fsr", 80, kW * 2u, kH * 2u, true);
     RunCase("off", "fsr", 80, kW, kH, true);
+    RunCase("off", "fsr", 100, kW, kH, true);
     RunCase("smaa", "anime4k", 75, kW * 2u, kH * 2u, true);
 
     REQUIRE(Vk::GetValidationErrorCount() == 0u);

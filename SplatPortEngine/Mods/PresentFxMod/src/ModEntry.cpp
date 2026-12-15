@@ -104,7 +104,6 @@ SPLATMOD_EXPORT void splatmod_shutdown(void) {
     using namespace SplatPortEngine::Mods::PresentFx;
     ModState& State = GetModState();
 
-    OnVulkanShutdown(nullptr);
     if (State.Host && State.Host->unhook_extension) {
         if (State.RenderHandle != 0) {
             State.Host->unhook_extension(State.RenderHandle);
@@ -115,5 +114,6 @@ SPLATMOD_EXPORT void splatmod_shutdown(void) {
             State.MenuHandle = 0;
         }
     }
+    OnVulkanShutdown(nullptr);
     State.Host = nullptr;
 }

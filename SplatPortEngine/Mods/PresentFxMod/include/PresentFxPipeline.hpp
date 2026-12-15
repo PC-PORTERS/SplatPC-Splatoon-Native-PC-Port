@@ -14,6 +14,7 @@ struct FxImage {
     VkImageView View{VK_NULL_HANDLE};
     uint32_t Width{0u};
     uint32_t Height{0u};
+    bool Initialized{false};
 };
 
 bool EnsureFxImage(VkDevice Device, VkPhysicalDevice PhysicalDevice, FxImage& Img, uint32_t Width, uint32_t Height);

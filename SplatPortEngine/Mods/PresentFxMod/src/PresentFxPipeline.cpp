@@ -48,11 +48,14 @@ struct PipelineState {
     VkQueue Queue{VK_NULL_HANDLE};
     bool (*CompileGlsl)(uint32_t, const char*, uint32_t**, size_t*, char*, size_t){nullptr};
     void (*FreeSpirv)(uint32_t*){nullptr};
+    uint64_t (*GetRecordingSerial)(void){nullptr};
+    uint64_t (*GetCompletedSerial)(void){nullptr};
 
     VkDescriptorSetLayout SetLayout{VK_NULL_HANDLE};
     VkPipelineLayout PipelineLayout{VK_NULL_HANDLE};
     VkSampler LinearSampler{VK_NULL_HANDLE};
     std::array<VkPipeline, kPipeCount> Pipelines{};
+    std::array<bool, kPipeCount> PipelineFailed{};
     std::array<VkDescriptorPool, kPoolCount> Pools{};
     uint32_t PoolIndex{0u};
     uint32_t SetsUsedInPool{0u};
@@ -64,6 +67,12 @@ struct PipelineState {
     FxImage UpB{};
     FxImage Dummy{};
     bool DummyInitialized{false};
+
+    struct RetiredFxImage {
+        FxImage Img{};
+        uint64_t Serial{0u};
+    };
+    std::vector<RetiredFxImage> Retired;
 };
 
 PipelineState Fx;
@@ -184,11 +193,13 @@ static bool EnsureLayouts() {
 static VkPipeline PipelineFor(PipelineId Id) {
     if (!EnsureLayouts()) return VK_NULL_HANDLE;
     if (Fx.Pipelines[Id] != VK_NULL_HANDLE) return Fx.Pipelines[Id];
+    if (Fx.PipelineFailed[Id]) return VK_NULL_HANDLE;
     if (!Fx.CompileGlsl || !Fx.FreeSpirv) return VK_NULL_HANDLE;
 
     const std::filesystem::path ShaderPath = ResolveShadersDir() / kShaderFiles[Id];
     const auto Source = Utils::ReadTextFile(ShaderPath.string());
     if (!Source) {
+        Fx.PipelineFailed[Id] = true;
         LogMsg(SPLATMOD_LOG_ERROR, "missing compute shader file");
         return VK_NULL_HANDLE;
     }
@@ -198,6 +209,7 @@ static VkPipeline PipelineFor(PipelineId Id) {
     char LogBuf[512]{};
     if (!Fx.CompileGlsl(VK_SHADER_STAGE_COMPUTE_BIT, Source->c_str(), &Words, &WordCount, LogBuf, sizeof(LogBuf)) ||
         !Words || WordCount == 0u) {
+        Fx.PipelineFailed[Id] = true;
         LogMsg(SPLATMOD_LOG_ERROR, LogBuf[0] ? LogBuf : "failed to compile compute shader");
         if (Words) Fx.FreeSpirv(Words);
         return VK_NULL_HANDLE;
@@ -211,6 +223,7 @@ static VkPipeline PipelineFor(PipelineId Id) {
     const VkResult SmRes = vkCreateShaderModule(Fx.Device, &Sm, nullptr, &Mod);
     Fx.FreeSpirv(Words);
     if (SmRes != VK_SUCCESS || Mod == VK_NULL_HANDLE) {
+        Fx.PipelineFailed[Id] = true;
         LogMsg(SPLATMOD_LOG_ERROR, "vkCreateShaderModule failed");
         return VK_NULL_HANDLE;
     }
@@ -226,6 +239,7 @@ static VkPipeline PipelineFor(PipelineId Id) {
     const VkResult PipeRes = vkCreateComputePipelines(Fx.Device, VK_NULL_HANDLE, 1u, &Ci, nullptr, &Pipe);
     vkDestroyShaderModule(Fx.Device, Mod, nullptr);
     if (PipeRes != VK_SUCCESS) {
+        Fx.PipelineFailed[Id] = true;
         LogMsg(SPLATMOD_LOG_ERROR, "vkCreateComputePipelines failed");
         return VK_NULL_HANDLE;
     }
@@ -254,7 +268,7 @@ struct ImageRef {
 };
 
 static bool DispatchPass(VkCommandBuffer Cb, PipelineId PipeId, ImageRef In0, ImageRef In1, FxImage& Out, uint32_t SrcW,
-                         uint32_t SrcH, uint32_t DstW, uint32_t DstH, float Sharpness, bool OutFirstUse) {
+                         uint32_t SrcH, uint32_t DstW, uint32_t DstH, float Sharpness) {
     const VkPipeline Pipe = PipelineFor(PipeId);
     if (Pipe == VK_NULL_HANDLE) return false;
     const VkDescriptorSet Set = AllocateSet();
@@ -284,10 +298,12 @@ static bool DispatchPass(VkCommandBuffer Cb, PipelineId PipeId, ImageRef In0, Im
     }
     vkUpdateDescriptorSets(Fx.Device, 3u, Writes, 0u, nullptr);
 
+    const bool OutFirstUse = !Out.Initialized;
     TransitionToGeneral(Cb, Out.Handle, OutFirstUse ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
                         OutFirstUse ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                         OutFirstUse ? 0u : (VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT),
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    Out.Initialized = true;
 
     const PushConstants Pc{
         {float(SrcW), float(SrcH), 1.0f / float(std::max(1u, SrcW)), 1.0f / float(std::max(1u, SrcH))},
@@ -307,13 +323,28 @@ static bool DispatchPass(VkCommandBuffer Cb, PipelineId PipeId, ImageRef In0, Im
     return true;
 }
 
-static bool EnsurePooledImage(FxImage& Img, uint32_t W, uint32_t H, bool& OutFirstUse) {
-    const VkImage Prev = Img.Handle;
-    const uint32_t PrevW = Img.Width;
-    const uint32_t PrevH = Img.Height;
-    if (!EnsureFxImage(Fx.Device, Fx.PhysicalDevice, Img, W, H)) return false;
-    OutFirstUse = (Prev == VK_NULL_HANDLE || PrevW != W || PrevH != H);
-    return true;
+static void ReapRetiredImages() {
+    if (Fx.Device == VK_NULL_HANDLE || !Fx.GetCompletedSerial || Fx.Retired.empty()) return;
+    const uint64_t Done = Fx.GetCompletedSerial();
+    size_t OutIdx = 0u;
+    for (size_t I = 0u; I < Fx.Retired.size(); ++I) {
+        if (Fx.Retired[I].Serial <= Done) {
+            DestroyFxImage(Fx.Device, Fx.Retired[I].Img);
+        } else {
+            if (OutIdx != I) Fx.Retired[OutIdx] = Fx.Retired[I];
+            ++OutIdx;
+        }
+    }
+    Fx.Retired.resize(OutIdx);
+}
+
+static bool EnsurePooledImage(FxImage& Img, uint32_t W, uint32_t H) {
+    if (Img.Handle != VK_NULL_HANDLE && (Img.Width != W || Img.Height != H) && Fx.GetRecordingSerial &&
+        Fx.GetCompletedSerial) {
+        Fx.Retired.push_back({Img, Fx.GetRecordingSerial()});
+        Img = {};
+    }
+    return EnsureFxImage(Fx.Device, Fx.PhysicalDevice, Img, W, H);
 }
 
 struct PassContext {
@@ -327,17 +358,18 @@ static ImageRef RefOf(const FxImage& Img) {
     return {Img.Handle, Img.View, Img.Width, Img.Height};
 }
 
-static bool RunPass(const PassContext& C, PipelineId Id, ImageRef In0, ImageRef In1, FxImage& Out, bool FirstUse) {
-    return DispatchPass(C.Cb, Id, In0, In1, Out, In0.Width, In0.Height, Out.Width, Out.Height, C.Sharpness, FirstUse);
+static bool RunPass(const PassContext& C, PipelineId Id, ImageRef In0, ImageRef In1, FxImage& Out) {
+    return DispatchPass(C.Cb, Id, In0, In1, Out, In0.Width, In0.Height, Out.Width, Out.Height, C.Sharpness);
 }
 
 static bool StageSource(const PassContext& C, ImageRef& Cur) {
-    bool First = false;
-    if (!EnsurePooledImage(Fx.Staging, Cur.Width, Cur.Height, First)) return false;
+    if (!EnsurePooledImage(Fx.Staging, Cur.Width, Cur.Height)) return false;
+    const bool First = !Fx.Staging.Initialized;
     TransitionToGeneral(C.Cb, Fx.Staging.Handle, First ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
                         First ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                         First ? 0u : VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
                         VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    Fx.Staging.Initialized = true;
     VkImageBlit Blit{};
     Blit.srcSubresource = Blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u};
     Blit.srcOffsets[1] = {int32_t(Cur.Width), int32_t(Cur.Height), 1};
@@ -352,59 +384,52 @@ static bool StageSource(const PassContext& C, ImageRef& Cur) {
 }
 
 static bool ApplyFxaa(const PassContext& C, ImageRef& Cur) {
-    bool First = false;
-    if (!EnsurePooledImage(Fx.AaA, Cur.Width, Cur.Height, First)) return false;
-    if (!RunPass(C, kPipeFxaa, Cur, {}, Fx.AaA, First)) return false;
+    if (!EnsurePooledImage(Fx.AaA, Cur.Width, Cur.Height)) return false;
+    if (!RunPass(C, kPipeFxaa, Cur, {}, Fx.AaA)) return false;
     Cur = RefOf(Fx.AaA);
     return true;
 }
 
 static bool ApplySmaa(const PassContext& C, ImageRef& Cur) {
-    bool FirstA = false;
-    bool FirstB = false;
-    if (!EnsurePooledImage(Fx.AaA, Cur.Width, Cur.Height, FirstA) ||
-        !EnsurePooledImage(Fx.AaB, Cur.Width, Cur.Height, FirstB)) {
+    if (!EnsurePooledImage(Fx.AaA, Cur.Width, Cur.Height) ||
+        !EnsurePooledImage(Fx.AaB, Cur.Width, Cur.Height)) {
         return false;
     }
-    if (!RunPass(C, kPipeSmaaEdge, Cur, {}, Fx.AaA, FirstA)) return false;
-    if (!RunPass(C, kPipeSmaaWeight, RefOf(Fx.AaA), {}, Fx.AaB, FirstB)) return false;
-    if (!RunPass(C, kPipeSmaaBlend, Cur, RefOf(Fx.AaB), Fx.AaA, false)) return false;
+    if (!RunPass(C, kPipeSmaaEdge, Cur, {}, Fx.AaA)) return false;
+    if (!RunPass(C, kPipeSmaaWeight, RefOf(Fx.AaA), {}, Fx.AaB)) return false;
+    if (!RunPass(C, kPipeSmaaBlend, Cur, RefOf(Fx.AaB), Fx.AaA)) return false;
     Cur = RefOf(Fx.AaA);
     return true;
 }
 
-static bool EnsureUpscaleImages(const PassContext& C, bool& FirstA, bool& FirstB) {
-    return EnsurePooledImage(Fx.UpA, C.DstW, C.DstH, FirstA) && EnsurePooledImage(Fx.UpB, C.DstW, C.DstH, FirstB);
+static bool EnsureUpscaleImages(const PassContext& C) {
+    return EnsurePooledImage(Fx.UpA, C.DstW, C.DstH) && EnsurePooledImage(Fx.UpB, C.DstW, C.DstH);
 }
 
 static bool ApplyFsr(const PassContext& C, ImageRef& Cur) {
-    bool FirstA = false;
-    bool FirstB = false;
-    if (!EnsureUpscaleImages(C, FirstA, FirstB)) return false;
+    if (!EnsureUpscaleImages(C)) return false;
     if (Cur.Width == C.DstW && Cur.Height == C.DstH) {
-        if (!RunPass(C, kPipeFsrRcas, Cur, {}, Fx.UpA, FirstA)) return false;
+        if (!RunPass(C, kPipeFsrRcas, Cur, {}, Fx.UpA)) return false;
         Cur = RefOf(Fx.UpA);
         return true;
     }
-    if (!RunPass(C, kPipeFsrEasu, Cur, {}, Fx.UpA, FirstA)) return false;
-    if (!RunPass(C, kPipeFsrRcas, RefOf(Fx.UpA), {}, Fx.UpB, FirstB)) return false;
+    if (!RunPass(C, kPipeFsrEasu, Cur, {}, Fx.UpA)) return false;
+    if (!RunPass(C, kPipeFsrRcas, RefOf(Fx.UpA), {}, Fx.UpB)) return false;
     Cur = RefOf(Fx.UpB);
     return true;
 }
 
 static bool ApplyAnime4k(const PassContext& C, ImageRef& Cur) {
-    bool FirstA = false;
-    bool FirstB = false;
-    if (!EnsureUpscaleImages(C, FirstA, FirstB)) return false;
+    if (!EnsureUpscaleImages(C)) return false;
     if (Cur.Width != C.DstW || Cur.Height != C.DstH) {
-        if (!RunPass(C, kPipeAnime4kUpsample, Cur, {}, Fx.UpA, FirstA)) return false;
-        if (!RunPass(C, kPipeAnime4kThin, RefOf(Fx.UpA), {}, Fx.UpB, FirstB)) return false;
-        if (!RunPass(C, kPipeAnime4kRefine, RefOf(Fx.UpB), {}, Fx.UpA, false)) return false;
+        if (!RunPass(C, kPipeAnime4kUpsample, Cur, {}, Fx.UpA)) return false;
+        if (!RunPass(C, kPipeAnime4kThin, RefOf(Fx.UpA), {}, Fx.UpB)) return false;
+        if (!RunPass(C, kPipeAnime4kRefine, RefOf(Fx.UpB), {}, Fx.UpA)) return false;
         Cur = RefOf(Fx.UpA);
         return true;
     }
-    if (!RunPass(C, kPipeAnime4kThin, Cur, {}, Fx.UpA, FirstA)) return false;
-    if (!RunPass(C, kPipeAnime4kRefine, RefOf(Fx.UpA), {}, Fx.UpB, FirstB)) return false;
+    if (!RunPass(C, kPipeAnime4kThin, Cur, {}, Fx.UpA)) return false;
+    if (!RunPass(C, kPipeAnime4kRefine, RefOf(Fx.UpA), {}, Fx.UpB)) return false;
     Cur = RefOf(Fx.UpB);
     return true;
 }
@@ -449,6 +474,8 @@ void OnVulkanInit(const SplatModVulkanContext* Ctx, void*) {
     Detail::Fx.Queue = reinterpret_cast<VkQueue>(Ctx->queue);
     Detail::Fx.CompileGlsl = Ctx->compile_glsl;
     Detail::Fx.FreeSpirv = Ctx->free_spirv;
+    Detail::Fx.GetRecordingSerial = Ctx->get_recording_serial;
+    Detail::Fx.GetCompletedSerial = Ctx->get_completed_serial;
     volkLoadInstance(Detail::Fx.Instance);
     volkLoadDevice(Detail::Fx.Device);
     Detail::Fx.Ready = true;
@@ -465,6 +492,7 @@ bool OnVulkanPresent(const SplatModPresentInfo* Info, SplatModPresentOutput* Out
         return false;
     }
     if (!Detail::EnsureLayouts()) return false;
+    Detail::ReapRetiredImages();
     Detail::ResetDescriptorPool();
 
     const Detail::PassContext Ctx{
@@ -512,6 +540,7 @@ void OnVulkanShutdown(void*) {
         DestroyFxImage(Detail::Fx.Device, Detail::Fx.UpA);
         DestroyFxImage(Detail::Fx.Device, Detail::Fx.UpB);
         DestroyFxImage(Detail::Fx.Device, Detail::Fx.Dummy);
+        for (auto& R : Detail::Fx.Retired) DestroyFxImage(Detail::Fx.Device, R.Img);
     }
     Detail::Fx = {};
 }

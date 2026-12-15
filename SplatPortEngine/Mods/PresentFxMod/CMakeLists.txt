@@ -21,8 +21,9 @@ set_target_properties(SplatPortPresentFxMod PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/mods"
 )
 
-add_custom_command(TARGET SplatPortPresentFxMod POST_BUILD
+add_custom_target(SplatPortPresentFxShaders ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
         "$<TARGET_FILE_DIR:SplatPortPresentFxMod>/PresentFxShaders"
 )
+add_dependencies(SplatPortPresentFxMod SplatPortPresentFxShaders)

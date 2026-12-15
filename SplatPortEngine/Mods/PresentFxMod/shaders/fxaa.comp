@@ -37,7 +37,7 @@ void main() {
     float lSE = luma(sampleRgb(uv + vec2(px.x, px.y)));
     float edgeH = abs(lNW + lNE - 2.0 * lN) + 2.0 * abs(lW + lE - 2.0 * lM) + abs(lSW + lSE - 2.0 * lS);
     float edgeV = abs(lNW + lSW - 2.0 * lW) + 2.0 * abs(lN + lS - 2.0 * lM) + abs(lNE + lSE - 2.0 * lE);
-    bool horizontal = edgeH >= edgeV;
+    bool horizontal = edgeV >= edgeH;
     float l1 = horizontal ? lN : lW;
     float l2 = horizontal ? lS : lE;
     float g1 = abs(l1 - lM);

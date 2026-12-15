@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#define SPLATMOD_ABI_VERSION 2u
+#define SPLATMOD_ABI_VERSION 3u
 
 #ifdef __cplusplus
 #if defined(_WIN32)
@@ -169,6 +169,8 @@ typedef struct SplatModVulkanContext {
     bool (*compile_glsl)(uint32_t vk_shader_stage, const char* glsl_source, uint32_t** out_words,
                          size_t* out_word_count, char* out_log, size_t out_log_size);
     void (*free_spirv)(uint32_t* words);
+    uint64_t (*get_recording_serial)(void);
+    uint64_t (*get_completed_serial)(void);
 } SplatModVulkanContext;
 
 typedef struct SplatModDrawInfo {
