@@ -391,8 +391,7 @@ static bool ApplyFxaa(const PassContext& C, ImageRef& Cur) {
 }
 
 static bool ApplySmaa(const PassContext& C, ImageRef& Cur) {
-    if (!EnsurePooledImage(Fx.AaA, Cur.Width, Cur.Height) ||
-        !EnsurePooledImage(Fx.AaB, Cur.Width, Cur.Height)) {
+    if (!EnsurePooledImage(Fx.AaA, Cur.Width, Cur.Height) || !EnsurePooledImage(Fx.AaB, Cur.Width, Cur.Height)) {
         return false;
     }
     if (!RunPass(C, kPipeSmaaEdge, Cur, {}, Fx.AaA)) return false;
