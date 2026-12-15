@@ -42,8 +42,8 @@ static bool DrawNavItem(OverlayState& S, const char* Id, std::string_view Label,
                           ImGui::GetColorU32(ImVec4(AccentCol.x, AccentCol.y, AccentCol.z, BarAlpha)), 1.5f * Scale);
     }
     if (Focused) {
-        Dl->AddRect(P0, P1, ImGui::GetColorU32(ImVec4(AccentCol.x, AccentCol.y, AccentCol.z, 0.90f)), 3.0f * Scale,
-                    0, 1.5f * Scale);
+        Dl->AddRect(P0, P1, ImGui::GetColorU32(ImVec4(AccentCol.x, AccentCol.y, AccentCol.z, 0.90f)), 3.0f * Scale, 0,
+                    1.5f * Scale);
     }
 
     const char* LabelBegin = Label.empty() ? "" : Label.data();
@@ -172,10 +172,10 @@ void BuildSettingsMenuWindow(OverlayState& S) {
     const float UiScale = std::max(0.5f, ImGui::GetIO().FontGlobalScale);
     const float MaxW = std::max(200.0f, Viewport->WorkSize.x - 24.0f);
     const float MaxH = std::max(200.0f, Viewport->WorkSize.y - 24.0f);
-    const float WinW = std::clamp(Viewport->WorkSize.x * 0.80f, std::min(720.0f * UiScale, MaxW),
-                                  std::min(1160.0f * UiScale, MaxW));
-    const float WinH = std::clamp(Viewport->WorkSize.y * 0.82f, std::min(500.0f * UiScale, MaxH),
-                                  std::min(760.0f * UiScale, MaxH));
+    const float WinW =
+        std::clamp(Viewport->WorkSize.x * 0.80f, std::min(720.0f * UiScale, MaxW), std::min(1160.0f * UiScale, MaxW));
+    const float WinH =
+        std::clamp(Viewport->WorkSize.y * 0.82f, std::min(500.0f * UiScale, MaxH), std::min(760.0f * UiScale, MaxH));
     ImGui::SetNextWindowPos(Center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(WinW, WinH), ImGuiCond_Always);
 
