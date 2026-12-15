@@ -104,6 +104,29 @@ func TestHasLinuxDisplayDriver(t *testing.T) {
 			t.Errorf("expected true when SDL_VIDEO_DRIVER_WAYLAND is enabled")
 		}
 	})
+	t.Run("build dir config when not installed to prefix", func(t *testing.T) {
+		prefix := t.TempDir()
+		buildDir := t.TempDir()
+		cfg := filepath.Join(buildDir, "include-config-release", "build_config", "SDL_build_config.h")
+		writeDummy(t, cfg)
+		_ = os.WriteFile(cfg, []byte("#define SDL_VIDEO_DRIVER_WAYLAND 1\n"), 0644)
+		if !hasLinuxDisplayDriver(prefix, buildDir) {
+			t.Errorf("expected true when SDL_build_config.h is in buildDir")
+		}
+	})
+	t.Run("libSDL3.a fallback", func(t *testing.T) {
+		prefix := t.TempDir()
+		lib := filepath.Join(prefix, "lib", "libSDL3.a")
+		writeDummy(t, lib)
+		_ = os.WriteFile(lib, []byte("!<arch>\nDUMMY_bootstrap\x00"), 0644)
+		if hasLinuxDisplayDriver(prefix) {
+			t.Errorf("expected false when libSDL3.a lacks X11/Wayland bootstrap")
+		}
+		_ = os.WriteFile(lib, []byte("!<arch>\nWayland_bootstrap\x00"), 0644)
+		if !hasLinuxDisplayDriver(prefix) {
+			t.Errorf("expected true when libSDL3.a has Wayland_bootstrap")
+		}
+	})
 }
 
 func TestPatchSDL3WaylandIncludeOrder(t *testing.T) {

@@ -249,7 +249,7 @@ func installGraphicsDependencies(b dependencyBuilder) error {
 			b.log("Rebuilding %s with the current Vulkan-only profile...", dep.name)
 			_ = os.RemoveAll(prefix)
 			_ = os.RemoveAll(filepath.Join(b.buildDir, dep.name+"-build"))
-		} else if runtime.GOOS == "linux" && dep.name == sdl3Dependency.name && !hasLinuxDisplayDriver(prefix) {
+		} else if runtime.GOOS == "linux" && dep.name == sdl3Dependency.name && !hasLinuxDisplayDriver(prefix, filepath.Join(b.buildDir, dep.name+"-build")) {
 			b.log("Rebuilding %s (previous build has no X11 or Wayland video driver)...", dep.name)
 			_ = os.RemoveAll(prefix)
 			_ = os.RemoveAll(filepath.Join(b.buildDir, dep.name+"-build"))
@@ -259,7 +259,7 @@ func installGraphicsDependencies(b dependencyBuilder) error {
 	if err != nil {
 		return err
 	}
-	if runtime.GOOS == "linux" && !hasLinuxDisplayDriver(b.prefix(sdl3Dependency)) {
+	if runtime.GOOS == "linux" && !hasLinuxDisplayDriver(b.prefix(sdl3Dependency), filepath.Join(b.buildDir, sdl3Dependency.name+"-build")) {
 		return fmt.Errorf("SDL3 built without an X11 or Wayland video driver (only dummy/offscreen would be available). Install X11 or Wayland development headers (e.g. libx11-dev, libxext-dev, libxrandr-dev, libxi-dev, libxcursor-dev, or libwayland-dev, libxkbcommon-dev), or on immutable distros (SteamOS, Bazzite, Fedora Silverblue) build inside a distrobox/toolbox container with those headers")
 	}
 	ensureVulkanOnlyMarker(b.prefix(sdl3Dependency), sdlDir, vulkanOnlyMarkers[sdl3Dependency.name])
@@ -271,31 +271,46 @@ func installGraphicsDependencies(b dependencyBuilder) error {
 	return nil
 }
 
-// hasLinuxDisplayDriver reports whether the installed SDL3 prefix has at least
-// one real Linux display driver (X11 or Wayland) enabled in SDL_build_config.h.
-func hasLinuxDisplayDriver(prefix string) bool {
-	cfgPath := filepath.Join(prefix, "include", "SDL3", "SDL_build_config.h")
-	data, err := os.ReadFile(cfgPath)
-	if err != nil {
-		var foundPath string
-		_ = filepath.WalkDir(prefix, func(path string, entry os.DirEntry, walkErr error) error {
-			if walkErr == nil && !entry.IsDir() && entry.Name() == "SDL_build_config.h" {
-				foundPath = path
-			}
-			return nil
-		})
-		if foundPath == "" {
-			return false
+// hasLinuxDisplayDriver reports whether the installed SDL3 prefix (or its build
+// directory) has at least one real Linux display driver (X11 or Wayland).
+// SDL3 does not install SDL_build_config.h into the install prefix, so we check
+// SDL_build_config.h in any provided buildDirs first and fall back to checking
+// libSDL3.a for X11_bootstrap / Wayland_bootstrap symbols.
+func hasLinuxDisplayDriver(prefix string, buildDirs ...string) bool {
+	searchRoots := append([]string{prefix}, buildDirs...)
+	for _, root := range searchRoots {
+		if root == "" {
+			continue
 		}
-		data, err = os.ReadFile(foundPath)
-		if err != nil {
+		var cfgPaths []string
+		direct := filepath.Join(root, "include", "SDL3", "SDL_build_config.h")
+		if _, err := os.Stat(direct); err == nil {
+			cfgPaths = append(cfgPaths, direct)
+		} else {
+			_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+				if walkErr == nil && !entry.IsDir() && entry.Name() == "SDL_build_config.h" {
+					cfgPaths = append(cfgPaths, path)
+				}
+				return nil
+			})
+		}
+		for _, cfgPath := range cfgPaths {
+			data, err := os.ReadFile(cfgPath)
+			if err != nil {
+				continue
+			}
+			for _, line := range strings.Split(string(data), "\n") {
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "#define SDL_VIDEO_DRIVER_X11 1" || trimmed == "#define SDL_VIDEO_DRIVER_WAYLAND 1" {
+					return true
+				}
+			}
 			return false
 		}
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "#define SDL_VIDEO_DRIVER_X11 1" || trimmed == "#define SDL_VIDEO_DRIVER_WAYLAND 1" {
-			return true
+	if libPath, ok := findFile(prefix, "libSDL3.a", "libSDL3-static.a"); ok {
+		if data, err := os.ReadFile(libPath); err == nil {
+			return bytes.Contains(data, []byte("X11_bootstrap\x00")) || bytes.Contains(data, []byte("Wayland_bootstrap\x00"))
 		}
 	}
 	return false
