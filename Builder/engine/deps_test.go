@@ -106,6 +106,31 @@ func TestHasLinuxDisplayDriver(t *testing.T) {
 	})
 }
 
+func TestPatchSDL3WaylandIncludeOrder(t *testing.T) {
+	source := t.TempDir()
+	cmakeFile := filepath.Join(source, "cmake", "sdlchecks.cmake")
+	writeDummy(t, cmakeFile)
+	orig := "      sdl_include_directories(PRIVATE SYSTEM BEFORE \"${SDL3_BINARY_DIR}/wayland-generated-protocols\")\n"
+	if err := os.WriteFile(cmakeFile, []byte(orig), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := patchSDL3WaylandIncludeOrder(source); err != nil {
+		t.Fatalf("patchSDL3WaylandIncludeOrder failed: %v", err)
+	}
+	got, err := os.ReadFile(cmakeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "      sdl_include_directories(PRIVATE BEFORE \"${SDL3_BINARY_DIR}/wayland-generated-protocols\")\n"
+	if string(got) != want {
+		t.Errorf("got %q, want %q", string(got), want)
+	}
+	// Idempotent on second call.
+	if err := patchSDL3WaylandIncludeOrder(source); err != nil {
+		t.Fatalf("second patchSDL3WaylandIncludeOrder failed: %v", err)
+	}
+}
+
 func TestWriteNlohmannConfig(t *testing.T) {
 	dir := t.TempDir()
 	prefix := filepath.Join(dir, "nlohmann_json")

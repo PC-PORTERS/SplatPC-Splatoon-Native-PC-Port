@@ -94,6 +94,11 @@ func (b dependencyBuilder) install(dep sourceDependency) (string, error) {
 			return "", fmt.Errorf("extracting %s: %w", dep.name, err)
 		}
 	}
+	if dep.name == sdl3Dependency.name {
+		if err := patchSDL3WaylandIncludeOrder(source); err != nil {
+			return "", err
+		}
+	}
 
 	prefix := b.prefix(dep)
 	_ = os.RemoveAll(prefix)
@@ -294,6 +299,27 @@ func hasLinuxDisplayDriver(prefix string) bool {
 		}
 	}
 	return false
+}
+
+// patchSDL3WaylandIncludeOrder removes SYSTEM from SDL3's generated Wayland
+// protocol include directory so zig cc (-isystem after /usr/include) cannot
+// shadow SDL's bundled wayland-client-protocol.h with older system headers.
+func patchSDL3WaylandIncludeOrder(source string) error {
+	path := filepath.Join(source, "cmake", "sdlchecks.cmake")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	const oldLine = `sdl_include_directories(PRIVATE SYSTEM BEFORE "${SDL3_BINARY_DIR}/wayland-generated-protocols")`
+	const newLine = `sdl_include_directories(PRIVATE BEFORE "${SDL3_BINARY_DIR}/wayland-generated-protocols")`
+	if !bytes.Contains(data, []byte(oldLine)) {
+		return nil
+	}
+	updated := bytes.ReplaceAll(data, []byte(oldLine), []byte(newLine))
+	return os.WriteFile(path, updated, 0644)
 }
 
 // zlibStaticNames are the static library names zlib's CMake build installs.
