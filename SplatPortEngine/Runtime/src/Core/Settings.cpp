@@ -127,6 +127,7 @@ static void PublishValues(const Values& V) {
     Disp.ShowPerfOverlay.store(V.FpsOverlay, std::memory_order_relaxed);
     Disp.ShowSimpleOverlay.store(V.SimpleOverlay, std::memory_order_relaxed);
     Disp.ImGuiScale.store(V.ImGuiScale, std::memory_order_relaxed);
+    Disp.ResolutionIndex.store(V.ResolutionIndex, std::memory_order_relaxed);
     if (!Disp.HasExplicitTargetSize.load(std::memory_order_relaxed)) {
         uint32_t W = 1280u, H = 720u;
         switch (static_cast<Resolution>(V.ResolutionIndex)) {
@@ -181,6 +182,7 @@ void Load() {
     }
     Normalize(V);
     Detail::StoredActiveResolution() = V.ResolutionIndex;
+    Renderer::Ui::GetDisplayConfig().ActiveResolutionIndex.store(V.ResolutionIndex, std::memory_order_relaxed);
     Detail::StoredValues() = V;
     Renderer::Ui::LoadDisplayConfig(ResolveSettingsPath().string());
     PublishValues(V);

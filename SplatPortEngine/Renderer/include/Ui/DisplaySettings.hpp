@@ -27,6 +27,8 @@ struct DisplayConfig {
     std::atomic<uint32_t> TargetWidth{1280u};
     std::atomic<uint32_t> TargetHeight{720u};
     std::atomic<bool> HasExplicitTargetSize{false};
+    std::atomic<int> ResolutionIndex{0};
+    std::atomic<int> ActiveResolutionIndex{0};
     std::atomic<float> ImGuiScale{1.0f};
     std::atomic<bool> ShowSimpleOverlay{false};
     std::atomic<bool> ShowPerfOverlay{false};

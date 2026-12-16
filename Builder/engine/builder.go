@@ -25,6 +25,7 @@ var ReleaseTag string
 var firstPartyModTargets = []string{
 	"SplatPortDiscordRpcMod",
 	"SplatPortPlazaSixtyFpsMod",
+	"SplatPortPresentFxMod",
 }
 
 func versionDefines(releaseTag string) []string {
