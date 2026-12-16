@@ -22,9 +22,20 @@ void DrawBindingsTable(KeybindUiState& State, Settings::Values& Values, bool Con
         return;
     }
 
+    const float AvailW = ImGui::GetContentRegionAvail().x;
+    float BindingW = 195.0f * Scale;
+    float ClearW = 56.0f * Scale;
+    const float MinActionW = std::min(AvailW * 0.40f, 160.0f * Scale);
+    const float MaxFixedW = std::max(0.0f, AvailW - MinActionW);
+    if (MaxFixedW > 0.0f && BindingW + ClearW > MaxFixedW) {
+        const float Ratio = MaxFixedW / (BindingW + ClearW);
+        BindingW *= Ratio;
+        ClearW *= Ratio;
+    }
+
     ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-    ImGui::TableSetupColumn("Binding", ImGuiTableColumnFlags_WidthFixed, 195.0f * Scale);
-    ImGui::TableSetupColumn("Clear", ImGuiTableColumnFlags_WidthFixed, 56.0f * Scale);
+    ImGui::TableSetupColumn("Binding", ImGuiTableColumnFlags_WidthFixed, BindingW);
+    ImGui::TableSetupColumn("Clear", ImGuiTableColumnFlags_WidthFixed, ClearW);
     ImGui::TableHeadersRow();
 
     const char* CurrentSection = nullptr;

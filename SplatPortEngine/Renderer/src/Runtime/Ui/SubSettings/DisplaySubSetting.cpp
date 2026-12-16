@@ -42,9 +42,12 @@ static bool DrawResolutionSection(DisplayConfig& Cfg) {
     int ResIdx = std::clamp(Cfg.ResolutionIndex.load(std::memory_order_relaxed), 0, 5);
     if (ImGui::Combo("Render resolution", &ResIdx, ResLabels, 6)) {
         Cfg.ResolutionIndex.store(ResIdx, std::memory_order_relaxed);
+        Cfg.HasExplicitTargetSize.store(false, std::memory_order_relaxed);
         Dirty = true;
     }
-    if (ResIdx != Cfg.ActiveResolutionIndex.load(std::memory_order_relaxed)) {
+    if (Cfg.HasExplicitTargetSize.load(std::memory_order_relaxed)) {
+        ImGui::TextDisabled("Custom target_width/target_height active in settings.ini; selecting a preset clears it.");
+    } else if (ResIdx != Cfg.ActiveResolutionIndex.load(std::memory_order_relaxed)) {
         ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1.0f), "Restart the game to apply the new render resolution.");
     } else {
         ImGui::TextDisabled("Changes take effect after restart.");
