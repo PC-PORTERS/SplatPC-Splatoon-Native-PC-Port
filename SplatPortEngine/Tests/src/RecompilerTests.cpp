@@ -35,7 +35,7 @@ TEST_CASE("PPC assembler and decoder round-trip", "[recompiler][ppc]") {
 TEST_CASE("Manifest text parser extracts sections and globals", "[recompiler][manifest]") {
     const std::string Sample = R"(
 [manifest]
-format = rebrew-manifest/1
+format = splatport-manifest/1
 id = test-rev
 
 [identity]
@@ -44,7 +44,7 @@ sda_base = 0x10277580
 sda2_base = 0x10008000
 
 [modules]
-gx2 = os/gx2/gx2_addrs.h
+gx2 = Addresses/Gx2Addrs.hpp
 
 [globals]
 RenderManager = 0x101E7BDC

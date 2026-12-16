@@ -133,8 +133,8 @@ static void InterpPresentMid() {
 }
 
 void RegisterInterpHooks() {
-    FrameInterp::SetScanHoldHooks(InterpHoldScan, InterpPresentScan, InterpPresentHeld, InterpKeepMid,
-                                  InterpPresentMid);
+    Renderer::Gx2::FrameInterp::SetScanHoldHooks(InterpHoldScan, InterpPresentScan, InterpPresentHeld, InterpKeepMid,
+                                                 InterpPresentMid);
 }
 
 void DestroyInterpImages() {

@@ -21,11 +21,7 @@ static void AcInitialize(CPUState* Cpu) {
 }
 
 static void AcConnect(CPUState* Cpu) {
-    static const bool ForceOk = [] {
-        const std::string Value = Utils::GetEnv("SPLATPORT_AC_CONNECT");
-        return Value == "ok";
-    }();
-    Ret(Cpu) = (ForceOk || AcOnline()) ? 0u : AcResultNotConnected;
+    Ret(Cpu) = AcOnline() ? 0u : AcResultNotConnected;
 }
 
 static void AcClose(CPUState* Cpu) {

@@ -10,7 +10,7 @@ void PrintUsage(const char* Prog) {
            "Commands:\n"
            "  recompile   Recompile an RPX to C++ (default)\n"
            "  audit       Write read-only discovery/CFG/semantics JSON inventory\n"
-           "  manifest    list|verify|seal|emit|show [file]  Per-image guest data\n"
+           "  manifest    list|verify|emit|show [file]  Per-image guest data\n"
            "  inspect     Inspect binary structure\n"
            "  symbols     List symbols\n"
            "  sections    List sections\n"

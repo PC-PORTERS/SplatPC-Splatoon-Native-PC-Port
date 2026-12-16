@@ -19,10 +19,6 @@
 
 namespace SplatPortEngine::Tools::CachePrepare {
 
-inline constexpr uint32_t TranslationMagic = Renderer::Gx2::TranslationMagic;
-inline constexpr uint32_t TranslationVersion = Renderer::Gx2::TranslationVersionGlsl;
-inline constexpr uint32_t TranslationPackMagic = 0x50544252u; // "RBTP"
-inline constexpr uint32_t TranslationPackVersion = 2u;
 inline constexpr uint32_t WarmMagic = 0x4D574252u; // "RBWM"
 inline constexpr uint32_t WarmVersion = 2u;
 inline constexpr uint32_t ExactKeyTag = Renderer::Gx2::ExactKeyTag;

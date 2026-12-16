@@ -17,7 +17,7 @@ namespace StreamOutMirrorDetail {
 struct GpuMirror {
     uint32_t Addr{0};
     uint32_t Size{0};
-    uint64_t CpuWritten{WriteUntracked};
+    uint64_t CpuWritten{Renderer::Gx2::WriteUntracked};
     uint64_t GuestWritten{0};
     uint64_t GuestHash{0};
     uint64_t LastUseSerial{0};
@@ -141,7 +141,7 @@ bool CopyStreamoutToGpuMirror(VkCommandBuffer Cb, uint8_t* Mem, uint32_t Addr, u
     }
     Slot->Addr = Addr;
     Slot->Size = Size;
-    Slot->CpuWritten = Mem ? WriteGeneration(Mem, Addr, Size) : WriteUntracked;
+    Slot->CpuWritten = Mem ? Renderer::Gx2::WriteGeneration(Mem, Addr, Size) : Renderer::Gx2::WriteUntracked;
     Slot->GuestWritten = (Mem && ::SplatPortEngine::Renderer::Gx2::GuestWriteTrackingEnabled())
                              ? ::SplatPortEngine::Renderer::Gx2::GuestWriteGeneration(Addr, Size)
                              : 0u;
@@ -165,9 +165,9 @@ bool TryResolveGpuStreamoutBuffer(uint8_t* Mem, uint32_t Addr, uint32_t Size, Vk
         if (!M.Valid || !M.Buf.Handle) continue;
         if (Addr < M.Addr || End > uint64_t(M.Addr) + M.Size) continue;
         bool Stale = false;
-        if (M.CpuWritten != WriteUntracked && Mem) {
-            const uint64_t Cur = WriteGeneration(Mem, M.Addr, M.Size);
-            Stale = (Cur == WriteUntracked || Cur > M.CpuWritten);
+        if (M.CpuWritten != Renderer::Gx2::WriteUntracked && Mem) {
+            const uint64_t Cur = Renderer::Gx2::WriteGeneration(Mem, M.Addr, M.Size);
+            Stale = (Cur == Renderer::Gx2::WriteUntracked || Cur > M.CpuWritten);
         } else if (::SplatPortEngine::Renderer::Gx2::GuestWriteTrackingEnabled() && Mem &&
                    ::SplatPortEngine::Renderer::Gx2::GuestWriteGeneration(M.Addr, M.Size) != M.GuestWritten) {
             Stale = true;

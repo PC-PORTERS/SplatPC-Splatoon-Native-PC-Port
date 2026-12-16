@@ -26,7 +26,7 @@ struct BatchEntry {
     uint64_t SubmitSerial{0};
     uint32_t Mask{0};
     uint32_t Count{0};
-    const R700TranslationInfo* Info{nullptr};
+    const Renderer::Gx2::R700TranslationInfo* Info{nullptr};
     bool Active{false};
 };
 

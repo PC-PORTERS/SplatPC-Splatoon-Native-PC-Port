@@ -231,7 +231,7 @@ static void LinkProgramList(std::vector<WarmDetail::WarmProgRec> Programs, std::
             for (size_t I; (I = Next.fetch_add(1, std::memory_order_relaxed)) < Programs.size();) {
                 const auto& P = Programs[I];
                 std::string Vs, Ps;
-                std::array<R700TranslationInfo, 2> Info{};
+                std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
                 TranslationSpirvKeys SpirvKeys{};
                 if (LoadTranslation(P.Key, Vs, Ps, Info, &SpirvKeys) && !FindCachedProgram(P.Key)) {
                     bool Reused = false;

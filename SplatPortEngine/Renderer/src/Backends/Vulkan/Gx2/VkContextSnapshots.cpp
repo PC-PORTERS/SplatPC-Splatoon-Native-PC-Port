@@ -43,14 +43,14 @@ void RestoreContextState(uint32_t ContextState, uint8_t* Mem) {
     S.DepthTargetKey = Snap.DepthTargetKey;
     S.CurVs = Snap.VertexShader;
     S.CurPs = Snap.PixelShader;
-    S.CurVsInfo =
-        (!Snap.VertexFromRegs && Snap.VertexShader && Mem)
-            ? ReadShaderProgramInfo({Mem, ::SplatPortEngine::Common::MemoryLayout::ArenaEnd}, Snap.VertexShader, false)
-            : ShaderProgramInfo{};
-    S.CurPsInfo =
-        (!Snap.PixelFromRegs && Snap.PixelShader && Mem)
-            ? ReadShaderProgramInfo({Mem, ::SplatPortEngine::Common::MemoryLayout::ArenaEnd}, Snap.PixelShader, true)
-            : ShaderProgramInfo{};
+    S.CurVsInfo = (!Snap.VertexFromRegs && Snap.VertexShader && Mem)
+                      ? Renderer::Gx2::ReadShaderProgramInfo({Mem, ::SplatPortEngine::Common::MemoryLayout::ArenaEnd},
+                                                             Snap.VertexShader, false)
+                      : Renderer::Gx2::ShaderProgramInfo{};
+    S.CurPsInfo = (!Snap.PixelFromRegs && Snap.PixelShader && Mem)
+                      ? Renderer::Gx2::ReadShaderProgramInfo({Mem, ::SplatPortEngine::Common::MemoryLayout::ArenaEnd},
+                                                             Snap.PixelShader, true)
+                      : Renderer::Gx2::ShaderProgramInfo{};
     S.CurVsAttribs = Snap.CurVsAttribs;
     S.VsFromRegs = Snap.VertexFromRegs;
     S.PsFromRegs = Snap.PixelFromRegs;

@@ -11,7 +11,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
 struct BoundTexture {
     uint32_t Address{0};
-    std::array<uint8_t, SurfaceOffset::SizeOf + 0x28> Descriptor{};
+    std::array<uint8_t, Renderer::Gx2::SurfaceOffset::SizeOf + 0x28> Descriptor{};
 };
 
 struct AttribBufferState {

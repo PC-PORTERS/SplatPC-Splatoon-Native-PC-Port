@@ -146,9 +146,9 @@ ShaderStageGlsl DecompileStage(std::span<const uint8_t> Bytecode, std::span<cons
 
         const std::string_view Src(Result.shader->strBuf_shaderSource->c_str(),
                                    Result.shader->strBuf_shaderSource->size());
-        // Name matches LatteDecompilerEmitGLSLHeader.hpp (rbrew_base_instance).
+        // Name matches LatteDecompilerEmitGLSLHeader.hpp (splatport_base_instance).
         static constexpr std::string_view PushDecl =
-            "layout(push_constant) uniform RbrewPushConstants { int rbrew_base_instance; };\n";
+            "layout(push_constant) uniform SplatPortPushConstants { int splatport_base_instance; };\n";
         if (!IsPixel) {
             const size_t Newline = Src.find('\n');
             const size_t Prefix = (Newline != std::string_view::npos) ? Newline + 1u : 0u;

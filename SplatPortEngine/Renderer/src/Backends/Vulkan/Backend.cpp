@@ -6,7 +6,7 @@
 
 namespace SplatPortEngine::Renderer::Backends {
 
-Gx2::HostMemoryStats Backend::QueryHostMemoryStats() {
+Renderer::Gx2::HostMemoryStats Backend::QueryHostMemoryStats() {
     return Backends::Gx2::QueryHostMemoryStats();
 }
 
@@ -16,7 +16,7 @@ bool Backend::SetDisplayResolution(uint32_t Width, uint32_t Height) {
 
 void Backend::InitRenderer() {
     Backends::Gx2::InitRenderer();
-    InitDebugUi(Gx2::GetAsyncWindow());
+    InitDebugUi(Renderer::Gx2::GetAsyncWindow());
 }
 
 void Backend::ShutdownRenderer() {

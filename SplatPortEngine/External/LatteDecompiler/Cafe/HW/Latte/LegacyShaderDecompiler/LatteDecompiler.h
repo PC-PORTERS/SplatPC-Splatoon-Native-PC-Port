@@ -241,7 +241,7 @@ struct LatteDecompilerOptions {
     // rendered output is the verified reference: clip depth is always
     // -1..1 (fixed-function depth conversion when supported, shader fallback
     // otherwise), gl_FragCoord keeps the
-    // GPU .zw form, rbrew_instance_index adds a push-constant base instance, and the
+    // GPU .zw form, splatport_instance_index adds a push-constant base instance, and the
     // rasterizer point size comes from render state (the GPU backend never
     // enables shader-written point sizes).
     bool nativeVulkan{false};

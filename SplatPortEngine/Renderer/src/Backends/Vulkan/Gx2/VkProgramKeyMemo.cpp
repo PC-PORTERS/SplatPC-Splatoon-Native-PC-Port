@@ -34,7 +34,7 @@ bool MemoMatches(ExactKeyMemoEntry& M, const RenderState& S, const uint8_t* Mem,
         M.FetchRev != FetchRev || !ExactMemoRegistersMatch(M, S)) {
         return false;
     }
-    const bool Untracked = (VsWritten == WriteUntracked || PsWritten == WriteUntracked);
+    const bool Untracked = (VsWritten == Renderer::Gx2::WriteUntracked || PsWritten == Renderer::Gx2::WriteUntracked);
     const bool TrackWrites = Untracked && GuestWriteTrackingEnabled();
     if (M.ShaderStamp == Stamp) {
         if (Untracked && M.VerifiedEpoch == Epoch &&
@@ -68,7 +68,7 @@ bool MemoMatches(ExactKeyMemoEntry& M, const RenderState& S, const uint8_t* Mem,
 
 Program* TryResolveProgramMemo(const RenderState& S, uint8_t* Mem, uint32_t VsAddr, uint32_t VsSize, uint32_t PsAddr,
                                uint32_t PsSize, uint64_t FetchRev, uint32_t Rect, uint32_t Points, uint64_t& OutKey) {
-    const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
+    const uint64_t Epoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
     const uint64_t Stamp = ProgramMemoDetail::ShaderInvalidations.QueryStamp(VsAddr, VsSize) ^
                            (ProgramMemoDetail::ShaderInvalidations.QueryStamp(PsAddr, PsSize) * 0x9E3779B97F4A7C15ull);
     const uint32_t Sig = ProgramMemoStateSig(S);
@@ -79,10 +79,12 @@ Program* TryResolveProgramMemo(const RenderState& S, uint8_t* Mem, uint32_t VsAd
         return HitFast;
     }
 
-    WriteRange Checks[2] = {{VsAddr, VsSize}, {PsAddr, PsSize}};
-    WriteGenerations(Mem, Checks, 2u);
-    const uint64_t VsWritten = Checks[0].Generation, PsWritten = Checks[1].Generation, Batch = WriteWatchBatchId();
-    const bool TrackWrites = GuestWriteTrackingEnabled() && VsWritten == WriteUntracked && PsWritten == WriteUntracked;
+    Renderer::Gx2::WriteRange Checks[2] = {{VsAddr, VsSize}, {PsAddr, PsSize}};
+    Renderer::Gx2::WriteGenerations(Mem, Checks, 2u);
+    const uint64_t VsWritten = Checks[0].Generation, PsWritten = Checks[1].Generation,
+                   Batch = Renderer::Gx2::WriteWatchBatchId();
+    const bool TrackWrites = GuestWriteTrackingEnabled() && VsWritten == Renderer::Gx2::WriteUntracked &&
+                             PsWritten == Renderer::Gx2::WriteUntracked;
     const uint64_t VsWGen = TrackWrites ? GuestWriteGeneration(VsAddr, VsSize) : 0u;
     const uint64_t PsWGen = TrackWrites ? GuestWriteGeneration(PsAddr, PsSize) : 0u;
 
@@ -110,7 +112,7 @@ Program* TryResolveProgramMemo(const RenderState& S, uint8_t* Mem, uint32_t VsAd
     Program* Hit = (Pm.Valid && Pm.Key == OutKey && Pm.Prog) ? Pm.Prog : FindCachedProgram(OutKey);
     if (!Hit) return nullptr;
     Pm = {OutKey, Hit, true};
-    if (VsWritten == WriteUntracked && PsWritten == WriteUntracked) {
+    if (VsWritten == Renderer::Gx2::WriteUntracked && PsWritten == Renderer::Gx2::WriteUntracked) {
         StoreFastResolveKey(Fast, S, Mem, VsAddr, VsSize, PsAddr, PsSize, FetchRev, Rect, Points, Epoch, Stamp, VsWGen,
                             PsWGen, TrackWrites && Slot->StableEpochs >= 2u, Slot->ReadsValid, Slot->PsTexMask,
                             Slot->VsTexMask, Slot->TexBits.data(), Hit);
@@ -130,7 +132,7 @@ Program* LookupProgramMru(uint64_t ExactKey) {
 
 void RecordProgramMemo(const RenderState& S, const uint8_t* Mem, uint32_t VsAddr, uint32_t VsSize, uint32_t PsAddr,
                        uint32_t PsSize, uint64_t FetchRev, uint32_t Rect, uint32_t Points,
-                       const ShaderProgramKeys& Keys, Program* Prog) {
+                       const Renderer::Gx2::ShaderProgramKeys& Keys, Program* Prog) {
     if (!Prog) return;
     auto& Pm = ProgramMemoDetail::ProgMru[Keys.ExactKey & (ProgramMemoDetail::ProgMru.size() - 1u)];
     Pm = {Keys.ExactKey, Prog, true};
@@ -156,26 +158,27 @@ void RecordProgramMemo(const RenderState& S, const uint8_t* Mem, uint32_t VsAddr
     M.PsTexMask = Keys.PsReads.TextureUnitMask;
     M.VsTexMask = Keys.VsReads.TextureUnitMask;
     const uint32_t PsInputs = std::min<uint32_t>(S.Regs[0xA1B3u] & 0x3Fu, 32u);
-    constexpr unsigned PsInputWord = ExactWordIndex(0xA191u);
-    for (unsigned I = 0u; I < ExactKeyRegisterCount; ++I)
-        M.Words[I] = (I >= PsInputWord + PsInputs && I < PsInputWord + 32u) ? 0u : S.Regs[ExactKeyRegisters[I]];
+    constexpr unsigned PsInputWord = Renderer::Gx2::ExactWordIndex(0xA191u);
+    for (unsigned I = 0u; I < Renderer::Gx2::ExactKeyRegisterCount; ++I)
+        M.Words[I] =
+            (I >= PsInputWord + PsInputs && I < PsInputWord + 32u) ? 0u : S.Regs[Renderer::Gx2::ExactKeyRegisters[I]];
     for (unsigned Stage = 0u; Stage < 2u; ++Stage) {
-        const unsigned Base = TranslatorTextureBases[Stage];
+        const unsigned Base = Renderer::Gx2::TranslatorTextureBases[Stage];
         for (unsigned Slot = 0u; Slot < 18u; ++Slot)
             M.TexBits[Stage * 18u + Slot] =
                 (S.Regs[Base + Slot * 7u] & 7u) | (((S.Regs[Base + Slot * 7u + 4u] >> 8) & 3u) << 3);
     }
     M.VsBytes.assign(Mem + VsAddr, Mem + VsAddr + VsSize);
     M.PsBytes.assign(Mem + PsAddr, Mem + PsAddr + PsSize);
-    WriteRange Checks[2] = {{VsAddr, VsSize}, {PsAddr, PsSize}};
-    WriteGenerations(Mem, Checks, 2u);
+    Renderer::Gx2::WriteRange Checks[2] = {{VsAddr, VsSize}, {PsAddr, PsSize}};
+    Renderer::Gx2::WriteGenerations(Mem, Checks, 2u);
     M.VsWritten = Checks[0].Generation;
     M.PsWritten = Checks[1].Generation;
-    M.WatchBatch = WriteWatchBatchId();
-    M.VerifiedEpoch = FrameEpoch.load(std::memory_order_relaxed);
+    M.WatchBatch = Renderer::Gx2::WriteWatchBatchId();
+    M.VerifiedEpoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
     M.StableEpochs = 0u;
-    const bool TrackWrites =
-        GuestWriteTrackingEnabled() && M.VsWritten == WriteUntracked && M.PsWritten == WriteUntracked;
+    const bool TrackWrites = GuestWriteTrackingEnabled() && M.VsWritten == Renderer::Gx2::WriteUntracked &&
+                             M.PsWritten == Renderer::Gx2::WriteUntracked;
     M.VsWriteGen = TrackWrites ? GuestWriteGeneration(VsAddr, VsSize) : 0u;
     M.PsWriteGen = TrackWrites ? GuestWriteGeneration(PsAddr, PsSize) : 0u;
     M.ShaderStamp = ProgramMemoDetail::ShaderInvalidations.QueryStamp(VsAddr, VsSize) ^
@@ -183,7 +186,7 @@ void RecordProgramMemo(const RenderState& S, const uint8_t* Mem, uint32_t VsAddr
     M.ExactKey = Keys.ExactKey;
     M.Valid = true;
     ProgramMemoDetail::LastMemo = &M;
-    if (M.VsWritten == WriteUntracked && M.PsWritten == WriteUntracked) {
+    if (M.VsWritten == Renderer::Gx2::WriteUntracked && M.PsWritten == Renderer::Gx2::WriteUntracked) {
         auto& Fast = ProgramMemoDetail::FastResolveMru[FastResolveSlotIndex(VsAddr, PsAddr, Rect, Points, Sig,
                                                                             ProgramMemoDetail::FastResolveMru.size())];
         StoreFastResolveKey(Fast, S, Mem, VsAddr, VsSize, PsAddr, PsSize, FetchRev, Rect, Points, M.VerifiedEpoch,

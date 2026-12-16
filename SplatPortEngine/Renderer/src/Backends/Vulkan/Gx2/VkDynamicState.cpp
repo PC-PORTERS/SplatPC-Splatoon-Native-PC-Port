@@ -106,7 +106,8 @@ bool ApplyDynamicState(VkCommandBuffer Cb, VkPrimitiveTopology Topology, bool In
         return false;
     }
 
-    const VkViewport Vp = ResolutionViewport(G.Viewport.data(), G.ClipUpperLeft, G.DepthRange.data(), Scale);
+    const VkViewport Vp =
+        Renderer::Gx2::ResolutionViewport(G.Viewport.data(), G.ClipUpperLeft, G.DepthRange.data(), Scale);
     if (!DynDetail::ViewportValid || std::memcmp(&Vp, &DynDetail::LastViewport, sizeof(Vp)) != 0) {
         vkCmdSetViewport(Cb, 0, 1, &Vp);
         DynDetail::LastViewport = Vp;
@@ -115,7 +116,7 @@ bool ApplyDynamicState(VkCommandBuffer Cb, VkPrimitiveTopology Topology, bool In
 
     VkRect2D Sc = DynDetail::RenderArea;
     if (G.ScissorTest) {
-        Sc = ResolutionScissor(G.Scissor.data(), DynDetail::RenderArea.extent, Scale);
+        Sc = Renderer::Gx2::ResolutionScissor(G.Scissor.data(), DynDetail::RenderArea.extent, Scale);
         if (!Sc.extent.width || !Sc.extent.height) return false;
     }
     if (!DynDetail::ScissorValid || std::memcmp(&Sc, &DynDetail::LastScissor, sizeof(Sc)) != 0) {

@@ -79,7 +79,7 @@ void SetSamplerComparison(uint32_t NativeSlot, bool Compare) {
     }
 }
 
-void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
+void ApplyRegisters(const Renderer::Gx2::RegisterWrite* Writes, size_t Count) {
     auto& S = Internal::State();
     uint64_t SamplerMask = 0;
     bool AnyChanged = false;
@@ -102,7 +102,7 @@ void ApplyRegisters(const RegisterWrite* Writes, size_t Count) {
         if (Changed && ::SplatPortEngine::Renderer::Gx2::TranslatorReadsRegister(Idx)) AnyTranslatorChanged = true;
         if (Idx == 0xA216u) S.VsFromRegs = true;
         if (Idx == 0xA210u) S.PsFromRegs = true;
-        if (Idx == 0xA238u) AnyChanged |= ApplySemanticClear(S.Regs.data(), Val);
+        if (Idx == 0xA238u) AnyChanged |= Renderer::Gx2::ApplySemanticClear(S.Regs.data(), Val);
         if (Idx >= 0xF000u && Idx < 0xF000u + 54u * 3u) {
             const unsigned SamplerIdx = (Idx - 0xF000u) / 3u;
             if (Changed || !S.Samplers[SamplerIdx].Valid) {

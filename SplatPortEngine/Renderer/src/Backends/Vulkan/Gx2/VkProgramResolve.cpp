@@ -25,7 +25,7 @@ Program* TryResolveProgramMemo(const RenderState& S, uint8_t* Mem, uint32_t VsAd
 Program* LookupProgramMru(uint64_t ExactKey);
 void RecordProgramMemo(const RenderState& S, const uint8_t* Mem, uint32_t VsAddr, uint32_t VsSize, uint32_t PsAddr,
                        uint32_t PsSize, uint64_t FetchRev, uint32_t Rect, uint32_t Points,
-                       const ShaderProgramKeys& Keys, Program* Prog);
+                       const Renderer::Gx2::ShaderProgramKeys& Keys, Program* Prog);
 void ResetProgramKeyMemo();
 
 static Program* EnsureProgramCompiled(Program* Prog) {
@@ -48,9 +48,9 @@ void StoreCachedProgram(uint64_t Key, Program* Prog) {
     LinkerDetail::ProgCache()[Key] = Prog;
 }
 
-Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R700TranslationInfo, 2>& Info,
-                     uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background,
-                     const TranslationSpirvKeys* SpirvKeys) {
+Program* LinkProgram(const char* VsGlsl, const char* PsGlsl,
+                     const std::array<Renderer::Gx2::R700TranslationInfo, 2>& Info, uint32_t Rect, uint32_t Points,
+                     bool CountStats, bool& OutReused, bool Background, const TranslationSpirvKeys* SpirvKeys) {
     OutReused = false;
     const bool HasGlsl = (VsGlsl && *VsGlsl && PsGlsl && *PsGlsl);
     const bool HasSpirv = (SpirvKeys && SpirvKeys->Valid && SpirvKeys->Vs.Size != 0u && SpirvKeys->Ps.Size != 0u &&
@@ -101,7 +101,7 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
             if (HasGlsl) {
                 P.VsSource = VsGlsl;
                 P.PsSource = PsGlsl;
-                if (Rect) P.GsSource = BuildRectGeometryShader(VsGlsl, Rect == 2u);
+                if (Rect) P.GsSource = Renderer::Gx2::BuildRectGeometryShader(VsGlsl, Rect == 2u);
             } else {
                 P.VsKey = SpirvKeys->Vs;
                 P.PsKey = SpirvKeys->Ps;
@@ -149,10 +149,10 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
     return LinkedPtr;
 }
 
-static ShaderProgramInfo ActiveShaderProgram(RenderState& S, uint8_t* Mem, bool Pixel) {
+static Renderer::Gx2::ShaderProgramInfo ActiveShaderProgram(RenderState& S, uint8_t* Mem, bool Pixel) {
     if (Pixel ? S.PsFromRegs : S.VsFromRegs) {
         const uint32_t Start = Pixel ? 0xA210u : 0xA216u;
-        ShaderProgramInfo P{};
+        Renderer::Gx2::ShaderProgramInfo P{};
         P.Address = S.Regs[Start] << 8;
         P.Size = S.Regs[Start + 1u] << 3;
         if (!P.Address || !P.Size || !MemoryAccessible(Mem, P.Address, P.Size)) return {};
@@ -161,15 +161,16 @@ static ShaderProgramInfo ActiveShaderProgram(RenderState& S, uint8_t* Mem, bool 
     const uint32_t Descriptor = Pixel ? S.CurPs : S.CurVs;
     if (!Descriptor) return {};
     auto& Cached = Pixel ? S.CurPsInfo : S.CurVsInfo;
-    if (!Cached) Cached = ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, Descriptor, Pixel);
+    if (!Cached)
+        Cached = Renderer::Gx2::ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, Descriptor, Pixel);
     return Cached;
 }
 
 Program* ResolveActiveProgram(uint8_t* Mem) {
-    PerfScope Scope(PerfSlot::Shader);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Shader);
     auto& S = State();
     const uint32_t Prim = S.Regs[0x2256u] & 31u;
-    const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
+    const uint64_t Epoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
     if (Program* Quick = TryQuickProgramHit(S, Mem, Prim, Epoch)) return EnsureProgramCompiled(Quick);
     WarmStart();
     const auto Vs = ActiveShaderProgram(S, Mem, false);
@@ -182,8 +183,9 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
     }
 
     const auto* Fs = S.FindFetchInfo(S.ActiveFetch);
-    const std::span<const R700FetchAttribute> Attrs =
-        Fs ? std::span<const R700FetchAttribute>(Fs->Attributes) : std::span<const R700FetchAttribute>{};
+    const std::span<const Renderer::Gx2::R700FetchAttribute> Attrs =
+        Fs ? std::span<const Renderer::Gx2::R700FetchAttribute>(Fs->Attributes)
+           : std::span<const Renderer::Gx2::R700FetchAttribute>{};
     const uint64_t FetchRev = Fs ? Fs->Revision : 0u;
     const uint32_t Rect = (Prim == 0x11u) ? 1u : ((Prim == 0x13u || Prim == 0x14u) ? 2u : 0u);
     const uint32_t Points = (Prim == 0x01u) ? 1u : 0u;
@@ -208,8 +210,8 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
         if (!FastHit->VsSource.empty()) return Finish(FastHit, "ensure_fast");
     }
 
-    const auto Keys = ComputeShaderKeys({Mem + Vs.Address, Vs.Size}, {Mem + Ps.Address, Ps.Size}, S.Regs, Attrs,
-                                        S.CurVsAttribs, Rect, Points);
+    const auto Keys = Renderer::Gx2::ComputeShaderKeys({Mem + Vs.Address, Vs.Size}, {Mem + Ps.Address, Ps.Size}, S.Regs,
+                                                       Attrs, S.CurVsAttribs, Rect, Points);
     if (Program* Hit = LookupProgramMru(Keys.ExactKey)) {
         if (Program* Out = EnsureProgramCompiled(Hit)) {
             RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Out);
@@ -229,7 +231,7 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
     }
 
     std::string VsGlsl, PsGlsl;
-    std::array<R700TranslationInfo, 2> Info{};
+    std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
     TranslationSpirvKeys SpirvKeys{};
     Program* Prog = nullptr;
     if (LoadTranslation(Keys.ExactKey, VsGlsl, PsGlsl, Info, &SpirvKeys) ||

@@ -20,7 +20,7 @@ std::mutex& Lock();
 Values& StoredValues();
 int& StoredActiveResolution();
 void WriteIni(const Values& V);
-void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate);
+void ApplyIniFile(Values& V);
 
 } // namespace Detail
 
@@ -164,21 +164,7 @@ static void PublishValues(const Values& V) {
 void Load() {
     std::lock_guard Guard(Detail::Lock());
     Values V;
-    bool SawFrameRate = false;
-    int BindingsVer = 1;
-    Detail::ApplyIniFile(V, BindingsVer, SawFrameRate);
-    if (BindingsVer < 2) {
-        std::array<int, ActionCount> DefK{}, DefP{};
-        DefaultBindings(DefK, DefP);
-        for (int Act : {static_cast<int>(Action::StickR), static_cast<int>(Action::StickL), static_cast<int>(Action::L),
-                        static_cast<int>(Action::Up), static_cast<int>(Action::Down), static_cast<int>(Action::Left),
-                        static_cast<int>(Action::Right)}) {
-            if (V.Keys[Act] != Unbound) continue;
-            bool Used = false;
-            for (int Other = 0; Other < ActionCount; ++Other) Used |= (V.Keys[Other] == DefK[Act]);
-            if (!Used) V.Keys[Act] = DefK[Act];
-        }
-    }
+    Detail::ApplyIniFile(V);
     Normalize(V);
     Detail::StoredActiveResolution() = V.ResolutionIndex;
     Detail::StoredValues() = V;

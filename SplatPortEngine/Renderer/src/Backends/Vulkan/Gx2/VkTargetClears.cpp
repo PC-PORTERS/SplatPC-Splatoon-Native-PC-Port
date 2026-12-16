@@ -11,19 +11,20 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 void ClearDepthBuffer(uint32_t DbAddr, uint8_t* Mem, float Depth, uint8_t Stencil, uint32_t ClearMode,
                       const uint8_t* Descriptor) {
     auto& S = Internal::State();
-    if (ClearMode & ClearFlag::Depth) S.Raster.ClearDepth = Depth;
-    if (ClearMode & ClearFlag::Stencil) S.Raster.ClearStencil = Stencil;
+    if (ClearMode & Renderer::Gx2::ClearFlag::Depth) S.Raster.ClearDepth = Depth;
+    if (ClearMode & Renderer::Gx2::ClearFlag::Stencil) S.Raster.ClearStencil = Stencil;
     if (!DbAddr || !::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) {
         ClearDepthStencil(Depth, Stencil, ClearMode);
         return;
     }
-    if (!(ClearMode & (ClearFlag::Depth | ClearFlag::Stencil))) return;
+    if (!(ClearMode & (Renderer::Gx2::ClearFlag::Depth | Renderer::Gx2::ClearFlag::Stencil))) return;
 
-    std::array<uint8_t, DepthBufferOffset::SizeOf> Desc{};
+    std::array<uint8_t, Renderer::Gx2::DepthBufferOffset::SizeOf> Desc{};
     std::copy_n(Descriptor ? Descriptor : Mem + DbAddr, Desc.size(), Desc.data());
     const ColorImageKey NamedKey = Internal::BuildColorImageKey(DbAddr, Mem, Desc.data());
     const uint32_t FirstSlice = NamedKey[6];
-    const uint32_t Layers = std::max(1u, Internal::ReadDescriptorWord(Desc.data(), SurfaceOffset::Depth));
+    const uint32_t Layers =
+        std::max(1u, Internal::ReadDescriptorWord(Desc.data(), Renderer::Gx2::SurfaceOffset::Depth));
     if (FirstSlice >= Layers) return;
     const uint32_t SliceCount = std::min(std::max(1u, NamedKey[7]), Layers - FirstSlice);
     const uint64_t EndSlice = uint64_t(FirstSlice) + SliceCount;
@@ -36,9 +37,9 @@ void ClearDepthBuffer(uint32_t DbAddr, uint8_t* Mem, float Depth, uint8_t Stenci
     auto WriteWord = [&](uint32_t Offset, uint32_t Value) {
         for (unsigned I = 0u; I < 4u; ++I) Desc[Offset + I] = static_cast<uint8_t>(Value >> (24u - I * 8u));
     };
-    WriteWord(DepthBufferOffset::ViewNumSlices, 1u);
+    WriteWord(Renderer::Gx2::DepthBufferOffset::ViewNumSlices, 1u);
     for (uint32_t Slice = 0u; Slice < SliceCount; ++Slice) {
-        WriteWord(DepthBufferOffset::ViewFirstSlice, FirstSlice + Slice);
+        WriteWord(Renderer::Gx2::DepthBufferOffset::ViewFirstSlice, FirstSlice + Slice);
         SetDepthBuffer(DbAddr, Mem, Desc.data());
     }
     S.DepthTargetPtr = Bound;
@@ -54,11 +55,11 @@ void ClearDepthBuffer(uint32_t DbAddr, uint8_t* Mem, float Depth, uint8_t Stenci
         if (!std::equal(Key.begin(), Key.begin() + 6, NamedKey.begin()) || Key[8] != NamedKey[8]) continue;
         if (Key[6] < FirstSlice || uint64_t(Key[6]) + std::max(1u, Key[7]) > EndSlice || !Target.Img.Handle) continue;
         if (Internal::IsRenderingActive() && S.Framebuffer.Depth == &Target) Internal::EndRendering();
-        if (ClearMode & ClearFlag::Depth) {
+        if (ClearMode & Renderer::Gx2::ClearFlag::Depth) {
             Target.PendingDepthClear = true;
             Target.PendingClearDepth = ClearVal;
         }
-        if ((ClearMode & ClearFlag::Stencil) && Target.Stencil) {
+        if ((ClearMode & Renderer::Gx2::ClearFlag::Stencil) && Target.Stencil) {
             Target.PendingStencilClear = true;
             Target.PendingClearStencil = Stencil;
         }

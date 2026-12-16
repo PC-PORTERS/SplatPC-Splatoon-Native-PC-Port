@@ -95,9 +95,9 @@ void SetColorBuffer(uint32_t CbAddr, uint8_t* Mem, const uint8_t* Descriptor, ui
 
     auto It = S.CbMap.find(Key);
     if (It == S.CbMap.end()) {
-        uint32_t W = Internal::ReadDescriptorWord(Data, SurfaceOffset::Width);
-        uint32_t H = Internal::ReadDescriptorWord(Data, SurfaceOffset::Height);
-        const uint32_t Fmt = Internal::ReadDescriptorWord(Data, SurfaceOffset::Format);
+        uint32_t W = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Width);
+        uint32_t H = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Height);
+        const uint32_t Fmt = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Format);
         W = std::max(1u, (W ? W : 1920u) >> std::min(Key[5], 31u));
         H = std::max(1u, (H ? H : 1080u) >> std::min(Key[5], 31u));
 
@@ -110,10 +110,10 @@ void SetColorBuffer(uint32_t CbAddr, uint8_t* Mem, const uint8_t* Descriptor, ui
 
         ::SplatPortEngine::Renderer::Vulkan::ImageDesc Desc{};
         Desc.Format = Entry.Fmt.Format;
-        const uint32_t Dim = Internal::ReadDescriptorWord(Data, SurfaceOffset::Dim);
+        const uint32_t Dim = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Dim);
         const VkExtent2D Ext = (Entry.Fmt.Integer || Entry.Fmt.Compressed || (Dim != 1u && Dim != 6u))
                                    ? VkExtent2D{W, H}
-                                   : ScreenTargetExtent(W, H, S.DisplayExtent);
+                                   : Renderer::Gx2::ScreenTargetExtent(W, H, S.DisplayExtent);
         Desc.Width = Ext.width;
         Desc.Height = Ext.height;
         Desc.Usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -141,7 +141,7 @@ void SetColorBuffer(uint32_t CbAddr, uint8_t* Mem, const uint8_t* Descriptor, ui
         Entry.Tex.Params.MinFilter = Entry.Tex.Params.MagFilter =
             Entry.Fmt.Integer ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
         Entry.Tex.Params.MaxLevel = 0;
-        Entry.Tex.CoordinateScale = ImageCoordinateScale(Entry.Img, W, H);
+        Entry.Tex.CoordinateScale = Renderer::Gx2::ImageCoordinateScale(Entry.Img, W, H);
         It = S.CbMap.emplace(Key, std::move(Entry)).first;
         auto& Bucket = S.ColorByImage[Key[0]];
         Bucket.Entries.push_back(&*It);
@@ -191,9 +191,10 @@ void SetDepthBuffer(uint32_t DbAddr, uint8_t* Mem, const uint8_t* Descriptor) {
 
         ::SplatPortEngine::Renderer::Vulkan::ImageDesc Desc{};
         Desc.Format = Entry.Format;
-        const uint32_t Dim = Internal::ReadDescriptorWord(Data, SurfaceOffset::Dim);
-        const VkExtent2D Ext = (Dim == 1u || Dim == 6u) ? ScreenTargetExtent(Entry.Width, Entry.Height, S.DisplayExtent)
-                                                        : VkExtent2D{Entry.Width, Entry.Height};
+        const uint32_t Dim = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Dim);
+        const VkExtent2D Ext = (Dim == 1u || Dim == 6u)
+                                   ? Renderer::Gx2::ScreenTargetExtent(Entry.Width, Entry.Height, S.DisplayExtent)
+                                   : VkExtent2D{Entry.Width, Entry.Height};
         Desc.Width = Ext.width;
         Desc.Height = Ext.height;
         Desc.Usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -221,7 +222,7 @@ void SetDepthBuffer(uint32_t DbAddr, uint8_t* Mem, const uint8_t* Descriptor) {
         Entry.Tex.Params.MinFilter = Entry.Tex.Params.MagFilter = VK_FILTER_NEAREST;
         Entry.Tex.Params.MaxLevel = 0;
         Entry.Tex.Id = Entry.Id;
-        Entry.Tex.CoordinateScale = ImageCoordinateScale(Entry.Img, Entry.Width, Entry.Height);
+        Entry.Tex.CoordinateScale = Renderer::Gx2::ImageCoordinateScale(Entry.Img, Entry.Width, Entry.Height);
 
         FramebufferState Fb{};
         Fb.Depth = &Entry;

@@ -59,8 +59,8 @@ struct FrameInterpState {
     const FrameUnit* ReplayCur{nullptr};
     const FrameUnit* ReplayPrev{nullptr};
 
-    std::vector<std::unique_ptr<AsyncWork>> CapturedWorks;
-    std::vector<std::unique_ptr<AsyncWork>> ReplayWorks;
+    std::vector<std::unique_ptr<Renderer::Gx2::AsyncWork>> CapturedWorks;
+    std::vector<std::unique_ptr<Renderer::Gx2::AsyncWork>> ReplayWorks;
     bool Replaying{false};
     bool PendingReplay{false};
     bool FrameBroken{false};

@@ -385,12 +385,6 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 		log("Warning: AOT shader tool unavailable: %v", toolErr)
 	}
 
-	if cfg.UpscaleTextures {
-		log("HD Texturing enabled: preparing textures/ and texture-dump/ folders...")
-		_ = os.MkdirAll(filepath.Join(cfg.OutputDir, "textures"), 0755)
-		_ = os.MkdirAll(filepath.Join(cfg.OutputDir, "texture-dump"), 0755)
-	}
-
 	// Write settings.ini
 	log("Writing custom settings (player nickname: %s)...", cfg.PlayerName)
 	if cfg.EnableOnline && strings.TrimSpace(cfg.OnlineServer) != "" {
@@ -414,11 +408,6 @@ func RunBuild(ctx context.Context, repoRoot string, cfg settings.Configuration, 
 			}
 		}
 	}
-	// Remove the legacy AtmosphereMod.ini left by older builds (mod moved out of tree).
-	_ = os.Remove(filepath.Join(cfg.OutputDir, "mods", "AtmosphereMod.ini"))
-	// Remove legacy launcher scripts if present from earlier builds
-	_ = os.Remove(filepath.Join(cfg.OutputDir, "Splatoon.sh"))
-	_ = os.Remove(filepath.Join(cfg.OutputDir, "Launch_Splatoon.bat"))
 
 	var appImagePath string
 	// Optional STEP 9: AppImage for Linux
@@ -657,9 +646,7 @@ func copyBuiltMods(srcDir, dstDir string, log logFunc) error {
 			unchanged++
 		}
 	}
-	// Remove stale mods deleted from the build (e.g. AtmosphereMod,
-	// CinemaCameraMod, IdleLookAroundMod moved out of tree) so old
-	// binaries do not linger in the game folder.
+	// Remove mods deleted from the build so stale binaries do not linger in the game folder.
 	removed := 0
 	if dstEntries, err := os.ReadDir(dstDir); err == nil {
 		for _, entry := range dstEntries {
@@ -673,7 +660,6 @@ func copyBuiltMods(srcDir, dstDir string, log logFunc) error {
 			}
 		}
 	}
-	_ = os.Remove(filepath.Join(dstDir, "AtmosphereMod.ini"))
 	if log != nil {
 		log("Packaged %d native mod(s) (%d updated, %d unchanged, %d removed) into %s.", updated+unchanged, updated, unchanged, removed, dstDir)
 	}

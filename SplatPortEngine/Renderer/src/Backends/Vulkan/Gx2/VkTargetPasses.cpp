@@ -104,7 +104,8 @@ void ClearBoundTargets(bool Color, bool Depth, bool Stencil) {
     Rect.layerCount = 1;
     Rect.rect = Area;
     if (S.Raster.ScissorTest) {
-        Rect.rect = ResolutionScissor(S.Raster.Scissor.data(), Area.extent, FramebufferCoordinateScale());
+        Rect.rect =
+            Renderer::Gx2::ResolutionScissor(S.Raster.Scissor.data(), Area.extent, FramebufferCoordinateScale());
         if (!Rect.rect.extent.width || !Rect.rect.extent.height) return;
     }
 
@@ -176,11 +177,11 @@ void ClearColor(float R, float G, float B, float A) {
 
 void ClearDepthStencil(float Depth, uint8_t Stencil, uint32_t ClearMode) {
     auto& S = Internal::State();
-    if (ClearMode & ClearFlag::Depth) S.Raster.ClearDepth = Depth;
-    if (ClearMode & ClearFlag::Stencil) S.Raster.ClearStencil = Stencil;
-    if (ClearMode & (ClearFlag::Depth | ClearFlag::Stencil)) {
-        Internal::ClearBoundTargets(false, (ClearMode & ClearFlag::Depth) != 0u,
-                                    (ClearMode & ClearFlag::Stencil) != 0u);
+    if (ClearMode & Renderer::Gx2::ClearFlag::Depth) S.Raster.ClearDepth = Depth;
+    if (ClearMode & Renderer::Gx2::ClearFlag::Stencil) S.Raster.ClearStencil = Stencil;
+    if (ClearMode & (Renderer::Gx2::ClearFlag::Depth | Renderer::Gx2::ClearFlag::Stencil)) {
+        Internal::ClearBoundTargets(false, (ClearMode & Renderer::Gx2::ClearFlag::Depth) != 0u,
+                                    (ClearMode & Renderer::Gx2::ClearFlag::Stencil) != 0u);
     }
 }
 

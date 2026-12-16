@@ -25,13 +25,13 @@ void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
 void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t* Descriptor) {
-    PerfScope Scope(PerfSlot::Texture);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Texture);
     auto& S = Internal::State();
     if (!TexAddr || !::SplatPortEngine::Renderer::Vulkan::IsDeviceReady() || Slot >= S.BoundTextures.size()) return;
     const auto* Data = Descriptor ? Descriptor : (Mem + TexAddr);
     const bool SameBoundDesc =
         (S.BoundTextures[Slot].Address == TexAddr &&
-         std::memcmp(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28) == 0);
+         std::memcmp(S.BoundTextures[Slot].Descriptor.data(), Data, Renderer::Gx2::SurfaceOffset::SizeOf + 0x28) == 0);
     if (auto* Entry = SameBoundDesc ? S.TextureEntries[Slot] : nullptr;
         Entry && Internal::TryBindCachedTexEntry(S, Slot, Data, *Entry, std::nullopt)) {
         return;
@@ -39,7 +39,7 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
     S.BoundAliasMemoEntries[Slot] = {};
     if (!SameBoundDesc) {
         S.BoundTextures[Slot].Address = TexAddr;
-        std::memcpy(S.BoundTextures[Slot].Descriptor.data(), Data, SurfaceOffset::SizeOf + 0x28);
+        std::memcpy(S.BoundTextures[Slot].Descriptor.data(), Data, Renderer::Gx2::SurfaceOffset::SizeOf + 0x28);
     }
     auto& Entry = (SameBoundDesc && S.TextureEntries[Slot])
                       ? *S.TextureEntries[Slot]
@@ -50,37 +50,40 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
     Internal::PopulateTexEntryMeta(S, Slot, Data, Word4, Entry, MetaValid);
     if (Internal::TryBindCachedTexEntry(S, Slot, Data, Entry, Word4)) return;
     if (Internal::HasPendingStreamouts()) {
-        Internal::FlushStreamoutsIfOverlaps(Mem, Internal::ReadDescriptorWord(Data, SurfaceOffset::Image),
-                                            Internal::ReadDescriptorWord(Data, SurfaceOffset::ImageSize));
-        Internal::FlushStreamoutsIfOverlaps(Mem, Internal::ReadDescriptorWord(Data, SurfaceOffset::Mipmaps),
-                                            Internal::ReadDescriptorWord(Data, SurfaceOffset::MipmapSize));
+        Internal::FlushStreamoutsIfOverlaps(
+            Mem, Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Image),
+            Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::ImageSize));
+        Internal::FlushStreamoutsIfOverlaps(
+            Mem, Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Mipmaps),
+            Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::MipmapSize));
     }
-    const uint32_t W = Internal::ReadDescriptorWord(Data, SurfaceOffset::Width);
-    const uint32_t RawH = Internal::ReadDescriptorWord(Data, SurfaceOffset::Height);
-    const uint32_t Fmt = Internal::ReadDescriptorWord(Data, SurfaceOffset::Format);
-    const uint32_t ImgPtr = Internal::ReadDescriptorWord(Data, SurfaceOffset::Image);
-    const uint32_t ImgSz = Internal::ReadDescriptorWord(Data, SurfaceOffset::ImageSize);
-    const uint32_t Dim = Internal::ReadDescriptorWord(Data, SurfaceOffset::Dim);
+    const uint32_t W = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Width);
+    const uint32_t RawH = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Height);
+    const uint32_t Fmt = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Format);
+    const uint32_t ImgPtr = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Image);
+    const uint32_t ImgSz = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::ImageSize);
+    const uint32_t Dim = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Dim);
     const TexTarget Target = (Dim == 0u)   ? TexTarget::Texture1D
                              : (Dim == 3u) ? TexTarget::TextureCubeArray
                              : (Dim == 5u) ? TexTarget::Texture2DArray
                              : (Dim == 2u) ? TexTarget::Texture3D
                                            : TexTarget::Texture2D;
     const uint32_t H = (Target == TexTarget::Texture1D) ? 1u : RawH;
-    const uint32_t SurfaceLayers = std::max(1u, Internal::ReadDescriptorWord(Data, SurfaceOffset::Depth));
+    const uint32_t SurfaceLayers =
+        std::max(1u, Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Depth));
     const uint32_t FirstSlice =
-        std::min(SurfaceLayers - 1u, Internal::ReadDescriptorWord(Data, TextureOffset::ViewFirstSlice));
+        std::min(SurfaceLayers - 1u, Internal::ReadDescriptorWord(Data, Renderer::Gx2::TextureOffset::ViewFirstSlice));
     const uint32_t Remaining = SurfaceLayers - FirstSlice;
     uint32_t Layers = 1u;
     if (Target == TexTarget::Texture3D) {
         Layers = SurfaceLayers;
     } else if (Target != TexTarget::Texture2D && Target != TexTarget::Texture1D) {
-        Layers = std::max(1u, Internal::ReadDescriptorWord(Data, TextureOffset::ViewNumSlices));
+        Layers = std::max(1u, Internal::ReadDescriptorWord(Data, Renderer::Gx2::TextureOffset::ViewNumSlices));
         if (Target == TexTarget::TextureCubeArray && Layers < 6u && Remaining >= 6u) Layers = 6u;
         Layers = std::min(Remaining, Layers);
     }
     const uint32_t MipLevels =
-        std::min(14u, std::max(1u, Internal::ReadDescriptorWord(Data, SurfaceOffset::MipLevels)));
+        std::min(14u, std::max(1u, Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::MipLevels)));
     if (!W || !H) {
         S.Units[Slot].fill(nullptr);
         ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteTexUploadSkip("zero_dim", TexAddr, Slot, Fmt, Dim, W, H);
@@ -110,14 +113,14 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
 
     if (Internal::TryBindTargetTextureAlias(Entry, Slot, Data, Target, W, H, Layers, MipLevels, Fmt, Word4)) return;
 
-    const uint32_t MipPtr = Internal::ReadDescriptorWord(Data, SurfaceOffset::Mipmaps);
-    const uint32_t MipSz = Internal::ReadDescriptorWord(Data, SurfaceOffset::MipmapSize);
+    const uint32_t MipPtr = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Mipmaps);
+    const uint32_t MipSz = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::MipmapSize);
     bool Upload = !Entry.Img.Handle || Entry.ImageAddr != ImgPtr || Entry.ImageSize != ImgSz || Entry.Width != W ||
                   Entry.Height != H || Entry.Layers != Layers || Entry.Format != Fmt || Entry.MipLevels != MipLevels;
     const bool VerifyDirty = Internal::IsTextureVerifyDirty(S, Entry, Data);
     if (ImgPtr && (Upload || !Entry.HashValid || VerifyDirty)) {
         const uint64_t Written = Internal::TextureWriteGeneration(Mem, Data);
-        if (!Upload && Entry.HashValid && Written != WriteUntracked && Written <= Entry.Written) {
+        if (!Upload && Entry.HashValid && Written != Renderer::Gx2::WriteUntracked && Written <= Entry.Written) {
             Entry.Verify = false;
         } else {
             uint64_t Hash = 0;
@@ -126,7 +129,7 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
             Entry.ContentHash = Hash;
             Entry.HashValid = Valid;
             Entry.Verify = !Valid;
-            Entry.Written = (Written == WriteUntracked) ? 0 : Written;
+            Entry.Written = (Written == Renderer::Gx2::WriteUntracked) ? 0 : Written;
         }
         if (!Entry.Verify) {
             Entry.MipAddr = MipPtr;
@@ -163,7 +166,7 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
         Entry.ColorBucketRev = CBucket ? CBucket->Revision : 0u;
         Entry.DepthBucketRev = DBucket ? DBucket->Revision : 0u;
         if (CBucket) {
-            const uint32_t Pitch = Internal::ReadDescriptorWord(Data, SurfaceOffset::Pitch);
+            const uint32_t Pitch = Internal::ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Pitch);
             if (Entry.CopiedDestination != Entry.Img.ContentGeneration) {
                 Entry.CopiedSources.clear();
                 Entry.AliasSliceColors.clear();

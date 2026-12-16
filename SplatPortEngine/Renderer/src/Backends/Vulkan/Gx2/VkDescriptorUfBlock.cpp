@@ -80,7 +80,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan BuildAndUploadProgramUfBlock(uint8_t* Mem, Program& Prog,
                                                                              unsigned Stage, VkDeviceSize Align) {
-    PerfScope Scope(PerfSlot::Uniform);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Uniform);
     auto& S = State();
     const auto& Info = Prog.Info[Stage];
     const auto& Vk = Info.Vk;
@@ -102,8 +102,8 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
     const std::array<float, 2> FbScale =
         (Vk.OffsetFragCoordScale >= 0) ? FramebufferCoordinateScale() : std::array<float, 2>{1.0f, 1.0f};
     const uint64_t GenWant = (Fast.MemRemap == 0) ? S.UniformRegGen[Stage] : S.UniformGeneration[Stage];
-    const bool CanFast = Prog.TexScaleMask[Stage] == 0u && Fast.MemRemap == 0 && !FrameInterp::IsReplaying() &&
-                         !FrameInterp::IsCapturing();
+    const bool CanFast = Prog.TexScaleMask[Stage] == 0u && Fast.MemRemap == 0 &&
+                         !Renderer::Gx2::FrameInterp::IsReplaying() && !Renderer::Gx2::FrameInterp::IsCapturing();
     if (CanFast && Fast.Size == BlockSize && Fast.UniformGen == GenWant && Fast.RegGen == S.UfRegGeneration &&
         Fast.PointSize == S.Raster.PointSize && Fast.FbScale == FbScale &&
         (Fast.Span.ChunkId == UINT64_MAX || ::SplatPortEngine::Renderer::Vulkan::KeepUploadSpanAlive(Fast.Span))) {
@@ -163,10 +163,10 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
         Put(Vk.OffsetTexScale[T], Scale.data(), 8);
     }
 
-    if (FrameInterp::IsReplaying())
-        FrameInterp::ReplayUniformWords(Stage, Block.data(), Block.size());
-    else if (FrameInterp::IsCapturing())
-        FrameInterp::RecordUniformWords(Stage, Block.data(), Block.size());
+    if (Renderer::Gx2::FrameInterp::IsReplaying())
+        Renderer::Gx2::FrameInterp::ReplayUniformWords(Stage, Block.data(), Block.size());
+    else if (Renderer::Gx2::FrameInterp::IsCapturing())
+        Renderer::Gx2::FrameInterp::RecordUniformWords(Stage, Block.data(), Block.size());
 
     const ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span =
         UploadProgramUfBlock(Prog, Stage, Block, BlockSize, Align);

@@ -19,22 +19,22 @@ bool CopyCpuSurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, cons
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
 static void FillTargetViewDescriptor(const uint8_t* Surf, uint32_t Mip, uint32_t Slice,
-                                     std::array<uint8_t, SurfaceOffset::SizeOf + 0x28>& Out) {
-    std::memcpy(Out.data(), Surf, SurfaceOffset::SizeOf);
-    Utils::WriteBe32(Out, ColorBufferOffset::ViewMip, Mip);
-    Utils::WriteBe32(Out, ColorBufferOffset::ViewFirstSlice, Slice);
-    Utils::WriteBe32(Out, ColorBufferOffset::ViewNumSlices, 1u);
+                                     std::array<uint8_t, Renderer::Gx2::SurfaceOffset::SizeOf + 0x28>& Out) {
+    std::memcpy(Out.data(), Surf, Renderer::Gx2::SurfaceOffset::SizeOf);
+    Utils::WriteBe32(Out, Renderer::Gx2::ColorBufferOffset::ViewMip, Mip);
+    Utils::WriteBe32(Out, Renderer::Gx2::ColorBufferOffset::ViewFirstSlice, Slice);
+    Utils::WriteBe32(Out, Renderer::Gx2::ColorBufferOffset::ViewNumSlices, 1u);
 }
 
 void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const uint8_t* Dst, uint32_t DstMip,
                  uint32_t DstSlice, uint8_t* Mem) {
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady() || !Src || !Dst ||
-        SrcMip >= std::max(1u, Internal::ReadDescriptorWord(Src, SurfaceOffset::MipLevels)) ||
-        DstMip >= std::max(1u, Internal::ReadDescriptorWord(Dst, SurfaceOffset::MipLevels))) {
+        SrcMip >= std::max(1u, Internal::ReadDescriptorWord(Src, Renderer::Gx2::SurfaceOffset::MipLevels)) ||
+        DstMip >= std::max(1u, Internal::ReadDescriptorWord(Dst, Renderer::Gx2::SurfaceOffset::MipLevels))) {
         return;
     }
-    if (Internal::ReadDescriptorWord(Src, SurfaceOffset::TileMode) == 16u ||
-        Internal::ReadDescriptorWord(Dst, SurfaceOffset::TileMode) == 16u) {
+    if (Internal::ReadDescriptorWord(Src, Renderer::Gx2::SurfaceOffset::TileMode) == 16u ||
+        Internal::ReadDescriptorWord(Dst, Renderer::Gx2::SurfaceOffset::TileMode) == 16u) {
         Internal::CopyCpuSurface(Src, SrcMip, SrcSlice, Dst, DstMip, DstSlice, Mem);
         return;
     }
@@ -44,9 +44,9 @@ void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const u
     const auto SavedColorKeys = S.ColorTargetKeys;
     auto* SavedDepth = S.DepthTargetPtr;
     const auto SavedDepthKey = S.DepthTargetKey;
-    const bool SrcDepth = (Internal::ReadDescriptorWord(Src, SurfaceOffset::Use) & 4u) != 0u;
-    const bool DstDepth = (Internal::ReadDescriptorWord(Dst, SurfaceOffset::Use) & 4u) != 0u;
-    std::array<uint8_t, SurfaceOffset::SizeOf + 0x28> Sw{}, Dw{};
+    const bool SrcDepth = (Internal::ReadDescriptorWord(Src, Renderer::Gx2::SurfaceOffset::Use) & 4u) != 0u;
+    const bool DstDepth = (Internal::ReadDescriptorWord(Dst, Renderer::Gx2::SurfaceOffset::Use) & 4u) != 0u;
+    std::array<uint8_t, Renderer::Gx2::SurfaceOffset::SizeOf + 0x28> Sw{}, Dw{};
     FillTargetViewDescriptor(Src, SrcMip, SrcSlice, Sw);
     FillTargetViewDescriptor(Dst, DstMip, DstSlice, Dw);
 
@@ -80,16 +80,16 @@ void CopySurface(const uint8_t* Src, uint32_t SrcMip, uint32_t SrcSlice, const u
 
     bool HasTemporary = false;
     if (!SrcImg) {
-        std::array<uint8_t, TextureOffset::SizeOf> TexDesc{};
-        std::copy_n(Src, SurfaceOffset::SizeOf, TexDesc.data());
+        std::array<uint8_t, Renderer::Gx2::TextureOffset::SizeOf> TexDesc{};
+        std::copy_n(Src, Renderer::Gx2::SurfaceOffset::SizeOf, TexDesc.data());
         auto WBe = [&](uint32_t Off, uint32_t V) {
             for (uint32_t I = 0; I < 4u; ++I) TexDesc[Off + I] = uint8_t(V >> (24u - I * 8u));
         };
-        WBe(TextureOffset::ViewMip, SrcMip);
-        WBe(TextureOffset::ViewNumMips, 1u);
-        WBe(TextureOffset::ViewFirstSlice, SrcSlice);
-        WBe(TextureOffset::ViewNumSlices, 1u);
-        WBe(TextureOffset::Regs + 0x08u, 0x06880000u);
+        WBe(Renderer::Gx2::TextureOffset::ViewMip, SrcMip);
+        WBe(Renderer::Gx2::TextureOffset::ViewNumMips, 1u);
+        WBe(Renderer::Gx2::TextureOffset::ViewFirstSlice, SrcSlice);
+        WBe(Renderer::Gx2::TextureOffset::ViewNumSlices, 1u);
+        WBe(Renderer::Gx2::TextureOffset::Regs + 0x08u, 0x06880000u);
         const auto SavedBound = S.BoundTextures[31];
         const auto SavedUnits = S.Units[31];
         auto* SavedEntry = S.TextureEntries[31];

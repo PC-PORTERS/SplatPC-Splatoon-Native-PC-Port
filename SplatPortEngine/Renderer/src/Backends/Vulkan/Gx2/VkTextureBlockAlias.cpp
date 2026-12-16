@@ -22,12 +22,13 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
     if (!Compressed.Compressed) return false;
 
     auto& S = State();
-    const uint32_t ImgPtr = ReadDescriptorWord(Data, SurfaceOffset::Image);
-    const uint32_t MipPtr = ReadDescriptorWord(Data, SurfaceOffset::Mipmaps);
-    const uint32_t Aa = ReadDescriptorWord(Data, SurfaceOffset::Aa);
-    const uint32_t Pitch = ReadDescriptorWord(Data, SurfaceOffset::Pitch);
-    const uint32_t SurfaceLayers = std::max(1u, ReadDescriptorWord(Data, SurfaceOffset::Depth));
-    const uint32_t FirstSlice = std::min(SurfaceLayers - 1u, ReadDescriptorWord(Data, TextureOffset::ViewFirstSlice));
+    const uint32_t ImgPtr = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Image);
+    const uint32_t MipPtr = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Mipmaps);
+    const uint32_t Aa = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Aa);
+    const uint32_t Pitch = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Pitch);
+    const uint32_t SurfaceLayers = std::max(1u, ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Depth));
+    const uint32_t FirstSlice =
+        std::min(SurfaceLayers - 1u, ReadDescriptorWord(Data, Renderer::Gx2::TextureOffset::ViewFirstSlice));
 
     AliasDetail::Copies.clear();
     auto CollectAtAddr = [&](uint32_t Addr, int32_t ForcedMip) {
@@ -56,17 +57,18 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
     CollectAtAddr(ImgPtr, -1);
     if (MipLevels > 1u && MipPtr && MipPtr != ImgPtr) {
         CollectAtAddr(MipPtr, 1);
-        std::optional<SurfaceLayout> Layout;
+        std::optional<Renderer::Gx2::SurfaceLayout> Layout;
         bool LayoutComputed = false;
         for (uint32_t M = 2u; M < MipLevels; ++M) {
-            uint32_t Off = ReadDescriptorWord(Data, SurfaceOffset::MipOffsets + 4u * (M - 1u));
+            uint32_t Off = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::MipOffsets + 4u * (M - 1u));
             if (!Off) {
                 if (!LayoutComputed) {
-                    const uint32_t Dim = ReadDescriptorWord(Data, SurfaceOffset::Dim);
-                    const uint32_t Use = ReadDescriptorWord(Data, SurfaceOffset::Use);
-                    const uint32_t Tile = ReadDescriptorWord(Data, SurfaceOffset::TileMode);
-                    const uint32_t Swizzle = ReadDescriptorWord(Data, SurfaceOffset::Swizzle);
-                    Layout = CalcSurfaceLayout({Dim, W, H, SurfaceLayers, MipLevels, Fmt, Aa, Use, Tile, Swizzle});
+                    const uint32_t Dim = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Dim);
+                    const uint32_t Use = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Use);
+                    const uint32_t Tile = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::TileMode);
+                    const uint32_t Swizzle = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Swizzle);
+                    Layout = Renderer::Gx2::CalcSurfaceLayout(
+                        {Dim, W, H, SurfaceLayers, MipLevels, Fmt, Aa, Use, Tile, Swizzle});
                     LayoutComputed = true;
                 }
                 if (Layout) Off = Layout->MipOffsets[M - 1u];
@@ -92,9 +94,9 @@ bool TryBindCompressedColorAlias(TextureEntry& Entry, uint32_t Slot, const uint8
     Entry.CopiedDestination = Entry.Img.ContentGeneration;
     Entry.AliasWatchesValid = true;
     Entry.ImageAddr = ImgPtr;
-    Entry.ImageSize = ReadDescriptorWord(Data, SurfaceOffset::ImageSize);
+    Entry.ImageSize = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::ImageSize);
     Entry.MipAddr = MipPtr;
-    Entry.MipSize = ReadDescriptorWord(Data, SurfaceOffset::MipmapSize);
+    Entry.MipSize = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::MipmapSize);
     Entry.Width = W;
     Entry.Height = H;
     Entry.Layers = Layers;

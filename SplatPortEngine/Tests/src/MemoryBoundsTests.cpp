@@ -160,7 +160,7 @@ TEST_CASE("Vulkan vertex cache evicts stale slab allocations after epoch advance
     REQUIRE(Vk::FinishCommands());
 
     std::vector<uint8_t> Guest(0x80000u, 0x5Au);
-    const uint64_t BaseEpoch = FrameEpoch.load(std::memory_order_relaxed);
+    const uint64_t BaseEpoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
     for (uint32_t I = 0u; I < 2060u; ++I) {
         const auto Slice =
             CachedVertexBufferSlice(Guest.data(), 0x100u + I * 64u, 64u, Renderer::Gx2::WriteUntracked, 16u);
@@ -168,7 +168,7 @@ TEST_CASE("Vulkan vertex cache evicts stale slab allocations after epoch advance
     }
     REQUIRE(Vk::GetBufferSlabAllocatedBytes() > 0u);
 
-    FrameEpoch.store(BaseEpoch + GuestCacheStaleEpochs + 200u, std::memory_order_relaxed);
+    Renderer::Gx2::FrameEpoch.store(BaseEpoch + GuestCacheStaleEpochs + 200u, std::memory_order_relaxed);
     const auto Trigger = CachedVertexBufferSlice(Guest.data(), 0x70000u, 64u, Renderer::Gx2::WriteUntracked, 16u);
     REQUIRE(Trigger.Buffer != VK_NULL_HANDLE);
     REQUIRE(Vk::GetCommandBuffer() != VK_NULL_HANDLE);
@@ -180,7 +180,7 @@ TEST_CASE("Vulkan vertex cache evicts stale slab allocations after epoch advance
     ResetVertexBufferCache();
     REQUIRE(Vk::GetCommandBuffer() != VK_NULL_HANDLE);
     REQUIRE(Vk::FinishCommands());
-    FrameEpoch.store(BaseEpoch, std::memory_order_relaxed);
+    Renderer::Gx2::FrameEpoch.store(BaseEpoch, std::memory_order_relaxed);
 }
 
 } // namespace SplatPortEngine::Tests

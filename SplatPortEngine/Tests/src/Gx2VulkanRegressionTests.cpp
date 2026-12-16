@@ -202,28 +202,33 @@ TEST_CASE("Guest write tracking skips static VBO rehash until notified", "[rende
     constexpr uint32_t Addr = 0x12000u, Size = 256u;
 
     const uint64_t BaseUploads = Gx2Bk::Internal::Counters().VertexUploads;
-    const auto First = Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, WriteUntracked, 16u);
+    const auto First =
+        Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, Renderer::Gx2::WriteUntracked, 16u);
     REQUIRE(First.Buffer != VK_NULL_HANDLE);
     REQUIRE(!First.StaticTrusted);
     REQUIRE(Gx2Bk::Internal::Counters().VertexUploads == BaseUploads + 1u);
 
-    FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
-    const auto Second = Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, WriteUntracked, 16u);
+    Renderer::Gx2::FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
+    const auto Second =
+        Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, Renderer::Gx2::WriteUntracked, 16u);
     REQUIRE(!Second.StaticTrusted);
-    FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
-    const auto Third = Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, WriteUntracked, 16u);
+    Renderer::Gx2::FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
+    const auto Third =
+        Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, Renderer::Gx2::WriteUntracked, 16u);
     REQUIRE(Third.StaticTrusted);
     REQUIRE(Gx2Bk::Internal::Counters().VertexUploads == BaseUploads + 1u);
 
     Mem[Addr] = 0x5Au;
-    FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
-    const auto Skipped = Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, WriteUntracked, 16u);
+    Renderer::Gx2::FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
+    const auto Skipped =
+        Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, Renderer::Gx2::WriteUntracked, 16u);
     REQUIRE(Skipped.StaticTrusted);
     REQUIRE(Gx2Bk::Internal::Counters().VertexUploads == BaseUploads + 1u);
 
     NotifyGuestRegionWrite(Addr, Size);
-    FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
-    const auto Reuploaded = Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, WriteUntracked, 16u);
+    Renderer::Gx2::FrameEpoch.fetch_add(1u, std::memory_order_relaxed);
+    const auto Reuploaded =
+        Gx2Bk::Internal::CachedVertexBufferSlice(Mem.data(), Addr, Size, Renderer::Gx2::WriteUntracked, 16u);
     REQUIRE(Reuploaded.Buffer != VK_NULL_HANDLE);
     REQUIRE(!Reuploaded.StaticTrusted);
     REQUIRE(Gx2Bk::Internal::Counters().VertexUploads == BaseUploads + 2u);

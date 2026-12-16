@@ -63,20 +63,13 @@ folder; SplatPC Builder reads the revision from the selected manifest and compil
 ## Validation
 
 ```bash
-python recompiler/tools/test_revision_profile.py
+SplatPortRecompiler manifest verify --manifest Manifest/Gambit_v288.manifest
+ctest --test-dir build/splatport --output-on-failure
 ```
 
-The profile generator is `recompiler/tools/generate_revision_header.py`. `runtime/game_revision.h`
-is generated from the manifests (`Manifest/*.manifest`) at configure time and is not committed. The
-test also checks that every import shared by the two manifests sits where that map sends it, and
-that the 288 manifest describes this RPX.
+`GameRevision.hpp` is generated from the selected manifest (`Manifest/*.manifest`) via `SplatPortRecompiler manifest emit` at build time and is not committed.
 
-`compare_revisions.py` can regenerate a private comparison report from two owned RPX files using
-`--base`, `--update`, `--root` and `--recompiler`. Normalized signatures only suggest candidates;
-RebrewU validates references and separators. `--discover-referenced-entries` opts into
-corroborated reference discovery; the base build default is unchanged. The compiler test option
-`REBREWU_BUILD_PROFILE_TESTS=ON` adds reference-discovery and guarded inline-table
-acceptance/rejection tests.
+`SplatPortRecompiler` validates references, control flow, and separators before emitting discovered entries (`--discover-referenced-entries` opts into corroborated reference discovery; the base build default is unchanged). Configuring CMake with `-DSPLATPORT_BUILD_TESTS=ON` builds `SplatPortTests` covering manifest parsing, PPC decoding, and discovery rules.
 
 ## Source and private outputs
 

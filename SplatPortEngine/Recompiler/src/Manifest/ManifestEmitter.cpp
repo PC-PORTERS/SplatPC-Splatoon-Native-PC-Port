@@ -8,29 +8,18 @@
 
 namespace SplatPortEngine::Recompiler::Manifest::Detail {
 
-std::string MapHeaderPath(const std::string& RawPath) {
-    if (RawPath == "os/coreinit/coreinit_addrs.h") return "Addresses/CoreInitAddrs.hpp";
-    if (RawPath == "os/gx2/gx2_addrs.h") return "Addresses/Gx2Addrs.hpp";
-    if (RawPath == "os/padscore/padscore_addrs.h") return "Addresses/PadScoreAddrs.hpp";
-    if (RawPath == "os/snd_core/snd_core_addrs.h") return "Addresses/SndCoreAddrs.hpp";
-    if (RawPath == "os/vpad/vpad_addrs.h") return "Addresses/VpadAddrs.hpp";
-    if (RawPath == "os/stubs/stubs_addrs.h") return "Addresses/StubsAddrs.hpp";
-    return RawPath;
-}
-
 bool EmitAddressHeaders(const ManifestDocument& Doc, const std::filesystem::path& Root, const std::string& Banner,
                         std::vector<std::string>& Written, std::string* OutError) {
     std::vector<std::string> UniqueTargets;
-    for (const auto& Raw : HeaderPaths(Doc)) {
-        const std::string Mapped = MapHeaderPath(Raw);
-        if (std::find(UniqueTargets.begin(), UniqueTargets.end(), Mapped) == UniqueTargets.end()) {
-            UniqueTargets.push_back(Mapped);
+    for (const auto& Target : HeaderPaths(Doc)) {
+        if (std::find(UniqueTargets.begin(), UniqueTargets.end(), Target) == UniqueTargets.end()) {
+            UniqueTargets.push_back(Target);
         }
     }
     for (const std::string& Target : UniqueTargets) {
         std::vector<std::string> Modules;
         for (const auto& [Mod, RawHeader] : Doc.Modules) {
-            if (MapHeaderPath(Utils::Trim(RawHeader)) == Target) Modules.push_back(Mod);
+            if (Utils::Trim(RawHeader) == Target) Modules.push_back(Mod);
         }
         std::sort(Modules.begin(), Modules.end());
 
