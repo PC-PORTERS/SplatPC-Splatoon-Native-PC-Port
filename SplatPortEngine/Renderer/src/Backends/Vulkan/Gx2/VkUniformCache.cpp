@@ -42,7 +42,7 @@ inline void ResetLookupCaches() {
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadGuestUniformBlock(uint8_t* Mem, uint32_t Addr, uint32_t Size,
                                                                         VkDeviceSize Bytes, VkDeviceSize Align,
                                                                         const uint8_t* OverrideSrc) {
-    PerfScope Scope(PerfSlot::Uniform);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Uniform);
     if (OverrideSrc) {
         const ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span =
             ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(Bytes, Align);
@@ -56,9 +56,9 @@ inline void ResetLookupCaches() {
     namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
     const UniformSpanKey Key{Mem, Addr, Size, Bytes};
     const uint64_t KeyHash = FlatUboSpanTable::HashKey(Key);
-    const uint64_t Written = WriteGeneration(Mem, Addr, Size);
-    const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
-    const bool Untracked = (Written == WriteUntracked);
+    const uint64_t Written = Renderer::Gx2::WriteGeneration(Mem, Addr, Size);
+    const uint64_t Epoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
+    const bool Untracked = (Written == Renderer::Gx2::WriteUntracked);
     const uint64_t Serial = Vk::GetRecordingSerial();
     auto& Set = UboCacheDetail::Mru[(KeyHash >> 7) & 255u];
 
@@ -97,7 +97,7 @@ inline void ResetLookupCaches() {
     };
     auto GetBatchId = [&]() -> uint64_t {
         if (!HasBatchId) {
-            BatchId = (Untracked && !HasPendingStreamouts()) ? WriteWatchBatchId() : 0u;
+            BatchId = (Untracked && !HasPendingStreamouts()) ? Renderer::Gx2::WriteWatchBatchId() : 0u;
             HasBatchId = true;
         }
         return BatchId;
@@ -163,7 +163,7 @@ inline void ResetLookupCaches() {
     const Vk::UploadSpan Span = Vk::AllocateUpload(Bytes, Align);
     if (!Span.Data) return {};
     if (!Unchanged) {
-        RecordPerfBytes(PerfBytes::UniformBlock, Size);
+        Renderer::Gx2::RecordPerfBytes(Renderer::Gx2::PerfBytes::UniformBlock, Size);
         ++Counters().UniformBufferUploads;
     }
     std::memcpy(Span.Data, Mem + Addr, Size);

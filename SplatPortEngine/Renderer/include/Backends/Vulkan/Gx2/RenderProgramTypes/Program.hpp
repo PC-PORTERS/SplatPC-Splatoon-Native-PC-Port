@@ -17,7 +17,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 struct Program {
     uint32_t Id{0};
     uint64_t WarmKey{0};
-    std::array<R700TranslationInfo, 2> Info{};
+    std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
     std::string VsSource;
     std::string PsSource;
     std::string GsSource;

@@ -67,11 +67,9 @@ int main(int Argc, char** Argv) {
     if (!ManifestOpt) return EXIT_FAILURE;
     auto& ManifestDoc = *ManifestOpt;
 
-    if (!Manifest::VerifyHashes(ManifestDoc)) {
+    if (!ManifestDoc.Errors.empty()) {
         for (const auto& E : ManifestDoc.Errors)
             SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Error, "Manifest", "%s", E.c_str());
-        SplatPortEngine::Utils::TraceLog(SplatPortEngine::Utils::LogLevel::Error, "Manifest",
-                                         "%s was modified without resealing", ManifestPath.c_str());
         return EXIT_FAILURE;
     }
 

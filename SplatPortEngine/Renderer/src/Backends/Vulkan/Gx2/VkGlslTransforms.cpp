@@ -1,4 +1,4 @@
-// Legacy GLSL post-processors for the restored Vulkan GX2 engine.
+// GLSL post-processors for Vulkan integer color outputs and transform-feedback capture.
 //
 // Both transforms are pattern-based and return the input unchanged when their
 // patterns are absent, so they stay safe if the translator output evolves.

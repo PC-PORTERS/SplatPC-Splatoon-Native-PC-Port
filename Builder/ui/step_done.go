@@ -27,7 +27,6 @@ type StepDoneView struct {
 	description   *widget.Label
 	summary       *fyne.Container
 	modsValue     *widget.Label
-	hdCard        *widget.Card
 	appImageCard  *widget.Card
 	appImageLabel *widget.Label
 	cleanupCard   *widget.Card
@@ -98,22 +97,6 @@ func (v *StepDoneView) initUI() {
 
 	v.summary = container.New(layout.NewFormLayout())
 
-	upscaleBtn := widget.NewButtonWithIcon("Upscale Dumped Textures", theme.MediaPlayIcon(), func() {
-		err := engine.UpscaleTextures(v.wizard.repoRoot, v.wizard.config.OutputDir, func(format string, args ...interface{}) {
-			fmt.Printf(format+"\n", args...)
-		})
-		if err != nil {
-			dialog.ShowError(err, v.wizard.window)
-		} else {
-			dialog.ShowInformation("HD Upscaling Complete", "Finished upscaling textures! They will load automatically next time you play.", v.wizard.window)
-		}
-	})
-	v.hdCard = widget.NewCard("HD Texturing (Real-ESRGAN)", "", container.NewVBox(
-		wrappedLabel("Play the game first so textures are recorded into texture-dump/, then upscale them here."),
-		container.NewHBox(upscaleBtn),
-	))
-	v.hdCard.Hide()
-
 	v.appImageLabel = wrappedLabel("")
 	v.appImageCard = widget.NewCard("Linux AppImage", "", v.appImageLabel)
 	v.appImageCard.Hide()
@@ -146,7 +129,6 @@ func (v *StepDoneView) initUI() {
 
 	content := container.NewVBox(
 		widget.NewCard("Installation Summary", "", v.summary),
-		v.hdCard,
 		v.appImageCard,
 		v.cleanupCard,
 	)
@@ -180,11 +162,6 @@ func (v *StepDoneView) show(title, description string, buildRow [2]string, appIm
 	v.title.SetText(title)
 	v.description.SetText(description)
 
-	hdStatus := "Disabled"
-	if cfg.UpscaleTextures {
-		hdStatus = "Enabled"
-	}
-
 	onlineStatus := "Disabled (offline)"
 	if cfg.EnableOnline && strings.TrimSpace(cfg.OnlineServer) != "" {
 		onlineStatus = "Enabled (" + strings.TrimSpace(cfg.OnlineServer) + ")"
@@ -197,7 +174,6 @@ func (v *StepDoneView) show(title, description string, buildRow [2]string, appIm
 		{"Frame rate", fmt.Sprintf("%d FPS", cfg.FrameRate)},
 		{"Language", languageName(cfg.LanguageID)},
 		{"Region", cfg.ConsoleRegion},
-		{"HD texturing", hdStatus},
 		buildRow,
 	}
 	v.summary.RemoveAll()
@@ -208,12 +184,6 @@ func (v *StepDoneView) show(title, description string, buildRow [2]string, appIm
 	v.summary.Add(widget.NewLabelWithStyle("Mods", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}))
 	v.modsValue = wrappedLabel(mods.InstalledSummary(cfg.OutputDir, mods.CatalogWithExtras(mods.DefaultExtrasPath())))
 	v.summary.Add(v.modsValue)
-
-	if cfg.UpscaleTextures {
-		v.hdCard.Show()
-	} else {
-		v.hdCard.Hide()
-	}
 
 	if appImagePath != "" && filepath.Ext(appImagePath) == ".AppImage" {
 		v.appImageLabel.SetText("Standalone AppImage is ready:\n" + appImagePath)

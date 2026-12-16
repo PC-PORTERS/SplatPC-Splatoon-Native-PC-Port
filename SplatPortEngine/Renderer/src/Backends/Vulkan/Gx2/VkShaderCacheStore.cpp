@@ -97,8 +97,8 @@ std::string TranslationCacheDir() {
     return CachedDir;
 }
 
-bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs, std::array<R700TranslationInfo, 2>& OutInfo,
-                     TranslationSpirvKeys* OutSpirvKeys) {
+bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs,
+                     std::array<Renderer::Gx2::R700TranslationInfo, 2>& OutInfo, TranslationSpirvKeys* OutSpirvKeys) {
     if (OutSpirvKeys) *OutSpirvKeys = {};
     const std::string Dir = TranslationCacheDir();
     if (Dir.empty()) return false;
@@ -139,7 +139,7 @@ bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs, std::
 }
 
 void StoreTranslation(uint64_t Key, const std::string& Vs, const std::string& Ps,
-                      const std::array<R700TranslationInfo, 2>& Info, uint64_t CanonKey) {
+                      const std::array<Renderer::Gx2::R700TranslationInfo, 2>& Info, uint64_t CanonKey) {
     (void)CanonKey;
     if (Vs.empty() || Ps.empty()) return;
     const std::string Dir = TranslationCacheDir();

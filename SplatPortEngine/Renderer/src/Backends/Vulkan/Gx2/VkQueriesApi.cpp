@@ -10,7 +10,7 @@
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
 void QueryBegin(uint32_t Type, uint32_t Address, uint8_t* Mem) {
-    if (FrameInterp::IsReplaying()) return;
+    if (Renderer::Gx2::FrameInterp::IsReplaying()) return;
     if ((Type != 0u && Type != 2u) || !Address || !Internal::MemoryAccessible(Mem, Address, 64u)) return;
     auto& Q = QueryDetail::NativeQueries()[{reinterpret_cast<uintptr_t>(Mem), Address}];
     if (Q.Open) return;
@@ -24,7 +24,7 @@ void QueryBegin(uint32_t Type, uint32_t Address, uint8_t* Mem) {
 }
 
 void QueryEnd(uint32_t Type, uint32_t Address, uint8_t* Mem) {
-    if (FrameInterp::IsReplaying()) return;
+    if (Renderer::Gx2::FrameInterp::IsReplaying()) return;
     NativeQuery* Q = Internal::FindQueryByAddr(Mem, Address);
     if (!Q || !Q->Open || Q->Type != Type) return;
     QueryDetail::CloseSegment();

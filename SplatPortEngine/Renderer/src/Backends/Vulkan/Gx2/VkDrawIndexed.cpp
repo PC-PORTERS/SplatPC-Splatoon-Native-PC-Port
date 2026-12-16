@@ -50,7 +50,7 @@ inline void ResetLookupCaches() {
 
 void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t IdxGuestAddr, uint32_t FirstVertex,
                  uint8_t* Mem, uint32_t Instances, uint32_t FirstInstance) {
-    PerfScope Scope(PerfSlot::Draw);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Draw);
     auto& S = Internal::State();
     if (!S.ConditionalDraw || !::SplatPortEngine::Renderer::Vulkan::IsDeviceReady() || !Instances || !Count ||
         !IdxGuestAddr)
@@ -61,8 +61,10 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
     S.SingleInstanceFetch = (FirstInstance != 0u);
     S.Regs[0x2256u] = PrimType & 31u;
 
-    const bool IsU32 = (IndexType == IndexFormat::Uint32Be || IndexType == IndexFormat::Uint32Le);
-    const bool NeedSwap = (IndexType == IndexFormat::Uint16Be || IndexType == IndexFormat::Uint32Be);
+    const bool IsU32 =
+        (IndexType == Renderer::Gx2::IndexFormat::Uint32Be || IndexType == Renderer::Gx2::IndexFormat::Uint32Le);
+    const bool NeedSwap =
+        (IndexType == Renderer::Gx2::IndexFormat::Uint16Be || IndexType == Renderer::Gx2::IndexFormat::Uint32Be);
     const uint32_t Restart = S.Raster.RestartIndex & (IsU32 ? 0xFFFFFFFFu : 0xFFFFu);
     const uint64_t Bytes64 = uint64_t(Count) * (IsU32 ? 4u : 2u);
     if (Bytes64 > UINT32_MAX || !Internal::MemoryAccessible(Mem, IdxGuestAddr, Bytes64)) return;
@@ -79,7 +81,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
 
     Internal::IndexStream Stream{};
     Stream.Indexed = true;
-    PerfScope IndexScope(PerfSlot::Index);
+    Renderer::Gx2::PerfScope IndexScope(Renderer::Gx2::PerfSlot::Index);
     if (Direct) {
         namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
         Stream.Count = Count;
@@ -98,8 +100,8 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
         if (Internal::HasPendingStreamouts()) Internal::FlushStreamoutsIfOverlaps(Mem, IdxGuestAddr, IdxBytes);
         const IndexDetail::IndexSpanKey Key{Mem, (uint64_t(IdxGuestAddr) << 32) | IdxBytes, IndexType};
         const uint64_t KeyHash = Internal::FlatIndexSpanTable::HashKey(Key);
-        const uint64_t Written = WriteGeneration(Mem, IdxGuestAddr, IdxBytes);
-        const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
+        const uint64_t Written = Renderer::Gx2::WriteGeneration(Mem, IdxGuestAddr, IdxBytes);
+        const uint64_t Epoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
         const uint64_t Serial = Vk::GetRecordingSerial();
         auto& Set = IndexDetail::Mru[(KeyHash >> 7) & 255u];
         IndexDetail::CachedIndices* Cached = nullptr;
@@ -116,7 +118,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
             Set.Ways[1] = Set.Ways[0];
             Set.Ways[0] = {Key, Cached};
         }
-        const bool Untracked = (Written == WriteUntracked);
+        const bool Untracked = (Written == Renderer::Gx2::WriteUntracked);
         const bool TrackWrites = Untracked && Renderer::Gx2::GuestWriteTrackingEnabled();
         uint64_t Stamp = 0u, WriteGen = 0u;
         bool HasStamp = false, HasWriteGen = false;
@@ -181,7 +183,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
             if (Cached && Cached->Slab) Vk::FreeBufferSlab(Cached->Slab, Cached->ReservedSerial);
             Stream.Span = Vk::AllocateUpload(IdxBytes, 16);
             if (!Stream.Span.Data) return;
-            RecordPerfBytes(PerfBytes::Index, IdxBytes);
+            Renderer::Gx2::RecordPerfBytes(Renderer::Gx2::PerfBytes::Index, IdxBytes);
             if (NeedSwap)
                 Internal::CopySwappedIndices(Stream.Span.Data, Mem + IdxGuestAddr, Count, IsU32);
             else
@@ -222,7 +224,7 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
     Stream.Type = VK_INDEX_TYPE_UINT32;
     Stream.Span = ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(Expanded.size() * 4u, 16);
     if (!Stream.Span.Data) return;
-    RecordPerfBytes(PerfBytes::Index, Expanded.size() * 4u);
+    Renderer::Gx2::RecordPerfBytes(Renderer::Gx2::PerfBytes::Index, Expanded.size() * 4u);
     std::memcpy(Stream.Span.Data, Expanded.data(), Expanded.size() * 4u);
     IndexScope.Stop();
     IssueDrawProgram(Internal::ResolveActiveProgram(Mem), Mem, PrimType, Stream.Count, FirstVertex, Stream);

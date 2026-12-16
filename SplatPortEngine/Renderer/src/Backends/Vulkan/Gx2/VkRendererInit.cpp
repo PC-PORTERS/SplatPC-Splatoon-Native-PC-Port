@@ -68,15 +68,15 @@ uint64_t ReadGuestU64(const uint8_t* Mem, uint32_t Addr) {
 
 ColorImageKey BuildColorImageKey(uint32_t Addr, uint8_t* Mem, const uint8_t* Descriptor) {
     const auto* Data = Descriptor ? Descriptor : (Mem + Addr);
-    return {ReadDescriptorWord(Data, SurfaceOffset::Image),
-            ReadDescriptorWord(Data, SurfaceOffset::Format),
-            ReadDescriptorWord(Data, SurfaceOffset::Width),
-            ReadDescriptorWord(Data, SurfaceOffset::Height),
-            ReadDescriptorWord(Data, SurfaceOffset::Pitch),
-            ReadDescriptorWord(Data, ColorBufferOffset::ViewMip),
-            ReadDescriptorWord(Data, ColorBufferOffset::ViewFirstSlice),
-            ReadDescriptorWord(Data, ColorBufferOffset::ViewNumSlices),
-            ReadDescriptorWord(Data, SurfaceOffset::Aa)};
+    return {ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Image),
+            ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Format),
+            ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Width),
+            ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Height),
+            ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Pitch),
+            ReadDescriptorWord(Data, Renderer::Gx2::ColorBufferOffset::ViewMip),
+            ReadDescriptorWord(Data, Renderer::Gx2::ColorBufferOffset::ViewFirstSlice),
+            ReadDescriptorWord(Data, Renderer::Gx2::ColorBufferOffset::ViewNumSlices),
+            ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Aa)};
 }
 
 TextureKey BuildTextureImageKey(uint8_t* Mem, const uint8_t* Descriptor) {
@@ -91,7 +91,7 @@ TextureKey BuildTextureImageKey(uint8_t* Mem, const uint8_t* Descriptor) {
 
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
-HostMemoryStats QueryHostMemoryStats() {
+Renderer::Gx2::HostMemoryStats QueryHostMemoryStats() {
     const Utils::HostMemoryStats Host = Utils::QueryHostMemoryStats();
     return {Host.WorkingSetBytes, Host.PrivateBytes, Host.AvailableBytes, Host.TotalBytes};
 }
@@ -122,7 +122,7 @@ static void ResolveNativeResolution(uint32_t& OutW, uint32_t& OutH) {
 }
 
 static void ApplyResolutionEnvOverride(uint32_t& TargetW, uint32_t& TargetH) {
-    const std::string Env = Utils::GetEnv({"SPLATPORT_RENDER_RESOLUTION", "RBREW_RENDER_RESOLUTION"});
+    const std::string Env = Utils::GetEnv("SPLATPORT_RENDER_RESOLUTION");
     if (Env.empty()) return;
 
     struct NamedRes {
@@ -202,7 +202,8 @@ void InitRenderer() {
         S.Regs[0xE460u + Unit * 7u] = (S.Regs[0xE460u + Unit * 7u] & ~7u) | 1u;
     }
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady() &&
-        !::SplatPortEngine::Renderer::Vulkan::InitDevice(static_cast<SDL_Window*>(GetAsyncWindow()), true)) {
+        !::SplatPortEngine::Renderer::Vulkan::InitDevice(static_cast<SDL_Window*>(Renderer::Gx2::GetAsyncWindow()),
+                                                         true)) {
         Utils::TraceLog(Utils::LogLevel::Fatal, "gx2_render", "Vulkan initialization failed\n");
         std::exit(3);
     }
@@ -214,8 +215,8 @@ void InitRenderer() {
     }
     ::SplatPortEngine::Renderer::Vulkan::SetSubmitHooks(Internal::BeforeSubmit, nullptr);
     ::SplatPortEngine::Renderer::Vulkan::SetLeaveRenderingHook(Internal::EndRendering);
-    SetRenderSyncHooks(FlushRenderer, FinishRenderer, QueryPoll, QueryServiceWaiter);
-    FrameInterp::SetQueryPollHook(QueryPollCompleted);
+    Renderer::Gx2::SetRenderSyncHooks(FlushRenderer, FinishRenderer, QueryPoll, QueryServiceWaiter);
+    Renderer::Gx2::FrameInterp::SetQueryPollHook(QueryPollCompleted);
 
     const auto& Cfg = Ui::GetDisplayConfig();
     const float MaxDevAniso = ::SplatPortEngine::Renderer::Vulkan::GetCaps().Anisotropy

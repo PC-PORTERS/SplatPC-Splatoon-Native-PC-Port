@@ -51,7 +51,7 @@ void Backend::SetAlphaTest(bool, uint32_t, float) {}
 void Backend::SetSamplerComparison(uint32_t NativeSlot, bool Compare) {
     Backends::Gx2::SetSamplerComparison(NativeSlot, Compare);
 }
-void Backend::ApplyRegisters(const Gx2::RegisterWrite* Writes, size_t Count) {
+void Backend::ApplyRegisters(const Renderer::Gx2::RegisterWrite* Writes, size_t Count) {
     Backends::Gx2::ApplyRegisters(Writes, Count);
 }
 uint32_t Backend::GetRegister(uint32_t Index) {

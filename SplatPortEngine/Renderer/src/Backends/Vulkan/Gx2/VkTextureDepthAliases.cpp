@@ -14,10 +14,10 @@ bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* D
                             uint32_t FirstSlice, uint32_t W, uint32_t H, uint32_t Layers, uint32_t MipLevels,
                             uint32_t Fmt, uint32_t Word4) {
     auto& S = State();
-    const uint32_t Pitch = ReadDescriptorWord(Data, SurfaceOffset::Pitch);
-    const uint32_t Aa = ReadDescriptorWord(Data, SurfaceOffset::Aa);
-    const uint32_t FirstMip = ReadDescriptorWord(Data, TextureOffset::ViewMip);
-    const uint32_t ViewMips = std::max(1u, ReadDescriptorWord(Data, TextureOffset::ViewNumMips));
+    const uint32_t Pitch = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Pitch);
+    const uint32_t Aa = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Aa);
+    const uint32_t FirstMip = ReadDescriptorWord(Data, Renderer::Gx2::TextureOffset::ViewMip);
+    const uint32_t ViewMips = std::max(1u, ReadDescriptorWord(Data, Renderer::Gx2::TextureOffset::ViewNumMips));
     auto Matches = [&](const ColorImageKey& Key) {
         return Key[1] == Fmt && Key[2] == W && Key[3] == H && Key[4] == Pitch && Key[8] == Aa && Key[5] < MipLevels &&
                Key[5] >= FirstMip && Key[5] - FirstMip < ViewMips && Key[6] >= FirstSlice &&

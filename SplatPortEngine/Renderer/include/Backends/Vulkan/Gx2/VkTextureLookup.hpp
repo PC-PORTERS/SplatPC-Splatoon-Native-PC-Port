@@ -13,7 +13,7 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 inline uint32_t ComputeTexWord4(const uint8_t* Data) {
     uint32_t W4 = ReadDescriptorWord(Data, 0x90u);
     if (W4 == 0u) {
-        const uint32_t Comp = ReadDescriptorWord(Data, TextureOffset::CompMap);
+        const uint32_t Comp = ReadDescriptorWord(Data, Renderer::Gx2::TextureOffset::CompMap);
         const uint32_t Encoded = Comp ? Comp : 0x00010203u;
         W4 = 0x8000u;
         for (unsigned C = 0u; C < 4u; ++C) W4 |= ((Encoded >> (24u - C * 8u)) & 7u) << (16u + C * 3u);
@@ -32,10 +32,10 @@ inline void SyncSlotTexRegs(RenderState& S, uint32_t Slot, const uint8_t* Data, 
         if (OutMetaValid)
             std::memcpy(&S.Regs[Base], Entry.CachedTexRegs.data(), sizeof(Entry.CachedTexRegs));
         else
-            ExtractTextureRegisters(S.Regs.data(), Data, Slot);
+            Renderer::Gx2::ExtractTextureRegisters(S.Regs.data(), Data, Slot);
         if (((S.Regs[Base] ^ Prev0) & 7u) != 0u || ((S.Regs[Base + 4u] ^ Prev4) & 0x300u) != 0u) ++S.TranslatorTexGen;
     } else {
-        ExtractTextureRegisters(S.Regs.data(), Data, Slot);
+        Renderer::Gx2::ExtractTextureRegisters(S.Regs.data(), Data, Slot);
     }
 }
 
@@ -123,9 +123,10 @@ inline bool TryBindCachedTexEntry(RenderState& S, uint32_t Slot, const uint8_t* 
     const uint64_t EffColorRev = S.EffectiveColorRevision();
     if (IsCachedTexEntryStale(S, Entry, Data, EffDepthRev, EffColorRev)) return false;
 
-    const CachedTexHitKind Hit = IsPlainTexCacheHit(Entry)
-                                     ? CachedTexHitKind::Plain
-                                     : ClassifyAliasTexHit(Entry, ReadDescriptorWord(Data, SurfaceOffset::Image));
+    const CachedTexHitKind Hit =
+        IsPlainTexCacheHit(Entry)
+            ? CachedTexHitKind::Plain
+            : ClassifyAliasTexHit(Entry, ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Image));
     if (Hit == CachedTexHitKind::None) return false;
 
     const uint32_t Word4 = ResolveTexWord4(S, Slot, Data, Entry, CachedWord4);

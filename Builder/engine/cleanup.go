@@ -47,9 +47,6 @@ func dependencyPaths(repoRoot string) []string {
 		filepath.Join(buildDir, "zlib-build"),
 		filepath.Join(buildDir, "curl-source"),
 		filepath.Join(buildDir, "curl-build"),
-		// Legacy pre-rewrite third_party locations, cleaned if left over
-		filepath.Join(repoRoot, "recompiler", "third_party", "nlohmann"),
-		filepath.Join(repoRoot, "recompiler", "third_party", "miniaudio.h"),
 	}
 }
 
@@ -57,9 +54,7 @@ func buildArtifactPaths(repoRoot string) []string {
 	buildDir := filepath.Join(repoRoot, "build")
 	return []string{
 		filepath.Join(buildDir, "splatport"),
-		filepath.Join(buildDir, "rebrewu"),
 		filepath.Join(buildDir, "game"),
-		filepath.Join(buildDir, "port"),
 		filepath.Join(buildDir, "generated"),
 		filepath.Join(buildDir, "staging-rom"),
 	}

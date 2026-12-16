@@ -43,8 +43,6 @@ type StepSettingsView struct {
 	volumeSlider          *widget.Slider
 	volumeLabel           *widget.Label
 	appImageCheck         *widget.Check
-	hdTexturesCheck       *widget.Check
-	hdTexturesStatus      *widget.Label
 
 	importBtn *widget.Button
 	prevBtn   *widget.Button
@@ -292,22 +290,6 @@ func (v *StepSettingsView) initUI() {
 	})
 	v.anisoSelect.SetSelectedIndex(anisoIndexFor(cfg.AnisotropicFiltering))
 
-	v.hdTexturesCheck = widget.NewCheck("Enable HD Texturing (Real-ESRGAN AI Upscaling)", func(b bool) {
-		cfg.UpscaleTextures = b
-	})
-	v.hdTexturesCheck.SetChecked(cfg.UpscaleTextures)
-
-	v.hdTexturesStatus = widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Italic: true})
-	if cfg.HasNvidiaGPU {
-		v.hdTexturesStatus.SetText(fmt.Sprintf("✅ Compatible NVIDIA GPU detected (%s) - HD texturing activated automatically", cfg.DetectedGPUName))
-	} else {
-		gpuDesc := cfg.DetectedGPUName
-		if gpuDesc == "" {
-			gpuDesc = "None detected"
-		}
-		v.hdTexturesStatus.SetText(fmt.Sprintf("ℹ️ GPU: %s - HD texturing disabled (NVIDIA CUDA recommended for fast upscaling)", gpuDesc))
-	}
-
 	graphicsCard := widget.NewCard("Graphics & Display Settings", "",
 		container.NewVBox(
 			container.NewGridWithColumns(2,
@@ -322,10 +304,6 @@ func (v *StepSettingsView) initUI() {
 				v.fullscreenCheck,
 				v.gsyncCheck,
 			),
-			widget.NewSeparator(),
-			widget.NewLabelWithStyle("HD Textures (Real-ESRGAN AI Upscaling):", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
-			v.hdTexturesCheck,
-			v.hdTexturesStatus,
 		),
 	)
 
@@ -483,16 +461,6 @@ func (v *StepSettingsView) SyncUIFromConfig() {
 		v.anisoSelect.SetSelectedIndex(0)
 	}
 
-	v.hdTexturesCheck.SetChecked(cfg.UpscaleTextures)
-	if cfg.HasNvidiaGPU {
-		v.hdTexturesStatus.SetText(fmt.Sprintf("✅ Compatible NVIDIA GPU detected (%s) - HD texturing activated automatically", cfg.DetectedGPUName))
-	} else {
-		gpuDesc := cfg.DetectedGPUName
-		if gpuDesc == "" {
-			gpuDesc = "None detected"
-		}
-		v.hdTexturesStatus.SetText(fmt.Sprintf("ℹ️ GPU: %s - HD texturing disabled (NVIDIA CUDA recommended for fast upscaling)", gpuDesc))
-	}
 	v.gyroCheck.SetChecked(cfg.Gyro)
 	v.mouseDirectCheck.SetChecked(cfg.MouseDirect)
 	v.disableAutoPitchCheck.SetChecked(cfg.DisableAutoPitch)

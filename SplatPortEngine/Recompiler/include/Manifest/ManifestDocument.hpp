@@ -3,7 +3,6 @@
 #include "Manifest/ManifestTypes.hpp"
 #include <cstdint>
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -22,17 +21,12 @@ struct ManifestDocument {
     std::map<std::string, uint32_t> Globals;
     std::vector<BranchTableEntry> BranchTables;
 
-    std::map<std::string, uint64_t> StoredHashes;
-    std::map<std::string, uint64_t> ComputedHashes;
-    std::set<std::string> IgnoredHashes;
-
     std::vector<std::string> Errors;
     std::vector<std::string> Warnings;
 
     const std::string* IdentityValue(const std::string& Key) const;
     std::string IdentityString(const std::string& Key) const;
     uint32_t IdentityU32(const std::string& Key, uint32_t Fallback = 0) const;
-    size_t HashedSectionCount() const { return ComputedHashes.size(); }
 };
 
 struct ImageMatch {

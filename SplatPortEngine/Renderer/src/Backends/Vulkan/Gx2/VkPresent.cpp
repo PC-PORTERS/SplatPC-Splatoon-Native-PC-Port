@@ -126,9 +126,9 @@ void CopyToScanBuffer(uint32_t CbAddr, uint32_t ScanTarget, uint8_t* Mem, const 
 
 void PresentFrame(void* SdlWindow, bool GamepadMode) {
     (void)SdlWindow;
-    FrameInterp::BeginPresent();
+    Renderer::Gx2::FrameInterp::BeginPresent();
     PresentDetail::RegisterInterpHooks();
-    PerfScope Scope(PerfSlot::Present);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Present);
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return;
     Internal::EndRendering();
 
@@ -156,7 +156,8 @@ void PresentFrame(void* SdlWindow, bool GamepadMode) {
             }
         }
     }
-    if (::SplatPortEngine::Renderer::Vulkan::HasSwapchainSurface() && FrameInterp::OnFrameComplete(Idx)) return;
+    if (::SplatPortEngine::Renderer::Vulkan::HasSwapchainSurface() && Renderer::Gx2::FrameInterp::OnFrameComplete(Idx))
+        return;
     if (::SplatPortEngine::Renderer::Vulkan::HasSwapchainSurface()) {
         static ::SplatPortEngine::Renderer::Vulkan::Image Empty{};
         const bool Photo = PresentStateDetail::PhotoRequest.exchange(false, std::memory_order_relaxed);
@@ -182,7 +183,7 @@ void PresentFrame(void* SdlWindow, bool GamepadMode) {
 }
 
 void StartSplashWarmup() {
-    class SplashWork final : public AsyncWork {
+    class SplashWork final : public Renderer::Gx2::AsyncWork {
     public:
         void Run() override {
             Internal::PresentSplash(0.0);
@@ -191,7 +192,7 @@ void StartSplashWarmup() {
             Internal::DestroySplash();
         }
     };
-    PostAsyncWork(std::make_unique<SplashWork>());
+    Renderer::Gx2::PostAsyncWork(std::make_unique<SplashWork>());
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2

@@ -100,7 +100,7 @@ void UploadImageLevel(::SplatPortEngine::Renderer::Vulkan::Image& Image, uint32_
         const uint32_t Bpp = ::SplatPortEngine::Renderer::Vulkan::FormatBlockBytes(
             Image.Desc.Format, Aspect ? Aspect : VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT));
         if (!Width || !Height || !Bpp || uint64_t(Width) * Height * Bpp > Bytes) return;
-        Resized = ResizeTexels(static_cast<const uint8_t*>(Data), Width, Height, NativeW, NativeH, Bpp);
+        Resized = Renderer::Gx2::ResizeTexels(static_cast<const uint8_t*>(Data), Width, Height, NativeW, NativeH, Bpp);
         Data = Resized.data();
         Bytes = Resized.size();
         Width = NativeW;

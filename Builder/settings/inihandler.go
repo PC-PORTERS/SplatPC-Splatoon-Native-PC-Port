@@ -81,8 +81,6 @@ func LoadSettingsIni(filePath string, cfg *Configuration) error {
 			if val != "" {
 				cfg.ConsoleRegion = val
 			}
-		case "hd_textures", "upscale_textures":
-			cfg.UpscaleTextures = (val != "0")
 		case "online_server":
 			cfg.OnlineServer = val
 			cfg.EnableOnline = (val != "")
@@ -172,7 +170,6 @@ func WriteSettingsIni(cfg Configuration, outFolder string) error {
 		"mouse_sensitivity":     strconv.Itoa(cfg.MouseSensitivity),
 		"mouse_direct":          strconv.Itoa(boolToInt(cfg.MouseDirect)),
 		"disable_auto_pitch":    strconv.Itoa(boolToInt(cfg.DisableAutoPitch)),
-		"hd_textures":           strconv.Itoa(boolToInt(cfg.UpscaleTextures)),
 		"volume":                strconv.Itoa(cfg.Volume),
 		"anisotropic_filtering": strconv.Itoa(cfg.AnisotropicFiltering),
 	}
@@ -205,7 +202,6 @@ mouse_sensitivity=%d
 anisotropic_filtering=%d
 mouse_direct=%d
 disable_auto_pitch=%d
-hd_textures=%d
 volume=%d
 bindings=2
 `,
@@ -226,7 +222,6 @@ bindings=2
 		cfg.AnisotropicFiltering,
 		boolToInt(cfg.MouseDirect),
 		boolToInt(cfg.DisableAutoPitch),
-		boolToInt(cfg.UpscaleTextures),
 		cfg.Volume,
 	)
 

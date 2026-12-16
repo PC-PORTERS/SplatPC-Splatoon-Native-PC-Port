@@ -11,7 +11,7 @@
 namespace SplatPortEngine::Runtime::Cafe {
 
 static std::u16string ResolveOfflineMiiName() {
-    const std::string EnvPlayer = Utils::GetEnv({"SPLATPORT_PLAYER_NAME", "SPLATPORT_MII_NAME"});
+    const std::string EnvPlayer = Utils::GetEnv("SPLATPORT_PLAYER_NAME");
 
     std::string Candidate;
     if (!EnvPlayer.empty()) {

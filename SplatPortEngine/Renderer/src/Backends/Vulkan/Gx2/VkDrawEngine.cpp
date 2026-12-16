@@ -99,12 +99,12 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
     bool Any = false;
     for (uint32_t I = 0; I < Loops; ++I) {
         S.InstanceUniform = S.DrawFirstInstance + I;
-        if (FrameInterp::IsCapturing() || FrameInterp::IsReplaying()) {
+        if (Renderer::Gx2::FrameInterp::IsCapturing() || Renderer::Gx2::FrameInterp::IsReplaying()) {
             uint64_t Key = (uint64_t(Prog->Id) << 32) ^ (uint64_t(Prim) << 24) ^ Count;
             Key = Key * Utils::Fnv1a64Prime ^ (uint64_t(FirstVertex) << 32 | Indices.Count);
             Key = Key * Utils::Fnv1a64Prime ^ (uint64_t(S.Attrib[0].GuestAddr) << 32 | S.Attrib[1].GuestAddr);
-            FrameInterp::BeginDrawUnit(Key, S.Raster.Blend);
-            if (FrameInterp::IsReplaying() && !FrameInterp::IsReplayDrawKnown()) continue;
+            Renderer::Gx2::FrameInterp::BeginDrawUnit(Key, S.Raster.Blend);
+            if (Renderer::Gx2::FrameInterp::IsReplaying() && !Renderer::Gx2::FrameInterp::IsReplayDrawKnown()) continue;
         }
 
         if (HasModCallbacks && I == 0 &&
@@ -200,9 +200,9 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
                                         VsUbSizes, ColorFmts);
         }
         ++Internal::Counters().Draws;
-        CountGpuDraw();
+        Renderer::Gx2::CountGpuDraw();
         ::SplatPortEngine::Renderer::Vulkan::CountGpuPassDraw();
-        FrameInterp::NoteFrameDraw();
+        Renderer::Gx2::FrameInterp::NoteFrameDraw();
         if (!StreamoutOnly) {
             uint8_t ColorMask = 0u;
             for (unsigned A = 0; A < 8u; ++A) {

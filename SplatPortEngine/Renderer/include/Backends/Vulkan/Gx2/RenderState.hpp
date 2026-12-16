@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Gx2/Pm4State.hpp"
+#include "Gx2/R700Types.hpp"
+#include "Gx2/ShaderProgram.hpp"
 #include "Backends/Vulkan/Gx2/RenderContextTypes.hpp"
 #include "Backends/Vulkan/Gx2/RenderQueryTypes.hpp"
 #include "Backends/Vulkan/Gx2/RenderRasterTypes.hpp"
@@ -68,7 +70,7 @@ struct RenderState {
     std::array<ColorImageKey, 8> ColorTargetKeys{};
     ColorImageKey DepthTargetKey{};
 
-    std::array<uint32_t, LatteRegisterCount> Regs{};
+    std::array<uint32_t, Renderer::Gx2::LatteRegisterCount> Regs{};
     uint64_t RegGeneration{0};
     uint64_t PipelineRegGen{0};
     uint64_t FramebufferGen{0};
@@ -112,8 +114,8 @@ struct RenderState {
     const FetchShaderInfo* LastFetchPtr{nullptr};
     uint32_t CurVs{0};
     uint32_t CurPs{0};
-    ShaderProgramInfo CurVsInfo{};
-    ShaderProgramInfo CurPsInfo{};
+    Renderer::Gx2::ShaderProgramInfo CurVsInfo{};
+    Renderer::Gx2::ShaderProgramInfo CurPsInfo{};
     uint32_t CurVsAttribs{0};
     uint64_t ShaderGeneration{0};
     std::unordered_map<uint32_t, NativeContextSnapshot> ContextSnapshots;

@@ -33,7 +33,7 @@ VkFormatInfo GetVkFormat(uint32_t Gx2Format) {
     };
 
     switch (Gx2Format) {
-    case SurfaceFormat::UnormR8: Set(VK_FORMAT_R8_UNORM, 1); break;
+    case Renderer::Gx2::SurfaceFormat::UnormR8: Set(VK_FORMAT_R8_UNORM, 1); break;
     case 0x0201u: Set(VK_FORMAT_R8_SNORM, 1); break;
     case 0x0101u: SetInt(VK_FORMAT_R8_UINT, 1); break;
     case 0x0301u: SetInt(VK_FORMAT_R8_SINT, 1); break;
@@ -41,11 +41,11 @@ VkFormatInfo GetVkFormat(uint32_t Gx2Format) {
     case 0x0205u: Set(VK_FORMAT_R16_SNORM, 2); break;
     case 0x0105u: SetInt(VK_FORMAT_R16_UINT, 2); break;
     case 0x0305u: SetInt(VK_FORMAT_R16_SINT, 2); break;
-    case SurfaceFormat::UnormR8G8: Set(VK_FORMAT_R8G8_UNORM, 2); break;
+    case Renderer::Gx2::SurfaceFormat::UnormR8G8: Set(VK_FORMAT_R8G8_UNORM, 2); break;
     case 0x0207u: Set(VK_FORMAT_R8G8_SNORM, 2); break;
     case 0x0107u: SetInt(VK_FORMAT_R8G8_UINT, 2); break;
     case 0x0307u: SetInt(VK_FORMAT_R8G8_SINT, 2); break;
-    case SurfaceFormat::UnormR8G8B8A8: Set(VK_FORMAT_R8G8B8A8_UNORM, 4); break;
+    case Renderer::Gx2::SurfaceFormat::UnormR8G8B8A8: Set(VK_FORMAT_R8G8B8A8_UNORM, 4); break;
     case 0x021Au: Set(VK_FORMAT_R8G8B8A8_SNORM, 4); break;
     case 0x011Au: SetInt(VK_FORMAT_R8G8B8A8_UINT, 4); break;
     case 0x031Au: SetInt(VK_FORMAT_R8G8B8A8_SINT, 4); break;
@@ -63,24 +63,24 @@ VkFormatInfo GetVkFormat(uint32_t Gx2Format) {
     case 0x030Du: SetInt(VK_FORMAT_R32_SINT, 4); break;
     case 0x011Du: SetInt(VK_FORMAT_R32G32_UINT, 8); break;
     case 0x031Du: SetInt(VK_FORMAT_R32G32_SINT, 8); break;
-    case SurfaceFormat::SrgbR8G8B8A8:
+    case Renderer::Gx2::SurfaceFormat::SrgbR8G8B8A8:
         Set(VK_FORMAT_R8G8B8A8_SRGB, 4);
         Info.Attachment = VK_FORMAT_R8G8B8A8_UNORM;
         Info.Srgb = true;
         break;
-    case SurfaceFormat::UnormR5G6B5: Set(VK_FORMAT_R5G6B5_UNORM_PACK16, 2); break;
+    case Renderer::Gx2::SurfaceFormat::UnormR5G6B5: Set(VK_FORMAT_R5G6B5_UNORM_PACK16, 2); break;
     case 0x000Au: Set(VK_FORMAT_A1R5G5B5_UNORM_PACK16, 2); break;
     case 0x000Bu: Set(VK_FORMAT_R4G4B4A4_UNORM_PACK16, 2); break;
     case 0x000Cu: Set(VK_FORMAT_R5G5B5A1_UNORM_PACK16, 2); break;
-    case SurfaceFormat::UnormBc1: Compressed(VK_FORMAT_BC1_RGBA_UNORM_BLOCK, 8); break;
-    case SurfaceFormat::UnormBc2: Compressed(VK_FORMAT_BC2_UNORM_BLOCK, 16); break;
-    case SurfaceFormat::UnormBc3: Compressed(VK_FORMAT_BC3_UNORM_BLOCK, 16); break;
+    case Renderer::Gx2::SurfaceFormat::UnormBc1: Compressed(VK_FORMAT_BC1_RGBA_UNORM_BLOCK, 8); break;
+    case Renderer::Gx2::SurfaceFormat::UnormBc2: Compressed(VK_FORMAT_BC2_UNORM_BLOCK, 16); break;
+    case Renderer::Gx2::SurfaceFormat::UnormBc3: Compressed(VK_FORMAT_BC3_UNORM_BLOCK, 16); break;
     case 0x0431u: Compressed(VK_FORMAT_BC1_RGBA_SRGB_BLOCK, 8); break;
     case 0x0432u: Compressed(VK_FORMAT_BC2_SRGB_BLOCK, 16); break;
     case 0x0433u: Compressed(VK_FORMAT_BC3_SRGB_BLOCK, 16); break;
-    case SurfaceFormat::UnormBc4: Compressed(VK_FORMAT_BC4_UNORM_BLOCK, 8); break;
+    case Renderer::Gx2::SurfaceFormat::UnormBc4: Compressed(VK_FORMAT_BC4_UNORM_BLOCK, 8); break;
     case 0x0234u: Compressed(VK_FORMAT_BC4_SNORM_BLOCK, 8); break;
-    case SurfaceFormat::UnormBc5: Compressed(VK_FORMAT_BC5_UNORM_BLOCK, 16); break;
+    case Renderer::Gx2::SurfaceFormat::UnormBc5: Compressed(VK_FORMAT_BC5_UNORM_BLOCK, 16); break;
     case 0x0235u: Compressed(VK_FORMAT_BC5_SNORM_BLOCK, 16); break;
     case 0x0019u:
     case 0x0419u: Set(VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4); break;
@@ -94,7 +94,7 @@ VkFormatInfo GetVkFormat(uint32_t Gx2Format) {
             Info.Attachment = VK_FORMAT_D32_SFLOAT_S8_UINT;
         }
         break;
-    case SurfaceFormat::FloatD24S8:
+    case Renderer::Gx2::SurfaceFormat::FloatD24S8:
         Set(VK_FORMAT_D24_UNORM_S8_UINT, 4);
         Info.Depth = true;
         if (::SplatPortEngine::Renderer::Vulkan::IsDeviceReady() &&
@@ -107,13 +107,13 @@ VkFormatInfo GetVkFormat(uint32_t Gx2Format) {
         Set(VK_FORMAT_D32_SFLOAT_S8_UINT, 4);
         Info.Depth = true;
         break;
-    case SurfaceFormat::FloatR11G11B10: Set(VK_FORMAT_B10G11R11_UFLOAT_PACK32, 4); break;
-    case SurfaceFormat::FloatR16: Set(VK_FORMAT_R16_SFLOAT, 2); break;
-    case SurfaceFormat::FloatR16G16: Set(VK_FORMAT_R16G16_SFLOAT, 4); break;
-    case SurfaceFormat::FloatR16G16B16A16: Set(VK_FORMAT_R16G16B16A16_SFLOAT, 8); break;
-    case SurfaceFormat::FloatR32: Set(VK_FORMAT_R32_SFLOAT, 4); break;
-    case SurfaceFormat::FloatR32G32: Set(VK_FORMAT_R32G32_SFLOAT, 8); break;
-    case SurfaceFormat::FloatR32G32B32A32: Set(VK_FORMAT_R32G32B32A32_SFLOAT, 16); break;
+    case Renderer::Gx2::SurfaceFormat::FloatR11G11B10: Set(VK_FORMAT_B10G11R11_UFLOAT_PACK32, 4); break;
+    case Renderer::Gx2::SurfaceFormat::FloatR16: Set(VK_FORMAT_R16_SFLOAT, 2); break;
+    case Renderer::Gx2::SurfaceFormat::FloatR16G16: Set(VK_FORMAT_R16G16_SFLOAT, 4); break;
+    case Renderer::Gx2::SurfaceFormat::FloatR16G16B16A16: Set(VK_FORMAT_R16G16B16A16_SFLOAT, 8); break;
+    case Renderer::Gx2::SurfaceFormat::FloatR32: Set(VK_FORMAT_R32_SFLOAT, 4); break;
+    case Renderer::Gx2::SurfaceFormat::FloatR32G32: Set(VK_FORMAT_R32G32_SFLOAT, 8); break;
+    case Renderer::Gx2::SurfaceFormat::FloatR32G32B32A32: Set(VK_FORMAT_R32G32B32A32_SFLOAT, 16); break;
     default: {
         std::lock_guard Lock(FormatDetail::UnknownMutex);
         if (FormatDetail::UnknownFormats.insert(Gx2Format).second) {
@@ -133,25 +133,25 @@ VkCompareOp Gx2CompareToVk(uint32_t Gx2Cmp) {
 
 VkBlendFactor Gx2BlendFactorToVk(uint32_t Factor) {
     switch (Factor) {
-    case BlendMode::Zero: return VK_BLEND_FACTOR_ZERO;
-    case BlendMode::One: return VK_BLEND_FACTOR_ONE;
-    case BlendMode::SrcColor: return VK_BLEND_FACTOR_SRC_COLOR;
-    case BlendMode::InvSrcColor: return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
-    case BlendMode::SrcAlpha: return VK_BLEND_FACTOR_SRC_ALPHA;
-    case BlendMode::InvSrcAlpha: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    case BlendMode::DstAlpha: return VK_BLEND_FACTOR_DST_ALPHA;
-    case BlendMode::InvDstAlpha: return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
-    case BlendMode::DstColor: return VK_BLEND_FACTOR_DST_COLOR;
-    case BlendMode::InvDstColor: return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
-    case BlendMode::SrcAlphaSat: return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
-    case BlendMode::ConstantColor: return VK_BLEND_FACTOR_CONSTANT_COLOR;
-    case BlendMode::InvConstantColor: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
-    case BlendMode::Src1Color: return VK_BLEND_FACTOR_SRC1_COLOR;
-    case BlendMode::InvSrc1Color: return VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR;
-    case BlendMode::Src1Alpha: return VK_BLEND_FACTOR_SRC1_ALPHA;
-    case BlendMode::InvSrc1Alpha: return VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
-    case BlendMode::ConstantAlpha: return VK_BLEND_FACTOR_CONSTANT_ALPHA;
-    case BlendMode::InvConstantAlpha: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+    case Renderer::Gx2::BlendMode::Zero: return VK_BLEND_FACTOR_ZERO;
+    case Renderer::Gx2::BlendMode::One: return VK_BLEND_FACTOR_ONE;
+    case Renderer::Gx2::BlendMode::SrcColor: return VK_BLEND_FACTOR_SRC_COLOR;
+    case Renderer::Gx2::BlendMode::InvSrcColor: return VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
+    case Renderer::Gx2::BlendMode::SrcAlpha: return VK_BLEND_FACTOR_SRC_ALPHA;
+    case Renderer::Gx2::BlendMode::InvSrcAlpha: return VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    case Renderer::Gx2::BlendMode::DstAlpha: return VK_BLEND_FACTOR_DST_ALPHA;
+    case Renderer::Gx2::BlendMode::InvDstAlpha: return VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA;
+    case Renderer::Gx2::BlendMode::DstColor: return VK_BLEND_FACTOR_DST_COLOR;
+    case Renderer::Gx2::BlendMode::InvDstColor: return VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR;
+    case Renderer::Gx2::BlendMode::SrcAlphaSat: return VK_BLEND_FACTOR_SRC_ALPHA_SATURATE;
+    case Renderer::Gx2::BlendMode::ConstantColor: return VK_BLEND_FACTOR_CONSTANT_COLOR;
+    case Renderer::Gx2::BlendMode::InvConstantColor: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_COLOR;
+    case Renderer::Gx2::BlendMode::Src1Color: return VK_BLEND_FACTOR_SRC1_COLOR;
+    case Renderer::Gx2::BlendMode::InvSrc1Color: return VK_BLEND_FACTOR_ONE_MINUS_SRC1_COLOR;
+    case Renderer::Gx2::BlendMode::Src1Alpha: return VK_BLEND_FACTOR_SRC1_ALPHA;
+    case Renderer::Gx2::BlendMode::InvSrc1Alpha: return VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA;
+    case Renderer::Gx2::BlendMode::ConstantAlpha: return VK_BLEND_FACTOR_CONSTANT_ALPHA;
+    case Renderer::Gx2::BlendMode::InvConstantAlpha: return VK_BLEND_FACTOR_ONE_MINUS_CONSTANT_ALPHA;
     default: return VK_BLEND_FACTOR_ONE;
     }
 }

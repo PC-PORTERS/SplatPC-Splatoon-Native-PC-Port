@@ -3258,8 +3258,9 @@ void LatteDecompiler_emitGLSLHelperFunctions(LatteDecompilerShaderContext* shade
         // for "min" it used to be: float mul_nonIEEE(float a, float b){ return min(a*b,min(abs(a)*3.40282347E+38F,abs(b)*3.40282347E+38F)); }
 
         if (LatteGPUState.vendor == GPU_VENDOR_NVIDIA && !ActiveSettings::DumpShadersEnabled())
-            fCStr_shaderSource->add("float mul_nonIEEE(float a, float b){return mix(0.0, a*b, (a != 0.0) && (b != "
-                                    "0.0));}" _CRLF); // compiles faster on Nvidia and also results in lower RAM usage (native graphics)
+            fCStr_shaderSource->add(
+                "float mul_nonIEEE(float a, float b){return mix(0.0, a*b, (a != 0.0) && (b != "
+                "0.0));}" _CRLF); // compiles faster on Nvidia and also results in lower RAM usage (native graphics)
         else
             fCStr_shaderSource->add(
                 "float mul_nonIEEE(float a, float b){ if( a == 0.0 || b == 0.0 ) return 0.0; return a*b; }" _CRLF);
@@ -3439,9 +3440,10 @@ void LatteDecompiler_emitGLSLShader(LatteDecompilerShaderContext* shaderContext,
             cemu_assert_debug((shaderContext->output->streamoutBufferStride[i] & 3) == 0);
 
             if (shader->shaderType == LatteConst::ShaderType::Vertex) // vertex shader
-                src->addFmt("int sbBase{} = uf_streamoutBufferBase{}/4 + (rbrew_vertex_index + uf_verticesPerInstance "
-                            "* rbrew_instance_index)*{};" _CRLF,
-                            i, i, shaderContext->output->streamoutBufferStride[i] / 4);
+                src->addFmt(
+                    "int sbBase{} = uf_streamoutBufferBase{}/4 + (splatport_vertex_index + uf_verticesPerInstance "
+                    "* splatport_instance_index)*{};" _CRLF,
+                    i, i, shaderContext->output->streamoutBufferStride[i] / 4);
             else // geometry shader
             {
                 uint32 gsOutPrimType = shaderContext->contextRegisters[mmVGT_GS_OUT_PRIM_TYPE];
@@ -3460,13 +3462,13 @@ void LatteDecompiler_emitGLSLShader(LatteDecompilerShaderContext* shaderContext,
     if (shader->shaderType == LatteConst::ShaderType::Vertex) {
         if ((shaderContext->analyzer.gprUseMask[0 / 8] & (1 << (0 % 8))) != 0) {
             if (shaderContext->typeTracker.defaultDataType == LATTE_DECOMPILER_DTYPE_SIGNED_INT)
-                src->addFmt("{} = ivec4(rbrew_vertex_index, 0, 0, rbrew_instance_index);" _CRLF,
+                src->addFmt("{} = ivec4(splatport_vertex_index, 0, 0, splatport_instance_index);" _CRLF,
                             _getRegisterVarName(shaderContext, 0));
             else if (shaderContext->typeTracker.defaultDataType == LATTE_DECOMPILER_DTYPE_FLOAT)
                 // IDs are integer register words even in a float-backed GPR.
                 // Preserve their bits; floatBitsToInt performs the reverse cast
                 // after GLSL has already numerically converted the ID to float.
-                src->addFmt("{} = intBitsToFloat(ivec4(rbrew_vertex_index, 0, 0, rbrew_instance_index));" _CRLF,
+                src->addFmt("{} = intBitsToFloat(ivec4(splatport_vertex_index, 0, 0, splatport_instance_index));" _CRLF,
                             _getRegisterVarName(shaderContext, 0));
             else
                 cemu_assert_unimplemented();

@@ -52,11 +52,11 @@ void Backend::SetActiveFetchShader(uint32_t FsAddr) {
 uint32_t Backend::GetActiveFetchShader() {
     return Backends::Gx2::GetActiveFetchShader();
 }
-void Backend::StoreFetchAttributes(uint32_t Program, const std::vector<Gx2::R700FetchAttribute>& Attributes,
+void Backend::StoreFetchAttributes(uint32_t Program, const std::vector<Renderer::Gx2::R700FetchAttribute>& Attributes,
                                    const uint8_t* Bytes, uint32_t Size) {
     Backends::Gx2::StoreFetchAttributes(Program, Attributes, Bytes, Size);
 }
-void Backend::StoreFetchAttributes(uint32_t Program, const std::vector<Gx2::R700FetchAttribute>& Attributes) {
+void Backend::StoreFetchAttributes(uint32_t Program, const std::vector<Renderer::Gx2::R700FetchAttribute>& Attributes) {
     Backends::Gx2::StoreFetchAttributes(Program, Attributes);
 }
 bool Backend::IsFetchProgramCurrent(uint32_t Program, const uint8_t* Bytes, uint32_t Size) {

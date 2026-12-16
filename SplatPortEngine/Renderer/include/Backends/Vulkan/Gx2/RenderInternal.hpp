@@ -3,7 +3,20 @@
 #include "Backends/Vulkan/Gx2/Gx2EngineApi.hpp"
 #include "Backends/Vulkan/Gx2/RenderProgramTypes.hpp"
 #include "Backends/Vulkan/Gx2/RenderState.hpp"
+#include "Backends/Vulkan/Resolution.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
+#include "Gx2/AsyncContext.hpp"
+#include "Gx2/Attrib.hpp"
+#include "Gx2/Detile.hpp"
+#include "Gx2/FrameInterp.hpp"
+#include "Gx2/Perf.hpp"
+#include "Gx2/R700VulkanInterface.hpp"
+#include "Gx2/ShaderKey.hpp"
+#include "Gx2/ShaderKeyCompute.hpp"
+#include "Gx2/ShaderTranslator.hpp"
+#include "Gx2/Surface.hpp"
+#include "Gx2/SurfaceLayout.hpp"
+#include "Gx2/WriteWatch.hpp"
 
 #include <cstdint>
 #include <span>
@@ -112,7 +125,7 @@ void FlushPendingDepthClear(DepthTarget& Target);
 void FlushAllPendingClears();
 void BindTargetFramebuffer();
 void ApplyChannelMasks();
-void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count);
+void ApplyNativeRasterRegisters(const Renderer::Gx2::RegisterWrite* Writes, size_t Count);
 void CaptureColorAsDepthKey(const ColorImageKey& Key);
 
 bool IsRenderingActive();
@@ -181,16 +194,18 @@ struct TranslationSpirvKeys {
 };
 
 std::string TranslationCacheDir();
-bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs, std::array<R700TranslationInfo, 2>& OutInfo,
+bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs,
+                     std::array<Renderer::Gx2::R700TranslationInfo, 2>& OutInfo,
                      TranslationSpirvKeys* OutSpirvKeys = nullptr);
 void StoreTranslation(uint64_t Key, const std::string& Vs, const std::string& Ps,
-                      const std::array<R700TranslationInfo, 2>& Info, uint64_t CanonKey = 0);
-bool PreloadedTranslationLookup(uint64_t Key, std::array<R700TranslationInfo, 2>& OutInfo, std::string& OutVs,
-                                std::string& OutPs);
+                      const std::array<Renderer::Gx2::R700TranslationInfo, 2>& Info, uint64_t CanonKey = 0);
+bool PreloadedTranslationLookup(uint64_t Key, std::array<Renderer::Gx2::R700TranslationInfo, 2>& OutInfo,
+                                std::string& OutVs, std::string& OutPs);
 
 Program* ResolveActiveProgram(uint8_t* Mem);
-Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R700TranslationInfo, 2>& Info,
-                     uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background = false,
+Program* LinkProgram(const char* VsGlsl, const char* PsGlsl,
+                     const std::array<Renderer::Gx2::R700TranslationInfo, 2>& Info, uint32_t Rect, uint32_t Points,
+                     bool CountStats, bool& OutReused, bool Background = false,
                      const TranslationSpirvKeys* SpirvKeys = nullptr);
 void EnsureProgramPixelGlsl(uint8_t* Mem, Program& Prog);
 Program* FindCachedProgram(uint64_t Key);

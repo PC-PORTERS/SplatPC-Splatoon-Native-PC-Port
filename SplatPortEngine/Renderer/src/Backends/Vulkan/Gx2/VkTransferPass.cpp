@@ -127,7 +127,7 @@ static bool DepthTransferPass(DepthTarget& Source, ::SplatPortEngine::Renderer::
     const uint32_t Tw = std::max(1u, Destination.Desc.Width >> Level);
     const uint32_t Th = std::max(1u, Destination.Desc.Height >> Level);
     const auto DstScale = std::array<float, 2>{float(Tw) / GuestW, float(Th) / GuestH};
-    const auto SrcScale = ImageCoordinateScale(Source.Img, Source.Width, Source.Height);
+    const auto SrcScale = Renderer::Gx2::ImageCoordinateScale(Source.Img, Source.Width, Source.Height);
     const uint32_t Nw = std::min(Tw, uint32_t(std::max(1.0f, float(W) * DstScale[0] + 0.5f)));
     const uint32_t Nh = std::min(Th, uint32_t(std::max(1.0f, float(H) * DstScale[1] + 0.5f)));
     const bool FullOverwrite = (Nw == Tw && Nh == Th);

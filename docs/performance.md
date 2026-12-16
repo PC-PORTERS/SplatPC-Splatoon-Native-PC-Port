@@ -536,31 +536,31 @@ No game executable was run. Character animation (nn::g3d curve sampling,
 quaternion/matrix math, palette writes) and all other guest logic run as
 recompiled C++ that calls a runtime helper for every guest load and store.
 In the shipped objects those helpers were out of line in large functions:
-a sampled part (`Gambit_part0100.obj`) made 1,771 calls to `rbrew_write32`
-and 681 to `rbrew_read32`, each calling `rbrew_memory_accessible` and, for
-stores, `rbrew_write_memory` in turn.
+a sampled part (`Gambit_part0100.obj`) made 1,771 calls to `Write32`
+and 681 to `Read32`, each calling `MemoryAccessible` and, for
+stores, `WriteMemory` in turn.
 
 Changes (no forced inlining; compile time per part unchanged, 6.6/10.4/7.5 s
 vs 7.5/13.7/6.6 s for parts 0100/0183/0010, objects within ±5%):
 
-- **Smaller load/store helpers** (`rebrewu_runtime.h`). The helper is the
+- **Smaller load/store helpers** (`MemoryAccess.hpp`). The helper is the
   application-arena test plus the access; any other address calls a
   non-inlined `*_checked` function holding the original logic, including
   out-of-bounds behaviour. The compiler now inlines them itself: the same part
-  has ~0 hot-path `rbrew_read32` calls and 221 `rbrew_write32` calls.
+  has ~0 hot-path `Read32` calls and 221 `Write32` calls.
 - **Plain stores copy directly.** A thread-local flag (kept by
-  `rbrew_set_write_observer`) and the strict-reservation flag select
-  `rbrew_write_memory` exactly when it was needed (observer or strict mode).
+  `SetWriteObserver`) and the strict-reservation flag select
+  `WriteMemory` exactly when it was needed (observer or strict mode).
   `/Zc:tlsGuards-` on the `Gambit` target removes the per-access TLS guard;
   the flag is constant-initialized static TLS.
 - **`cntlzw`** uses `_BitScanReverse` on MSVC instead of a bit loop;
   byte swaps use the compiler intrinsics.
-- **Dispatch fast path** (`rebrewu_runtime.cpp`): virtual calls go straight to
+- **Dispatch fast path** (`Dispatch.cpp`): virtual calls go straight to
   a known target when the entry trace / import profiler are off (always in
   the shipped game): 3.0 → 2.1 ns per call.
 
 `gambit_guest_bench` (new) runs authored guest skeletal animation in the form
-RebrewU emits: 96 bones, 10 Hermite curves per bone through virtual calls,
+the recompiler emits: 96 bones, 10 Hermite curves per bone through virtual calls,
 paired-single transform and concatenation, 64-bone byte-reversed palette.
 Three alternating runs against a baseline built from the original runtime,
 identical palette and state checksums, zero allocations:
@@ -574,7 +574,7 @@ identical palette and state checksums, zero allocations:
 | 100 | 15.46–16.47 ms (P99 17.5–32.1) | 12.40–12.91 ms (P99 14.3–15.4) |
 
 Curve sampling (scalar FP) went from 53 to 37 ns per call. Paired-single math
-is unchanged: `rbrew_ps` stays out of line; faster paths inside it were
+is unchanged: `PsPaired` stays out of line; faster paths inside it were
 measured and reverted (layout noise exceeded any gain). The NPC render bench
 (`npc_100`) is GPU-bound (3.2 ms GPU vs 1.8 ms CPU per synthetic frame); its
 CPU translation is ~1.1 µs per draw. These are synthetic measurements, not
@@ -762,7 +762,7 @@ plaza frames (scene 2, frame > 1400, draws >= 1000), with 0% <= 17.5 ms and
 p99 47.18 ms. This is actual replayed plaza gameplay, not a menu measurement.
 The CPU profile includes 11.3% of the main thread in paired-single helpers.
 
-- Generated constant instruction words now use `rbrew_ps_constant<word>` for
+- Generated constant instruction words now use `PsConstant<word>` for
   float loads/stores and common paired arithmetic. Quantized and other forms
   retain the interpreter; memory checks, write observers, ordered stores,
   register aliases and single-precision rounding are preserved.
@@ -1314,7 +1314,7 @@ translator's own idle wait (2 ms each). With a spare core per spinner this
 only costs power. On a 2-4 thread CPU the spinner holds the core that the
 awaited thread, the game thread or another guest thread needs.
 
-Change: `rbrew_host_spin_budget` (`runtime/host_sleep.h`) keeps each wait's
+Change: `HostSpinBudget` (`HostTiming.hpp`) keeps each wait's
 original budget when the process may use >= 8 logical CPUs and caps it at
 50 us otherwise; the waits then sleep on the same atomics as before.
 `SPLATPORT_HOST_SPIN=full` restores the old budgets on any CPU, `=<us>` sets a
@@ -1349,6 +1349,6 @@ FPS; the gain in the game depends on how many guest threads are busy.
 All 59 non-paired CTest cases pass with the default and with
 `SPLATPORT_HOST_SPIN=0` (every wait sleeps at once). `advanced_paired` and
 `guest_paired_equivalence` fail identically on the unmodified baseline.
-Not changed: `rbrew_host_sleep_until` still spins the last 600 us of guest
+Not changed: `HostSleepUntil` still spins the last 600 us of guest
 `OSSleepTicks` and vblank waits for timing precision; capping it needs a
 sleep-frequency trace (`SPLATPORT_SLEEP_TRACE`) from the plaza first.

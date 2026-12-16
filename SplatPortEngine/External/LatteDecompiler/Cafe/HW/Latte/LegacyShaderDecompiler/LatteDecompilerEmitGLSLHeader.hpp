@@ -249,12 +249,11 @@ void _emitHeaderMacros(LatteDecompilerShaderContext* decompilerContext) {
              "__vkLocation)" _CRLF);
     if (decompilerContext->shaderType == LatteConst::ShaderType::Vertex ||
         decompilerContext->shaderType == LatteConst::ShaderType::Geometry) {
-        src->add("#define rbrew_vertex_index gl_VertexIndex" _CRLF);
+        src->add("#define splatport_vertex_index gl_VertexIndex" _CRLF);
         if (decompilerContext->options->nativeVulkan)
-            src->add(
-                "#define rbrew_instance_index (gl_InstanceIndex + rbrew_base_instance)" _CRLF); // push constant, see r700_to_glsl.cpp
+            src->add("#define splatport_instance_index (gl_InstanceIndex + splatport_base_instance)" _CRLF);
         else
-            src->add("#define rbrew_instance_index gl_InstanceIndex" _CRLF);
+            src->add("#define splatport_instance_index gl_InstanceIndex" _CRLF);
         if (decompilerContext->analyzer.hasStreamoutWrite)
             src->add("#define XFB_BLOCK_LAYOUT(__bufferIndex, __stride, __location) layout(location = __location, "
                      "xfb_buffer = __bufferIndex, xfb_stride = __stride, xfb_offset = 0)" _CRLF);

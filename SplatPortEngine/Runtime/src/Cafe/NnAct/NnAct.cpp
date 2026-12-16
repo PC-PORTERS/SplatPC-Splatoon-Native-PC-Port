@@ -141,12 +141,6 @@ static void GetAccountId(CPUState* Cpu) {
 }
 
 static void AcquireNexServiceToken(CPUState* Cpu) {
-    static const bool StubMode = [] {
-        const std::string Value = Utils::GetEnv("SPLATPORT_NEX_TOKEN");
-        return Value == "stub";
-    }();
-    if (StubMode) return;
-
     auto& Backend = Online::OnlineManager::ActiveBackend();
     if (!Backend.IsOnline()) {
         Ret(Cpu) = ActResultNexUnavailable;
