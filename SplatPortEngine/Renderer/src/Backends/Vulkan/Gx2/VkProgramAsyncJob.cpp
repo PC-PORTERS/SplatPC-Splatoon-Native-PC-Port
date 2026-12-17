@@ -57,6 +57,17 @@ static bool BuildAsyncJobProgram(const AsyncCompileJob& Job, std::string& VsGlsl
     return true;
 }
 
+static bool LoadCachedTranslation(const AsyncCompileJob& Job, std::string& VsGlsl, std::string& PsGlsl,
+                                  std::array<Renderer::Gx2::R700TranslationInfo, 2>& Info,
+                                  TranslationSpirvKeys& SpirvKeys) {
+    if (LoadTranslation(Job.ExactKey, VsGlsl, PsGlsl, Info, &SpirvKeys)) return true;
+    return Job.CanonKey && LoadTranslation(Job.CanonKey, VsGlsl, PsGlsl, Info, &SpirvKeys);
+}
+
+static bool HasCompleteSpirvKeys(const TranslationSpirvKeys& Keys, uint32_t Rect) {
+    return Keys.Valid && Keys.Vs.Size && Keys.Ps.Size && (!Rect || Keys.Gs.Size);
+}
+
 } // namespace AsyncJobDetail
 
 bool RunAsyncCompileJob(const AsyncCompileJob& Job) {
@@ -64,20 +75,16 @@ bool RunAsyncCompileJob(const AsyncCompileJob& Job) {
     std::string VsGlsl, PsGlsl;
     std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
     TranslationSpirvKeys SpirvKeys{};
-    bool Loaded = LoadTranslation(Job.ExactKey, VsGlsl, PsGlsl, Info, &SpirvKeys);
-    if (!Loaded && Job.CanonKey) Loaded = LoadTranslation(Job.CanonKey, VsGlsl, PsGlsl, Info, &SpirvKeys);
-    if (!Loaded && !AsyncJobDetail::TranslateAsyncJob(Job, VsGlsl, PsGlsl, Info)) return false;
-
-    const bool HasGlsl = !VsGlsl.empty() && !PsGlsl.empty();
-    const bool HasSpirv = SpirvKeys.Valid && SpirvKeys.Vs.Size && SpirvKeys.Ps.Size && (!Job.Rect || SpirvKeys.Gs.Size);
-    if ((HasGlsl || HasSpirv) &&
-        AsyncJobDetail::BuildAsyncJobProgram(Job, VsGlsl, PsGlsl, Info, HasSpirv ? &SpirvKeys : nullptr, HasGlsl)) {
-        return true;
+    if (AsyncJobDetail::LoadCachedTranslation(Job, VsGlsl, PsGlsl, Info, SpirvKeys)) {
+        const bool HasGlsl = !VsGlsl.empty() && !PsGlsl.empty();
+        const TranslationSpirvKeys* KeysPtr =
+            AsyncJobDetail::HasCompleteSpirvKeys(SpirvKeys, Job.Rect) ? &SpirvKeys : nullptr;
+        if ((HasGlsl || KeysPtr) && AsyncJobDetail::BuildAsyncJobProgram(Job, VsGlsl, PsGlsl, Info, KeysPtr, HasGlsl))
+            return true;
+        if (HasGlsl) return false;
     }
-    if (Loaded && !HasGlsl && AsyncJobDetail::TranslateAsyncJob(Job, VsGlsl, PsGlsl, Info)) {
-        return AsyncJobDetail::BuildAsyncJobProgram(Job, VsGlsl, PsGlsl, Info, nullptr, true);
-    }
-    return false;
+    if (!AsyncJobDetail::TranslateAsyncJob(Job, VsGlsl, PsGlsl, Info)) return false;
+    return AsyncJobDetail::BuildAsyncJobProgram(Job, VsGlsl, PsGlsl, Info, nullptr, true);
 }
 
 } // namespace SplatPortEngine::Renderer::Backends::Gx2::Internal
