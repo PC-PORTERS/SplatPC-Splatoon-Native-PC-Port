@@ -272,6 +272,7 @@ void FinishGpuWork() {
     Internal::EndRendering();
     ::SplatPortEngine::Renderer::Vulkan::FlushQueuedDeferredCleanups();
     ::SplatPortEngine::Renderer::Vulkan::FinishCommands();
+    ::SplatPortEngine::Renderer::Vulkan::DrainDeferredCleanups();
 }
 
 void ShutdownRenderer() {

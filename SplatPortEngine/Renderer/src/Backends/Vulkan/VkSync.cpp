@@ -181,6 +181,15 @@ void FlushQueuedDeferredCleanups() {
     for (auto& Fn : Pending) DeferCleanup(std::move(Fn));
 }
 
+void DrainDeferredCleanups() {
+    auto& S = Detail::GetSyncState();
+    while (!S.Deferred.empty()) {
+        auto Fn = std::move(S.Deferred.front().Fn);
+        S.Deferred.pop_front();
+        if (Fn) Fn();
+    }
+}
+
 void RetainUntilCurrentSubmission(uint64_t SinceSerial) {
     auto& S = Detail::GetSyncState();
     Detail::RetainUploadChunksSince(SinceSerial);
