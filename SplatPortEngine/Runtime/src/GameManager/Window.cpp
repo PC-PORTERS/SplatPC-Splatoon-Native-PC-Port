@@ -190,6 +190,8 @@ bool OpenPlatformWindow() {
 
 void ClosePlatformWindow() {
     Renderer::Gx2::StopRenderThread();
+    Renderer::Gx2::FinishGpuWork();
+    Mods::ShutdownMods();
     Renderer::Gx2::ShutdownRenderer();
 
     if (Detail::Window) {

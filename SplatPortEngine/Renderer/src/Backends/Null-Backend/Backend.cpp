@@ -46,6 +46,7 @@ bool Backend::SetDisplayResolution(uint32_t Width, uint32_t Height) {
 }
 
 void Backend::InitRenderer() {}
+void Backend::FinishGpuWork() {}
 void Backend::ShutdownRenderer() {}
 
 void Backend::StartupWarmup(void (*Progress)(double)) {

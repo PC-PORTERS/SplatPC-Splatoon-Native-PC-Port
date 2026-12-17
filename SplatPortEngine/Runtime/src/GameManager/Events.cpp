@@ -50,8 +50,9 @@ void MapMouseToTouch(int MouseX, int MouseY) {
 [[noreturn]] void CloseRequested() {
     Utils::TraceLog(Utils::LogLevel::Info, "gx2", "Window close requested");
     Renderer::Gx2::StopRenderThread();
-    Renderer::Gx2::ShutdownRenderer();
+    Renderer::Gx2::FinishGpuWork();
     Mods::ShutdownMods();
+    Renderer::Gx2::ShutdownRenderer();
     Renderer::Gx2::WaitCacheWrites(2000u);
     std::fflush(nullptr);
     std::_Exit(0);

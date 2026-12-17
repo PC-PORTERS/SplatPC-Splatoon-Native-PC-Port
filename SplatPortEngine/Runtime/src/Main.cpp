@@ -244,8 +244,9 @@ int main(int Argc, char** Argv) {
     const int32_t Result = RunEntry(&Cpu, Manifest::Identity::EntryPoint, 0u, 0u);
 
     Renderer::Gx2::StopRenderThread();
-    Renderer::Gx2::ShutdownRenderer();
+    Renderer::Gx2::FinishGpuWork();
     Mods::ShutdownMods();
+    Renderer::Gx2::ShutdownRenderer();
     Cafe::SndCoreShutdown();
     Cafe::CoreInitAlarmShutdown();
     Online::OnlineManager::Shutdown();

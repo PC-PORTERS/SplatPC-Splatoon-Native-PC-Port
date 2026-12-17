@@ -157,17 +157,60 @@ static bool ExtractModForDeletion(const std::string& ModId, bool& OutWasInit, Sp
     return false;
 }
 
+static bool TryStageForDeferredDelete(const std::filesystem::path& OrigPath, std::filesystem::path& OutDeletePath,
+                                      uint64_t& OutSize, std::filesystem::file_time_type& OutMtime, bool& OutRenamed) {
+    static std::atomic<uint64_t> TombstoneSeq{1};
+    const uint64_t Seq = TombstoneSeq.fetch_add(1u, std::memory_order_relaxed);
+    const std::filesystem::path TombstonePath =
+        OrigPath.parent_path() / (OrigPath.filename().string() + ".deleting." + std::to_string(Seq));
+    std::error_code Ec;
+    std::filesystem::rename(OrigPath, TombstonePath, Ec);
+    if (!Ec) {
+        OutDeletePath = TombstonePath;
+        OutRenamed = true;
+        return true;
+    }
+    OutDeletePath = OrigPath;
+    OutRenamed = false;
+    OutSize = std::filesystem::file_size(OrigPath, Ec);
+    OutMtime = std::filesystem::last_write_time(OrigPath, Ec);
+    return !Ec;
+}
+
+static bool MatchesOriginalBinary(const std::filesystem::path& Path, uint64_t ExpectedSize,
+                                  std::filesystem::file_time_type ExpectedMtime) {
+    std::error_code Ec;
+    if (!std::filesystem::exists(Path, Ec)) return false;
+    const uint64_t CurSize = std::filesystem::file_size(Path, Ec);
+    if (Ec || CurSize != ExpectedSize) return false;
+    const auto CurMtime = std::filesystem::last_write_time(Path, Ec);
+    return !Ec && CurMtime == ExpectedMtime;
+}
+
 static void FinishDeferredDelete(SplatModShutdownFn ShutdownFn, void* LibHandle, const std::string& ModId,
-                                 const std::string& ModPath) {
+                                 const std::string& OrigPathStr, const std::filesystem::path& DeletePath, bool Renamed,
+                                 uint64_t ExpectedSize, std::filesystem::file_time_type ExpectedMtime) {
     if (ShutdownFn) {
         ActiveModScope Scope(ModId);
         ShutdownFn();
     }
     CloseLib(LibHandle);
     std::string RmErr;
-    const bool Removed = RemoveModFile(ModId, ModPath, &RmErr);
+    bool Removed = true;
+    if (Renamed || MatchesOriginalBinary(DeletePath, ExpectedSize, ExpectedMtime)) {
+        Removed = RemoveModFile(ModId, DeletePath.string(), &RmErr);
+        if (!Removed && Renamed) {
+            std::error_code Ec;
+            const std::filesystem::path OrigPath(OrigPathStr);
+            if (!std::filesystem::exists(OrigPath, Ec)) std::filesystem::rename(DeletePath, OrigPath, Ec);
+        }
+    } else {
+        Utils::TraceLog(Utils::LogLevel::Info, "mods",
+                        "Skipped deferred removal of '%s' because file was replaced before teardown",
+                        OrigPathStr.c_str());
+    }
     std::lock_guard Lock(ModMutex());
-    std::erase_if(PendingDeletions(), [&](const PendingDeletion& P) { return P.Id == ModId && P.Path == ModPath; });
+    std::erase_if(PendingDeletions(), [&](const PendingDeletion& P) { return P.Id == ModId && P.Path == OrigPathStr; });
     if (!Removed) {
         LastAsyncModError() = ModId + ": " + (RmErr.empty() ? "Failed to delete mod file" : RmErr);
         DisabledModIds().insert(ModId);
@@ -583,21 +626,30 @@ bool DeleteMod(const std::string& ModId, std::string* OutError) {
         if (OutError) *OutError = Busy ? "Mod is still shutting down; try again" : "Mod not found";
         return false;
     }
+    std::filesystem::path DeletePath(ModPath);
     if (WasInit) {
         const bool HadRenderHooks = ModDetail::CleanupModHooksAndExtensions(ModId);
         if (HadRenderHooks) {
+            std::filesystem::path StagedPath;
+            uint64_t ExpectedSize = 0u;
+            std::filesystem::file_time_type ExpectedMtime{};
+            bool Renamed = false;
+            ModDetail::TryStageForDeferredDelete(DeletePath, StagedPath, ExpectedSize, ExpectedMtime, Renamed);
             {
                 std::lock_guard Lock(ModDetail::ModMutex());
                 ModDetail::PendingDeletions().push_back({ModId, ModPath});
             }
-            auto Teardown = [ShutdownFn, LibHandle, ModId, ModPath]() {
-                ModDetail::FinishDeferredDelete(ShutdownFn, LibHandle, ModId, ModPath);
+            auto Teardown = [ShutdownFn, LibHandle, ModId, ModPath, StagedPath, Renamed, ExpectedSize,
+                             ExpectedMtime]() {
+                ModDetail::FinishDeferredDelete(ShutdownFn, LibHandle, ModId, ModPath, StagedPath, Renamed,
+                                                ExpectedSize, ExpectedMtime);
             };
             if (Renderer::ModRenderBridge::DeferAfterCurrentGpuWork(Teardown)) {
                 Utils::TraceLog(Utils::LogLevel::Info, "mods", "Scheduled deferred deletion of mod '%s' (%s)",
                                 ModId.c_str(), ModPath.c_str());
                 return true;
             }
+            DeletePath = StagedPath;
             std::lock_guard Lock(ModDetail::ModMutex());
             std::erase_if(ModDetail::PendingDeletions(),
                           [&](const ModDetail::PendingDeletion& P) { return P.Id == ModId && P.Path == ModPath; });
@@ -608,7 +660,7 @@ bool DeleteMod(const std::string& ModId, std::string* OutError) {
         }
     }
     ModDetail::CloseLib(LibHandle);
-    if (!ModDetail::RemoveModFile(ModId, ModPath, OutError)) return false;
+    if (!ModDetail::RemoveModFile(ModId, DeletePath.string(), OutError)) return false;
     Utils::TraceLog(Utils::LogLevel::Info, "mods", "Deleted mod '%s' (%s)", ModId.c_str(), ModPath.c_str());
     return true;
 }

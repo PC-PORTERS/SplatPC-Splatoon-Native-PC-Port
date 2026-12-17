@@ -15,6 +15,10 @@ void InitRenderer() {
     Backends::Backend::InitRenderer();
 }
 
+void FinishGpuWork() {
+    Backends::Backend::FinishGpuWork();
+}
+
 void ShutdownRenderer() {
     Backends::Backend::ShutdownRenderer();
 }

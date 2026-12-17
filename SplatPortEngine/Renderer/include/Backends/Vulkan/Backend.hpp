@@ -14,6 +14,7 @@ public:
     static Gx2::HostMemoryStats QueryHostMemoryStats();
     static bool SetDisplayResolution(uint32_t Width, uint32_t Height);
     static void InitRenderer();
+    static void FinishGpuWork();
     static void ShutdownRenderer();
     static void StartupWarmup(void (*Progress)(double));
     static void StartSplashWarmup();

@@ -267,11 +267,16 @@ void InitRenderer() {
     ConfigureResolutionAndBridge(Cfg);
 }
 
-void ShutdownRenderer() {
+void FinishGpuWork() {
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return;
     Internal::EndRendering();
     ::SplatPortEngine::Renderer::Vulkan::FlushQueuedDeferredCleanups();
     ::SplatPortEngine::Renderer::Vulkan::FinishCommands();
+}
+
+void ShutdownRenderer() {
+    if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return;
+    FinishGpuWork();
     ModRenderBridge::NotifyShutdown();
     ModRenderBridge::SetDeferCleanupHook(nullptr);
     Internal::ShutdownQueries();

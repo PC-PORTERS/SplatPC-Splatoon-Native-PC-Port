@@ -136,8 +136,9 @@ static int CurrentScreenModeCb(void*) {
 }
 static void RequestQuitCb(void*) {
     Renderer::Gx2::StopRenderThread();
-    Renderer::Gx2::ShutdownRenderer();
+    Renderer::Gx2::FinishGpuWork();
     Mods::ShutdownMods();
+    Renderer::Gx2::ShutdownRenderer();
     Renderer::Gx2::WaitCacheWrites(2000u);
     std::fflush(nullptr);
     std::_Exit(0);
