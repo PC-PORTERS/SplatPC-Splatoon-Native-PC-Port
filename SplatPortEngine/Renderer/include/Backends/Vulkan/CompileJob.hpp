@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <future>
@@ -9,6 +10,8 @@ namespace SplatPortEngine::Renderer::Vulkan {
 
 struct CompileWorkItem {
     std::function<void()> Run;
+    std::atomic<bool> Claimed{false};
+    std::atomic<bool> Promoted{false};
 };
 
 template <class T> struct CompileJob {

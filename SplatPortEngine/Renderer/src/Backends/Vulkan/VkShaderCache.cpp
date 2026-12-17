@@ -18,6 +18,9 @@ ShaderDeviceHooks DeviceHooks{};
 std::mutex PipelineMutex;
 VkPipelineCache PipelineCacheHandle{VK_NULL_HANDLE};
 
+std::atomic<uint64_t> PendingCompileCount{0};
+std::atomic<uint64_t> SkippedDrawCount{0};
+
 static std::string PipelineCachePath() {
     return (std::filesystem::path(GlobalCacheDir) / "pipelines.bin").string();
 }
@@ -157,6 +160,25 @@ void ShutdownShaderCache() {
 uint64_t GetShaderModuleCount() {
     std::lock_guard Lock(Detail::ModuleMutex);
     return Detail::Modules.size();
+}
+
+void AdjustPendingShaderCompileCount(int64_t Delta) {
+    if (Delta > 0)
+        Detail::PendingCompileCount.fetch_add(static_cast<uint64_t>(Delta), std::memory_order_relaxed);
+    else if (Delta < 0)
+        Detail::PendingCompileCount.fetch_sub(static_cast<uint64_t>(-Delta), std::memory_order_relaxed);
+}
+
+uint64_t GetPendingShaderCompileCount() {
+    return Detail::PendingCompileCount.load(std::memory_order_relaxed);
+}
+
+void RecordAsyncSkippedDraw() {
+    Detail::SkippedDrawCount.fetch_add(1u, std::memory_order_relaxed);
+}
+
+uint64_t GetAsyncSkippedDrawCount() {
+    return Detail::SkippedDrawCount.load(std::memory_order_relaxed);
 }
 
 } // namespace SplatPortEngine::Renderer::Vulkan

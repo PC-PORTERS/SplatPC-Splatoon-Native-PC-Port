@@ -41,6 +41,10 @@ void ShutdownShaderCache();
 uint64_t GetShaderCompileCount();
 uint64_t GetShaderDiskHits();
 uint64_t GetShaderModuleCount();
+void AdjustPendingShaderCompileCount(int64_t Delta);
+uint64_t GetPendingShaderCompileCount();
+void RecordAsyncSkippedDraw();
+uint64_t GetAsyncSkippedDrawCount();
 
 // Hook injected by device module once VkDevice/cache callbacks are bound.
 struct ShaderDeviceHooks {

@@ -30,6 +30,7 @@ struct DisplayConfig {
     std::atomic<float> ImGuiScale{1.0f};
     std::atomic<bool> ShowSimpleOverlay{false};
     std::atomic<bool> ShowPerfOverlay{false};
+    std::atomic<bool> AsyncShaderCompile{true};
 };
 
 DisplayConfig& GetDisplayConfig();

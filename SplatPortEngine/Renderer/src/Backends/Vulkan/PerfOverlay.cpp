@@ -1,5 +1,6 @@
 #include "Runtime/Ui/ImGuiDetail.hpp"
 #include "Gx2/Perf.hpp"
+#include "Ui/DisplaySettings.hpp"
 #include "Backends/Vulkan/VkDevice.hpp"
 #include "Backends/Vulkan/VkGpuProfile.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
@@ -108,13 +109,22 @@ static const char* PresentModeName(VkPresentModeKHR Mode) {
 void UpdateShaderActivity(OverlayState& S) {
     const uint64_t Compiles = Vulkan::GetShaderCompileCount();
     const uint64_t Hits = Vulkan::GetShaderDiskHits();
+    const uint64_t Pending = Vulkan::GetPendingShaderCompileCount();
+    const uint64_t Skipped = Vulkan::GetAsyncSkippedDrawCount();
     const double Now = ImGui::GetTime();
-    if (Compiles != S.ShaderCompiles || Hits != S.ShaderHits) {
+    if (Compiles != S.ShaderCompiles || Hits != S.ShaderHits || Pending > 0u) {
         S.ShaderCompiles = Compiles;
         S.ShaderHits = Hits;
         S.ShaderLastChange = Now;
     }
-    S.ShaderCompiling = (Now - S.ShaderLastChange) < 0.75;
+    if (Pending > 0u) {
+        S.LastCompileActiveTime = std::chrono::steady_clock::now();
+        S.HasCompileActivity = true;
+    }
+    S.SkippedDrawsPerFrame = Skipped >= S.SkippedDraws ? (Skipped - S.SkippedDraws) : 0u;
+    S.SkippedDraws = Skipped;
+    S.PendingCompiles = Pending;
+    S.ShaderCompiling = (Pending > 0u) || ((Now - S.ShaderLastChange) < 0.75);
 }
 
 void RecordFrameInterval(OverlayState& S) {
@@ -274,14 +284,25 @@ void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t H
 
     ImGui::SetNextWindowPos(ImVec2(12.0f, 340.0f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Debug", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
-        if (S.ShaderCompiling)
+        if (S.PendingCompiles > 0u) {
+            ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f), "Shaders compiling (%llu pending)",
+                               static_cast<unsigned long long>(S.PendingCompiles));
+        } else if (S.ShaderCompiling) {
             ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f), "Shaders compiling");
-        else
+        } else {
             ImGui::TextDisabled("Shaders idle");
+        }
         const uint64_t Modules = Vulkan::GetShaderModuleCount();
         ImGui::Text("Shaders loaded %llu", static_cast<unsigned long long>(Modules));
         ImGui::TextDisabled("  %llu compiled, %llu disk cache hits", static_cast<unsigned long long>(S.ShaderCompiles),
                             static_cast<unsigned long long>(S.ShaderHits));
+        ImGui::Text("Skipped draws %llu (%llu/frame)", static_cast<unsigned long long>(S.SkippedDraws),
+                    static_cast<unsigned long long>(S.SkippedDrawsPerFrame));
+        auto& Cfg = GetDisplayConfig();
+        bool AsyncCompile = Cfg.AsyncShaderCompile.load(std::memory_order_relaxed);
+        if (ImGui::Checkbox("Async shader compile", &AsyncCompile)) {
+            Cfg.AsyncShaderCompile.store(AsyncCompile, std::memory_order_relaxed);
+        }
         bool Simple = IsSimpleOverlayVisible();
         if (ImGui::Checkbox("Simple FPS overlay", &Simple)) SetSimpleOverlayVisible(Simple);
     }
@@ -334,6 +355,10 @@ void BuildSimpleFpsOverlay(OverlayState& S) {
             ImGui::TextColored(ImVec4(1.00f, 0.62f, 0.20f, 1.0f), "CPU-bound (GPU n/a)");
         }
         if (S.MaxFps > 0.0f) ImGui::Text("max %.0f FPS", S.MaxFps);
+        if (S.PendingCompiles > 0u) {
+            ImGui::TextColored(ImVec4(0.98f, 0.84f, 0.30f, 1.0f), "Compiling (%llu)...",
+                               static_cast<unsigned long long>(S.PendingCompiles));
+        }
     }
     ImGui::End();
 }

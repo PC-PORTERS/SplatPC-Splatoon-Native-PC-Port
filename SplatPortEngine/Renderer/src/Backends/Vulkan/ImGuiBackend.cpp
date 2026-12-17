@@ -237,7 +237,8 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     const bool ShowPerf = IsPerfOverlayVisible();
     const bool ShowSimple = IsSimpleOverlayVisible();
     const bool ShowStartup = S.StartupModalOpen.load(std::memory_order_relaxed);
-    if (!ShowMenu && !ShowPerf && !ShowSimple && !ShowStartup && !S.QuitConfirmRequested.load()) {
+    const bool ShowCompileToast = !ShowStartup && !ShowMenu && Detail::ShouldShowCompileToast(S);
+    if (!ShowMenu && !ShowPerf && !ShowSimple && !ShowStartup && !ShowCompileToast && !S.QuitConfirmRequested.load()) {
         if (S.PrevMenuOpen) {
             Detail::ResetMenuSessionState(S);
         } else {
@@ -267,6 +268,7 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     Gx2::SetSimplePerfLive(ShowSimple);
     if (ShowPerf) Detail::BuildPerformanceAndDebugWindows(S, Extent.width, Extent.height);
     if (ShowSimple) Detail::BuildSimpleFpsOverlay(S);
+    if (ShowCompileToast) Detail::BuildCompileToastOverlay(S, ShowPerf);
 
     ImGui::Render();
     return ImGui::GetDrawData();
@@ -333,6 +335,10 @@ void ShutdownOverlay() {
     S.SdlWindowId = 0u;
     S.FrameHistory.clear();
     S.MaxFps = 0.0f;
+    S.PendingCompiles = 0u;
+    S.SkippedDraws = 0u;
+    S.SkippedDrawsPerFrame = 0u;
+    S.HasCompileActivity = false;
     S.NavHover.clear();
 }
 

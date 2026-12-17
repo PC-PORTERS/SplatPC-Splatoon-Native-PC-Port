@@ -130,6 +130,11 @@ Program* LookupProgramMru(uint64_t ExactKey) {
     return nullptr;
 }
 
+void InvalidateProgramMru(uint64_t ExactKey) {
+    auto& Pm = ProgramMemoDetail::ProgMru[ExactKey & (ProgramMemoDetail::ProgMru.size() - 1u)];
+    if (Pm.Valid && Pm.Key == ExactKey) Pm = {};
+}
+
 void RecordProgramMemo(const RenderState& S, const uint8_t* Mem, uint32_t VsAddr, uint32_t VsSize, uint32_t PsAddr,
                        uint32_t PsSize, uint64_t FetchRev, uint32_t Rect, uint32_t Points,
                        const Renderer::Gx2::ShaderProgramKeys& Keys, Program* Prog) {

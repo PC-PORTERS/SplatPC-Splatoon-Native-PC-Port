@@ -127,6 +127,7 @@ static void PublishValues(const Values& V) {
     Disp.ShowPerfOverlay.store(V.FpsOverlay, std::memory_order_relaxed);
     Disp.ShowSimpleOverlay.store(V.SimpleOverlay, std::memory_order_relaxed);
     Disp.ImGuiScale.store(V.ImGuiScale, std::memory_order_relaxed);
+    Disp.AsyncShaderCompile.store(V.AsyncShaderCompile, std::memory_order_relaxed);
     if (!Disp.HasExplicitTargetSize.load(std::memory_order_relaxed)) {
         uint32_t W = 1280u, H = 720u;
         switch (static_cast<Resolution>(V.ResolutionIndex)) {
