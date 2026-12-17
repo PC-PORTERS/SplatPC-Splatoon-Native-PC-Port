@@ -55,6 +55,18 @@ Renderer::Gx2::ShaderProgramInfo ReadActivePixelProgram(const RenderState& S, co
     return Renderer::Gx2::ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, S.CurPs, true);
 }
 
+static Program* FindExistingCachedProgramLocked(const Renderer::Gx2::ShaderProgramKeys& Keys) {
+    auto& Cache = LinkerDetail::ProgCache();
+    if (const auto It = Cache.find(Keys.ExactKey); It != Cache.end() && It->second) return It->second;
+    if (Keys.CanonKey) {
+        if (const auto It = Cache.find(Keys.CanonKey); It != Cache.end() && It->second) {
+            Cache[Keys.ExactKey] = It->second;
+            return It->second;
+        }
+    }
+    return nullptr;
+}
+
 } // namespace AsyncDetail
 
 Program* StoreCachedProgramIfAbsent(uint64_t Key, Program* Prog) {
@@ -73,117 +85,50 @@ Program* EnqueueProgramAsync(const RenderState& S, const uint8_t* Mem, const Ren
                              std::span<const Renderer::Gx2::R700FetchAttribute> Attrs, uint32_t Rect, uint32_t Points,
                              const Renderer::Gx2::ShaderProgramKeys& Keys, bool& OutReused) {
     OutReused = false;
-    std::vector<uint8_t> VsBytes(Mem + Vs.Address, Mem + Vs.Address + Vs.Size);
-    std::vector<uint8_t> PsBytes(Mem + Ps.Address, Mem + Ps.Address + Ps.Size);
-    std::vector<Renderer::Gx2::R700FetchAttribute> AttrsVec(Attrs.begin(), Attrs.end());
-    auto RegsSnap = AsyncDetail::GetRegisterSnapshot(S);
-    const uint32_t CurVsAttribs = S.CurVsAttribs;
-    const bool NegativeOneToOne = ::SplatPortEngine::Renderer::Vulkan::GetCaps().NegativeOneToOne;
-
-    Program* Prog = nullptr;
     {
         std::lock_guard Lock(LinkerDetail::LinkerMutex());
-        auto& Cache = LinkerDetail::ProgCache();
-        if (const auto It = Cache.find(Keys.ExactKey); It != Cache.end() && It->second) {
+        if (Program* Hit = AsyncDetail::FindExistingCachedProgramLocked(Keys)) {
             OutReused = true;
-            return It->second;
+            return Hit;
         }
-        if (Keys.CanonKey) {
-            if (const auto It = Cache.find(Keys.CanonKey); It != Cache.end() && It->second) {
-                Cache[Keys.ExactKey] = It->second;
-                OutReused = true;
-                return It->second;
-            }
-        }
-
-        auto Owned = std::make_unique<Program>();
-        Prog = Owned.get();
-        Prog->Id = LinkerDetail::NextProgramId()++;
-        Prog->WarmKey = Keys.ExactKey;
-        Prog->Rect = Rect;
-        Prog->Points = (Points != 0u);
-        Prog->AsyncAttempted = true;
-        LinkerDetail::MarkDemandCompile(Prog->DemandState);
-        ++Counters().UniformLookups;
-        ++Counters().ProgramsLinked;
-
-        LinkerDetail::OwnedPrograms().push_back(std::move(Owned));
-        Cache[Keys.ExactKey] = Prog;
-        if (Keys.CanonKey) Cache[Keys.CanonKey] = Prog;
-
-        Prog->Compiled = LinkerDetail::GetQueue().Post(
-            [Prog, ExactKey = Keys.ExactKey, CanonKey = Keys.CanonKey, Rect, Points, CurVsAttribs, NegativeOneToOne,
-             VsBytes = std::move(VsBytes), PsBytes = std::move(PsBytes), AttrsVec = std::move(AttrsVec),
-             RegsSnap = std::move(RegsSnap), VsAddr = Vs.Address, PsAddr = Ps.Address]() mutable {
-                LinkerDetail::DemandCompileGuard Guard{&Prog->DemandState};
-                std::string VsGlsl, PsGlsl;
-                std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
-                TranslationSpirvKeys SpirvKeys{};
-                bool Loaded = LoadTranslation(ExactKey, VsGlsl, PsGlsl, Info, &SpirvKeys);
-                if (!Loaded && CanonKey) Loaded = LoadTranslation(CanonKey, VsGlsl, PsGlsl, Info, &SpirvKeys);
-
-                auto TranslateFromBytecode = [&]() {
-                    const std::span<const uint32_t> Regs{RegsSnap->data(), RegsSnap->size()};
-                    auto VsStage = ::SplatPortEngine::Renderer::Gx2::TranslateGx2VertexShader(
-                        VsBytes, Regs, AttrsVec, CurVsAttribs, NegativeOneToOne);
-                    auto PsStage =
-                        ::SplatPortEngine::Renderer::Gx2::TranslateGx2PixelShader(PsBytes, Regs, NegativeOneToOne);
-                    if (!VsStage.Ok || !PsStage.Ok) {
-                        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail(
-                            !VsStage.Ok ? "trans_vs" : "trans_ps", VsAddr, PsAddr, CurVsAttribs,
-                            uint32_t(AttrsVec.size()));
-                        return false;
-                    }
-                    Info[0] = VsStage.Info;
-                    Info[1] = PsStage.Info;
-                    VsGlsl = std::move(VsStage.Source);
-                    PsGlsl = std::move(PsStage.Source);
-                    if (VsGlsl.empty() || PsGlsl.empty()) {
-                        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail(
-                            "empty_glsl", VsAddr, PsAddr, uint32_t(VsGlsl.size()), uint32_t(PsGlsl.size()));
-                        return false;
-                    }
-                    StoreTranslation(ExactKey, VsGlsl, PsGlsl, Info, CanonKey);
-                    return true;
-                };
-
-                if (!Loaded && !TranslateFromBytecode()) return false;
-
-                auto BuildFromState = [&](bool UseGlsl, bool UseSpirv) {
-                    const uint64_t H = ComputeProgramSourceHash(VsGlsl.c_str(), PsGlsl.c_str(), Info, Rect, Points,
-                                                                UseSpirv ? &SpirvKeys : nullptr);
-                    Prog->Info = Info;
-                    if (UseGlsl) {
-                        Prog->VsSource = std::move(VsGlsl);
-                        Prog->PsSource = std::move(PsGlsl);
-                        if (Rect) {
-                            Prog->GsSource = Renderer::Gx2::BuildRectGeometryShader(Prog->VsSource.c_str(), Rect == 2u);
-                        }
-                    } else {
-                        Prog->VsKey = SpirvKeys.Vs;
-                        Prog->PsKey = SpirvKeys.Ps;
-                        Prog->GsKey = SpirvKeys.Gs;
-                    }
-                    if (!CompileProgramStages(*Prog, UseGlsl)) return false;
-                    std::lock_guard InnerLock(LinkerDetail::LinkerMutex());
-                    LinkerDetail::ProgramsBySource().try_emplace(H, Prog);
-                    return true;
-                };
-
-                const bool HasGlsl = (!VsGlsl.empty() && !PsGlsl.empty());
-                const bool HasSpirv = (SpirvKeys.Valid && SpirvKeys.Vs.Size != 0u && SpirvKeys.Ps.Size != 0u &&
-                                       (!Rect || SpirvKeys.Gs.Size != 0u));
-                if (HasGlsl || HasSpirv) {
-                    if (BuildFromState(HasGlsl, HasSpirv)) return true;
-                }
-                if (Loaded && !HasGlsl) {
-                    SpirvKeys = {};
-                    if (TranslateFromBytecode()) return BuildFromState(true, false);
-                }
-                return false;
-            },
-            false);
     }
+
+    AsyncCompileJob Job{nullptr,
+                        Keys.ExactKey,
+                        Keys.CanonKey,
+                        Rect,
+                        Points,
+                        S.CurVsAttribs,
+                        ::SplatPortEngine::Renderer::Vulkan::GetCaps().NegativeOneToOne,
+                        Vs.Address,
+                        Ps.Address,
+                        std::vector<uint8_t>(Mem + Vs.Address, Mem + Vs.Address + Vs.Size),
+                        std::vector<uint8_t>(Mem + Ps.Address, Mem + Ps.Address + Ps.Size),
+                        std::vector<Renderer::Gx2::R700FetchAttribute>(Attrs.begin(), Attrs.end()),
+                        AsyncDetail::GetRegisterSnapshot(S)};
+
+    std::lock_guard Lock(LinkerDetail::LinkerMutex());
+    if (Program* Hit = AsyncDetail::FindExistingCachedProgramLocked(Keys)) {
+        OutReused = true;
+        return Hit;
+    }
+
+    auto Owned = std::make_unique<Program>();
+    Program* Prog = Owned.get();
+    Prog->Id = LinkerDetail::NextProgramId()++;
+    Prog->WarmKey = Keys.ExactKey;
+    Prog->Rect = Rect;
+    Prog->Points = (Points != 0u);
+    Prog->AsyncAttempted = true;
+    LinkerDetail::MarkDemandCompile(Prog->DemandState);
+    ++Counters().UniformLookups;
+    ++Counters().ProgramsLinked;
+
+    Job.Prog = Prog;
+    LinkerDetail::OwnedPrograms().push_back(std::move(Owned));
+    LinkerDetail::ProgCache()[Keys.ExactKey] = Prog;
+    if (Keys.CanonKey) LinkerDetail::ProgCache()[Keys.CanonKey] = Prog;
+    Prog->Compiled = LinkerDetail::GetQueue().Post([Job = std::move(Job)]() { return RunAsyncCompileJob(Job); }, false);
     return Prog;
 }
 

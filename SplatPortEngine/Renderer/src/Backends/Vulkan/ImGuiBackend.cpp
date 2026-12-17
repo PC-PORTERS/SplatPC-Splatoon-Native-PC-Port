@@ -227,18 +227,57 @@ static void SyncOverlayMenuState(Detail::OverlayState& S, bool ShowMenu) {
     }
 }
 
+struct OverlayVisibility {
+    bool Menu{false};
+    bool Perf{false};
+    bool Simple{false};
+    bool Startup{false};
+    bool CompileToast{false};
+};
+
+static OverlayVisibility CollectOverlayVisibility(Detail::OverlayState& S) {
+    OverlayVisibility Vis{};
+    Vis.Menu = IsMenuOpen();
+    Vis.Perf = IsPerfOverlayVisible();
+    Vis.Simple = IsSimpleOverlayVisible();
+    Vis.Startup = S.StartupModalOpen.load(std::memory_order_relaxed);
+    Vis.CompileToast = !Vis.Startup && !Vis.Menu && Detail::ShouldShowCompileToast(S);
+    return Vis;
+}
+
+static bool HasAnyActiveOverlay(const Detail::OverlayState& S, const OverlayVisibility& Vis) {
+    return Vis.Menu || Vis.Perf || Vis.Simple || Vis.Startup || Vis.CompileToast || S.QuitConfirmRequested.load();
+}
+
+static void RenderOverlayWindows(Detail::OverlayState& S, const OverlayVisibility& Vis, VkExtent2D Extent) {
+    const float BaseScale = Extent.height >= 2800u ? 4.0f : (Extent.height >= 1400u ? 2.0f : 1.0f);
+    const float UserScale = std::clamp(GetDisplayConfig().ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
+    ImGui::GetIO().FontGlobalScale = BaseScale * UserScale;
+
+    SyncOverlayMenuState(S, Vis.Menu);
+    Detail::UpdateShaderActivity(S);
+
+    if (Vis.Startup)
+        Detail::BuildStartupModalWindow(S);
+    else if (Vis.Menu && !S.QuitOpenedFromGameplay.load(std::memory_order_relaxed))
+        Detail::BuildSettingsMenuWindow(S);
+    Detail::BuildQuitConfirmationPopup(S);
+
+    Gx2::SetPerfLive(Vis.Perf);
+    Gx2::SetSimplePerfLive(Vis.Simple);
+    if (Vis.Perf) Detail::BuildPerformanceAndDebugWindows(S, Extent.width, Extent.height);
+    if (Vis.Simple) Detail::BuildSimpleFpsOverlay(S);
+    if (Vis.CompileToast) Detail::BuildCompileToastOverlay(S, Vis.Perf);
+}
+
 ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     auto& S = Detail::GetOverlayState();
     if (!S.Ready) return nullptr;
     Detail::RecordFrameInterval(S);
     DrainOverlayEvents(S);
 
-    const bool ShowMenu = IsMenuOpen();
-    const bool ShowPerf = IsPerfOverlayVisible();
-    const bool ShowSimple = IsSimpleOverlayVisible();
-    const bool ShowStartup = S.StartupModalOpen.load(std::memory_order_relaxed);
-    const bool ShowCompileToast = !ShowStartup && !ShowMenu && Detail::ShouldShowCompileToast(S);
-    if (!ShowMenu && !ShowPerf && !ShowSimple && !ShowStartup && !ShowCompileToast && !S.QuitConfirmRequested.load()) {
+    const OverlayVisibility Vis = CollectOverlayVisibility(S);
+    if (!HasAnyActiveOverlay(S, Vis)) {
         if (S.PrevMenuOpen) {
             Detail::ResetMenuSessionState(S);
         } else {
@@ -251,25 +290,7 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    const float BaseScale = Extent.height >= 2800u ? 4.0f : (Extent.height >= 1400u ? 2.0f : 1.0f);
-    const float UserScale = std::clamp(GetDisplayConfig().ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
-    ImGui::GetIO().FontGlobalScale = BaseScale * UserScale;
-
-    SyncOverlayMenuState(S, ShowMenu);
-    Detail::UpdateShaderActivity(S);
-
-    if (ShowStartup)
-        Detail::BuildStartupModalWindow(S);
-    else if (ShowMenu && !S.QuitOpenedFromGameplay.load(std::memory_order_relaxed))
-        Detail::BuildSettingsMenuWindow(S);
-    Detail::BuildQuitConfirmationPopup(S);
-
-    Gx2::SetPerfLive(ShowPerf);
-    Gx2::SetSimplePerfLive(ShowSimple);
-    if (ShowPerf) Detail::BuildPerformanceAndDebugWindows(S, Extent.width, Extent.height);
-    if (ShowSimple) Detail::BuildSimpleFpsOverlay(S);
-    if (ShowCompileToast) Detail::BuildCompileToastOverlay(S, ShowPerf);
-
+    RenderOverlayWindows(S, Vis, Extent);
     ImGui::Render();
     return ImGui::GetDrawData();
 }

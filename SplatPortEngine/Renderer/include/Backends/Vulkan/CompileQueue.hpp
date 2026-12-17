@@ -93,6 +93,31 @@ public:
     }
 
 private:
+    bool CanDequeueLocked() const {
+        if (!DemandQueue.empty()) return true;
+        if (!BackgroundQueue.empty() && (Stopping || ActiveBackground < MaxBackgroundWorkers)) return true;
+        return Stopping && DemandQueue.empty() && BackgroundQueue.empty();
+    }
+
+    bool TryPopWork(std::shared_ptr<CompileWorkItem>& OutWork, bool& OutIsBg) {
+        OutIsBg = false;
+        std::unique_lock Lock(Mutex);
+        Ready.wait(Lock, [this] { return CanDequeueLocked(); });
+        if (!DemandQueue.empty()) {
+            OutWork = std::move(DemandQueue.front());
+            DemandQueue.pop_front();
+            return true;
+        }
+        if (!BackgroundQueue.empty()) {
+            OutWork = std::move(BackgroundQueue.front());
+            BackgroundQueue.pop_front();
+            OutIsBg = true;
+            ++ActiveBackground;
+            return true;
+        }
+        return false;
+    }
+
     void WorkerLoop(unsigned WorkerIndex) {
 #ifdef _WIN32
         SetThreadPriority(GetCurrentThread(),
@@ -103,28 +128,8 @@ private:
         while (true) {
             std::shared_ptr<CompileWorkItem> Work;
             bool IsBg = false;
-            {
-                std::unique_lock Lock(Mutex);
-                Ready.wait(Lock, [this] {
-                    return !DemandQueue.empty() ||
-                           (!BackgroundQueue.empty() && (Stopping || ActiveBackground < MaxBackgroundWorkers)) ||
-                           (Stopping && DemandQueue.empty() && BackgroundQueue.empty());
-                });
-                if (!DemandQueue.empty()) {
-                    Work = std::move(DemandQueue.front());
-                    DemandQueue.pop_front();
-                } else if (!BackgroundQueue.empty() && (Stopping || ActiveBackground < MaxBackgroundWorkers)) {
-                    Work = std::move(BackgroundQueue.front());
-                    BackgroundQueue.pop_front();
-                    IsBg = true;
-                    ++ActiveBackground;
-                } else {
-                    return;
-                }
-            }
-            if (Work && !Work->Claimed.exchange(true, std::memory_order_acq_rel)) {
-                Work->Run();
-            }
+            if (!TryPopWork(Work, IsBg)) return;
+            if (Work && !Work->Claimed.exchange(true, std::memory_order_acq_rel)) Work->Run();
             if (IsBg) {
                 std::lock_guard Lock(Mutex);
                 --ActiveBackground;
