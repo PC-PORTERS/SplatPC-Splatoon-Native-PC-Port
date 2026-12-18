@@ -14,4 +14,6 @@ target_link_libraries(SplatPortCachePrepare
 )
 if(MSVC)
     target_link_options(SplatPortCachePrepare PRIVATE /STACK:8388608)
+elseif(WIN32)
+    target_link_options(SplatPortCachePrepare PRIVATE -Wl,--stack,8388608)
 endif()

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
 
 namespace SplatPortEngine::Tools::CachePrepare {
 
@@ -77,7 +78,8 @@ void ExtractBahsShaders(std::span<const uint8_t> Data, std::string_view NameHint
                 for (size_t Off = 0u; Off < 0xE8u; Off += 4u)
                     WriteU32Be(PsDescBe.data() + Off, ReadU32Le(Base.data() + Off));
 
-                std::array<uint32_t, 0x10000> Regs{};
+                auto RegsPtr = std::make_unique<std::array<uint32_t, 0x10000>>();
+                auto& Regs = *RegsPtr;
                 Regs[0xA206u] = 0x43Fu;
                 InitDefaultTextureRegisters(Regs);
                 Renderer::Gx2::ExtractShaderRegisters(Regs.data(), LastVs.DescBe.data(), false);
@@ -107,7 +109,8 @@ void ExtractBahsShaders(std::span<const uint8_t> Data, std::string_view NameHint
                                             "BAHS", {}, &CachedVs);
                 }
                 if (IsLght && Ps02D) {
-                    auto ArrRegs = Regs;
+                    auto ArrRegsPtr = std::make_unique<std::array<uint32_t, 0x10000>>(Regs);
+                    auto& ArrRegs = *ArrRegsPtr;
                     SetSamplerRegisters(ArrRegs, 0xE000u, 0u, 10u);
                     for (uint32_t Alpha : {0u, 0xAu, 0xCu, 0xEu}) {
                         ArrRegs[0xA104u] = Alpha;
@@ -116,7 +119,8 @@ void ExtractBahsShaders(std::span<const uint8_t> Data, std::string_view NameHint
                     }
                 }
                 if (IsGambitProc && Ps0Arr) {
-                    auto D2Regs = Regs;
+                    auto D2RegsPtr = std::make_unique<std::array<uint32_t, 0x10000>>(Regs);
+                    auto& D2Regs = *D2RegsPtr;
                     SetSamplerRegisters(D2Regs, 0xE000u, 0u, 1u);
                     for (uint32_t Alpha : {0u, 0xAu, 0xCu, 0xEu}) {
                         D2Regs[0xA104u] = Alpha;
@@ -172,7 +176,12 @@ void ExtractBahsShaders(std::span<const uint8_t> Data, std::string_view NameHint
     }
 }
 
-void ProcessRomBlob(std::string_view Name, std::span<const uint8_t> Data, AotCollector& Collector) {
+namespace Detail {
+
+constexpr size_t MaxArchiveDepth = 16u;
+
+void ProcessRomBlobDepth(std::string_view Name, std::span<const uint8_t> Data, AotCollector& Collector, size_t Depth) {
+    if (Depth > MaxArchiveDepth) return;
     std::vector<uint8_t> Unpacked;
     if (Data.size() >= 16u && std::memcmp(Data.data(), "Yaz0", 4u) == 0) {
         if (!DecompressYaz0(Data, Unpacked)) return;
@@ -182,7 +191,7 @@ void ProcessRomBlob(std::string_view Name, std::span<const uint8_t> Data, AotCol
     if (std::memcmp(Data.data(), "SARC", 4u) == 0) {
         std::vector<SarcEntry> Entries;
         if (ParseSarc(Data, Entries)) {
-            for (const auto& E : Entries) ProcessRomBlob(E.Name, E.Data, Collector);
+            for (const auto& E : Entries) ProcessRomBlobDepth(E.Name, E.Data, Collector, Depth + 1u);
         }
     } else if (std::memcmp(Data.data(), "FRES", 4u) == 0) {
         ExtractFresShaders(Data, Collector);
@@ -191,6 +200,12 @@ void ProcessRomBlob(std::string_view Name, std::span<const uint8_t> Data, AotCol
     } else if (std::memcmp(Data.data(), "Gfx2", 4u) == 0 || std::memcmp(Data.data(), "EFTB", 4u) == 0) {
         ExtractGfx2Shaders(Data, Name, Collector);
     }
+}
+
+} // namespace Detail
+
+void ProcessRomBlob(std::string_view Name, std::span<const uint8_t> Data, AotCollector& Collector) {
+    Detail::ProcessRomBlobDepth(Name, Data, Collector, 0u);
 }
 
 } // namespace SplatPortEngine::Tools::CachePrepare

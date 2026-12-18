@@ -113,10 +113,10 @@ ShaderStageGlsl DecompileStage(std::span<const uint8_t> Bytecode, std::span<cons
         auto Words = std::make_unique_for_overwrite<uint32_t[]>(Bytecode.size() / 4u);
         std::memcpy(Words.get(), Bytecode.data(), Bytecode.size());
 
-        std::array<uint32_t, 0x10000> Regs{};
-        std::copy_n(ContextRegisters.data(), Regs.size(), Regs.data());
+        auto Regs = std::make_unique_for_overwrite<uint32_t[]>(0x10000u);
+        std::copy_n(ContextRegisters.data(), 0x10000u, Regs.get());
 
-        LatteShader_CreatePSInputTable(LatteSHRC_GetPSInputTable(), Regs.data());
+        LatteShader_CreatePSInputTable(LatteSHRC_GetPSInputTable(), Regs.get());
 
         LatteDecompilerOptions Options{};
         Options.strictMul = true;
@@ -125,11 +125,11 @@ ShaderStageGlsl DecompileStage(std::span<const uint8_t> Bytecode, std::span<cons
 
         LatteDecompilerOutput_t Result{};
         if (IsPixel) {
-            LatteDecompiler_DecompilePixelShader(0, Regs.data(), reinterpret_cast<uint8_t*>(Words.get()),
+            LatteDecompiler_DecompilePixelShader(0, Regs.get(), reinterpret_cast<uint8_t*>(Words.get()),
                                                  static_cast<uint32_t>(Bytecode.size()), Options, &Result);
         } else {
             if (!Fetch) return Out;
-            LatteDecompiler_DecompileVertexShader(0, Regs.data(), reinterpret_cast<uint8_t*>(Words.get()),
+            LatteDecompiler_DecompileVertexShader(0, Regs.get(), reinterpret_cast<uint8_t*>(Words.get()),
                                                   static_cast<uint32_t>(Bytecode.size()),
                                                   const_cast<LatteFetchShader*>(Fetch), Options, &Result);
         }

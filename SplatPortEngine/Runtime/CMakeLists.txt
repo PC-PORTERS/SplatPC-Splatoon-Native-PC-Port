@@ -81,5 +81,7 @@ if(EXISTS "${CMAKE_BINARY_DIR}/generated/Manifest/PltAutoRegister.cpp" AND
     target_include_directories(Splatoon PRIVATE "${SPLATPORT_GENERATED_DIR}")
     if(MSVC)
         target_link_options(Splatoon PRIVATE /STACK:8388608)
+    elseif(WIN32)
+        target_link_options(Splatoon PRIVATE -Wl,--stack,8388608)
     endif()
 endif()

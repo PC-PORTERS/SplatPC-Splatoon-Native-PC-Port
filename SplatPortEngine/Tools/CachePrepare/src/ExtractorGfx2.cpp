@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
 #include <set>
 
 namespace SplatPortEngine::Tools::CachePrepare {
@@ -39,7 +40,8 @@ void ExtractGfx2Shaders(std::span<const uint8_t> Data, std::string_view NameHint
         }
 
         auto SubmitPair = [&](const Detail::Gfx2Vs& Vs, const Detail::Gfx2Ps& Ps) {
-            std::array<uint32_t, 0x10000> Regs{};
+            auto RegsPtr = std::make_unique<std::array<uint32_t, 0x10000>>();
+            auto& Regs = *RegsPtr;
             Regs[0xA206u] = 0x43Fu;
             InitDefaultTextureRegisters(Regs);
             Renderer::Gx2::ExtractShaderRegisters(Regs.data(), Vs.Desc.data(), false);
@@ -53,8 +55,9 @@ void ExtractGfx2Shaders(std::span<const uint8_t> Data, std::string_view NameHint
                     PretranslatedVs CachedVs{};
                     static constexpr uint32_t Alphas[] = {0u, 0xCu, 0xFu};
                     const size_t NAlphas = IsLayout ? 3u : (IsParticle ? 2u : 1u);
+                    auto RcopyPtr = std::make_unique<std::array<uint32_t, 0x10000>>(R);
+                    auto& Rcopy = *RcopyPtr;
                     for (size_t Ai = 0u; Ai < NAlphas; ++Ai) {
-                        auto Rcopy = R;
                         Rcopy[0xA104u] = Alphas[Ai];
                         Collector.SubmitProgram(Vs.Bytecode, Ps.Bytecode, Rcopy, Attrs,
                                                 static_cast<uint32_t>(Attrs.size()), 0u, Pts, "Gfx2", NameHint,
@@ -71,12 +74,14 @@ void ExtractGfx2Shaders(std::span<const uint8_t> Data, std::string_view NameHint
                 };
                 SubmitWithRegs(Regs, true);
                 if (IsParticle && Vs.HasVs12Shadow) {
-                    auto R1d = Regs;
+                    auto R1dPtr = std::make_unique<std::array<uint32_t, 0x10000>>(Regs);
+                    auto& R1d = *R1dPtr;
                     R1d[0xE460u + 12u * 7u] &= ~7u;
                     SubmitWithRegs(R1d, true);
                 }
                 if (NameHint.find("lyt_") != std::string_view::npos) {
-                    auto R1d = Regs;
+                    auto R1dPtr = std::make_unique<std::array<uint32_t, 0x10000>>(Regs);
+                    auto& R1d = *R1dPtr;
                     SetSamplerRegisters(R1d, 0xE000u, 0u, 0u);
                     SubmitWithRegs(R1d, false);
                 }
