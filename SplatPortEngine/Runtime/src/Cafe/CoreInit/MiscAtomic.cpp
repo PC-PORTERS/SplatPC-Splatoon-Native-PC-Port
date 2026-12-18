@@ -87,6 +87,7 @@ static void OSBlockSet(CPUState* Cpu) {
     if (Dst && Len) {
         RequireGuestRange(Cpu, Dst, Len);
         std::memset(Cpu->mem + Dst, static_cast<int>(Val), Len);
+        Renderer::Gx2::NotifyGuestRegionWrite(Dst, Len);
     }
 }
 
@@ -111,10 +112,12 @@ static void MemmoveFn(CPUState* Cpu) {
 static void MemsetFn(CPUState* Cpu) {
     const uint32_t Dst = Arg(Cpu, 0), Val = Arg(Cpu, 1), Len = Arg(Cpu, 2);
     if (Dst && Len) {
-        if (MemoryAccessible(Cpu->mem, Dst, Len))
+        if (MemoryAccessible(Cpu->mem, Dst, Len)) {
             std::memset(Cpu->mem + Dst, static_cast<int>(Val), Len);
-        else
+            if (Len >= 64u) Renderer::Gx2::NotifyGuestRegionWrite(Dst, Len);
+        } else {
             Utils::TraceLog(Utils::LogLevel::Info, "coreinit", "memset OOB: dst=0x%08X n=0x%X", Dst, Len);
+        }
     }
     Ret(Cpu) = Dst;
 }

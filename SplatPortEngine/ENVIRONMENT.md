@@ -78,8 +78,6 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | `SPLATPORT_OVERLAY_CURSOR` | off | `1` shows the mouse cursor for the ImGui overlay. |
 | `SPLATPORT_FRAME_PACING` | `0`, `vsync`, anything else = adaptive | `0` disables flip pacing, `vsync` uses console-strict flips, adaptive holds 30 FPS in heavy scenes. |
 | `SPLATPORT_CONTEXT_STATE_SYNC` | off | `1` applies `GX2SetContextState` synchronously instead of queuing it. |
-| `SPLAT_TEXTURE_DUMP` | off | Directory where used textures are dumped as DDS (feeds the HD texture builder). |
-| `SPLAT_TEXTURE_PACK` | `<exe>/textures` | Directory of replacement DDS textures. |
 | `SPLAT_DETILE_WORKERS` | `3` (capped at cores − 1) | Worker threads used to detile textures. Falls back to `SPLATPORT_DETILE_WORKERS`. |
 | `SPLAT_WRITE_WATCH_DISABLE` | off | `1`/`true`/`on`/`yes` disables guest write tracking (correct but much slower). |
 | `SPLAT_WRITE_WATCH_WINDOW` | `16` (power of two) | Pages per write-watch window on Windows. |
@@ -125,10 +123,7 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | --- | --- | --- |
 | `SPLATPORT_OFFLINE` | off | `1`/`true`/`on`/`yes` forces the `offline` backend for the session. |
 | `SPLATPORT_ONLINE_BACKEND` | `online_backend` setting, else `offline` | Selects the active online backend ID at launch. |
-| `SPLATPORT_AC_CONNECT` | unset | `ok` forces `nn_ac::Connect` to succeed. |
-| `SPLATPORT_NEX_TOKEN` | unset | `stub` makes NEX token acquisition return without a token. |
 | `SPLATPORT_PLAYER_NAME` | `player_name` setting | Offline player / Mii name (max 10 chars). |
-| `SPLATPORT_MII_NAME` | `player_name` setting | Legacy alias for the offline Mii name. |
 | `SPLATPORT_BOSS_DIR` | `<settings dir>/boss` | BOSS task storage directory. |
 | `SPLATPORT_PSEUDO` | `pseudo` setting | Online pseudo (`splatpc-server` backend, 2–10 characters). |
 | `SPLATPORT_ONLINE_SERVER` | `online_server` setting | UDP auth, NEX, and router server `IPv4:port` for `splatpc-server`. |

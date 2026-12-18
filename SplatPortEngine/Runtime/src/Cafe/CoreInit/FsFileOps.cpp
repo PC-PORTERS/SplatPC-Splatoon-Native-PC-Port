@@ -147,6 +147,12 @@ static void FSOpenFile(CPUState* Cpu) {
         const bool Optional = std::strstr(GPath, "FFLRes") != nullptr || std::strstr(GPath, "ScalableFont") != nullptr;
         Utils::TraceLog(Optional ? Utils::LogLevel::Info : Utils::LogLevel::Error, "FS",
                         "FSOpenFile failed: %s (errno=%d)", Host, errno);
+        if (std::strstr(GPath, "BmpFont") != nullptr) {
+            Utils::TraceLog(Utils::LogLevel::Error, "FS",
+                            "Required font archive is missing or unreadable (%s); "
+                            "verify Game/content is complete and matches the build region",
+                            Host);
+        }
         SetFsLastError(FsNotFound);
         Ret(Cpu) = static_cast<uint32_t>(FsNotFound);
         return;

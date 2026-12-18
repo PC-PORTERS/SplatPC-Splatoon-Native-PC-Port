@@ -30,6 +30,7 @@ public:
     explicit CompileQueue(unsigned Workers) {
         try {
             const unsigned Count = std::max(1u, Workers);
+            MaxBackgroundWorkers = std::max(1u, Count / 2u);
             for (unsigned Index = 0u; Index < Count; ++Index) {
                 Threads.emplace_back([this, Index] { WorkerLoop(Index); });
             }
@@ -52,27 +53,29 @@ public:
             std::lock_guard Lock(Mutex);
             if (Stopping) throw std::runtime_error("shader compiler is stopping");
             if (Background)
-                Queue.push_back(Job.Work);
+                BackgroundQueue.push_back(Job.Work);
             else
-                Queue.push_front(Job.Work);
+                DemandQueue.push_back(Job.Work);
         }
         Ready.notify_one();
         return Job;
     }
 
     template <class T> T Get(const CompileJob<T>& Job) {
-        Promote(Job);
+        Promote(Job, true);
         return Job.Result.get();
     }
 
-    template <class T> void Promote(const CompileJob<T>& Job) {
+    template <class T> void Promote(const CompileJob<T>& Job, bool Urgent = false) {
+        if (!Job.Work || Job.Work->Claimed.load(std::memory_order_acquire)) return;
+        if (!Urgent && Job.Work->Promoted.exchange(true, std::memory_order_acq_rel)) return;
         {
             std::lock_guard Lock(Mutex);
-            auto It = std::find(Queue.begin(), Queue.end(), Job.Work);
-            if (It == Queue.end() || It == Queue.begin()) return;
-            auto Work = *It;
-            Queue.erase(It);
-            Queue.push_front(std::move(Work));
+            if (Stopping || Job.Work->Claimed.load(std::memory_order_relaxed)) return;
+            if (Urgent)
+                DemandQueue.push_front(Job.Work);
+            else
+                DemandQueue.push_back(Job.Work);
         }
         Ready.notify_one();
     }
@@ -90,6 +93,31 @@ public:
     }
 
 private:
+    bool CanDequeueLocked() const {
+        if (!DemandQueue.empty()) return true;
+        if (!BackgroundQueue.empty() && (Stopping || ActiveBackground < MaxBackgroundWorkers)) return true;
+        return Stopping && DemandQueue.empty() && BackgroundQueue.empty();
+    }
+
+    bool TryPopWork(std::shared_ptr<CompileWorkItem>& OutWork, bool& OutIsBg) {
+        OutIsBg = false;
+        std::unique_lock Lock(Mutex);
+        Ready.wait(Lock, [this] { return CanDequeueLocked(); });
+        if (!DemandQueue.empty()) {
+            OutWork = std::move(DemandQueue.front());
+            DemandQueue.pop_front();
+            return true;
+        }
+        if (!BackgroundQueue.empty()) {
+            OutWork = std::move(BackgroundQueue.front());
+            BackgroundQueue.pop_front();
+            OutIsBg = true;
+            ++ActiveBackground;
+            return true;
+        }
+        return false;
+    }
+
     void WorkerLoop(unsigned WorkerIndex) {
 #ifdef _WIN32
         SetThreadPriority(GetCurrentThread(),
@@ -99,21 +127,24 @@ private:
 #endif
         while (true) {
             std::shared_ptr<CompileWorkItem> Work;
-            {
-                std::unique_lock Lock(Mutex);
-                Ready.wait(Lock, [this] { return Stopping || !Queue.empty(); });
-                if (Queue.empty()) return;
-                Work = std::move(Queue.front());
-                Queue.pop_front();
+            bool IsBg = false;
+            if (!TryPopWork(Work, IsBg)) return;
+            if (Work && !Work->Claimed.exchange(true, std::memory_order_acq_rel)) Work->Run();
+            if (IsBg) {
+                std::lock_guard Lock(Mutex);
+                --ActiveBackground;
+                Ready.notify_one();
             }
-            Work->Run();
         }
     }
 
     std::mutex Mutex;
     std::condition_variable Ready;
-    std::deque<std::shared_ptr<CompileWorkItem>> Queue;
+    std::deque<std::shared_ptr<CompileWorkItem>> DemandQueue;
+    std::deque<std::shared_ptr<CompileWorkItem>> BackgroundQueue;
     std::vector<std::thread> Threads;
+    unsigned MaxBackgroundWorkers{1};
+    unsigned ActiveBackground{0};
     bool Stopping{false};
 };
 

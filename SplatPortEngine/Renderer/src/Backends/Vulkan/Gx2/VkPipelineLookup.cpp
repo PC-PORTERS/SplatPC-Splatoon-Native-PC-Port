@@ -6,7 +6,9 @@
 #include "Backends/Vulkan/VkShader.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -47,9 +49,12 @@ struct PipelineReqMru {
     uint64_t Epoch{0};
 };
 
-using PipelineJob = ::SplatPortEngine::Renderer::Vulkan::ResolvedCompileJob<VkPipeline>;
+struct PipelineEntry {
+    ::SplatPortEngine::Renderer::Vulkan::ResolvedCompileJob<VkPipeline> Job;
+    std::shared_ptr<std::atomic<uint8_t>> DemandState;
+};
 
-std::unordered_map<std::string, PipelineJob, PipelineKeyHash, std::equal_to<>> Pipelines;
+std::unordered_map<std::string, PipelineEntry, PipelineKeyHash, std::equal_to<>> Pipelines;
 std::array<std::array<PipelineReqMru, 2>, 256> Mru{};
 std::array<uint8_t, 256> MruVictim{};
 const PipelineReqMru* LastMruPtr{nullptr};
@@ -81,7 +86,7 @@ static size_t BuildKey(std::array<char, KeyCapacity>& Buf, const WarmPipelineSpe
     return Size;
 }
 
-static PipelineJob& FindOrPost(const WarmPipelineSpec& Spec, bool Xfb, bool Background, bool& Added) {
+static PipelineEntry& FindOrPost(const WarmPipelineSpec& Spec, bool Xfb, bool Background, bool& Added) {
     std::array<char, KeyCapacity> KeyBuf{};
     const size_t KeySize = BuildKey(KeyBuf, Spec, Xfb);
     const std::string_view KeyView(KeyBuf.data(), KeySize);
@@ -90,15 +95,20 @@ static PipelineJob& FindOrPost(const WarmPipelineSpec& Spec, bool Xfb, bool Back
         return It->second;
     }
     (void)::SplatPortEngine::Renderer::Vulkan::GetPipelineCache();
-    PipelineJob Job(LinkerDetail::GetQueue().Post(
-        [Spec, Xfb] {
+    auto Demand = std::make_shared<std::atomic<uint8_t>>(Background ? 0u : 1u);
+    if (!Background) ::SplatPortEngine::Renderer::Vulkan::AdjustPendingShaderCompileCount(1);
+    PipelineEntry Entry{};
+    Entry.DemandState = Demand;
+    Entry.Job = ::SplatPortEngine::Renderer::Vulkan::ResolvedCompileJob<VkPipeline>(LinkerDetail::GetQueue().Post(
+        [Spec, Xfb, Demand = std::move(Demand)] {
+            LinkerDetail::DemandCompileGuard Guard{Demand.get()};
             return CreateGraphicsPipeline(*Spec.Prog, Spec.Topology, Spec.Colors, Spec.Blend, Spec.Depth, Spec.Stencil,
                                           Spec.PsUintMask, Spec.PsSintMask, Spec.InputCount, Spec.InputAttrs.data(),
                                           Xfb, Spec.Sw);
         },
         Background));
     Added = true;
-    return Pipelines.emplace(std::string(KeyView), std::move(Job)).first->second;
+    return Pipelines.emplace(std::string(KeyView), std::move(Entry)).first->second;
 }
 
 } // namespace PipelineLookupDetail
@@ -111,9 +121,9 @@ void EnqueueWarmPipeline(const WarmPipelineSpec& Spec) {
 
 VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::array<VkFormat, 8>& Colors,
                        const std::array<VkPipelineColorBlendAttachmentState, 8>& Blend, VkFormat Depth, bool Stencil,
-                       uint32_t PsUintMask, uint32_t PsSintMask, uint32_t InputCount, const void* InputAttrs,
-                       bool Xfb) {
-    PerfScope Scope(PerfSlot::Pipeline);
+                       uint32_t PsUintMask, uint32_t PsSintMask, uint32_t InputCount, const void* InputAttrs, bool Xfb,
+                       bool AllowAsync) {
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Pipeline);
     const auto& S = State();
     const PipelineSwitches Sw{Prog.Info[0].StreamoutMask && (S.Regs[0xA2ACu] & 1u) && (S.Regs[0xA204u] & (1u << 22)),
                               (S.Regs[0xA204u] & (1u << 19)) != 0u, (S.Regs[0xA204u] & ((1u << 26) | (1u << 27))) == 0u,
@@ -166,7 +176,12 @@ VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::a
         ++Counters().Pipelines;
         if (!Xfb) WarmRecordPipeline(Spec);
     }
-    const VkPipeline Pipe = Entry.Get([](const auto& J) { return LinkerDetail::GetQueue().Get(J); });
+    if (AllowAsync && !Entry.Job.Ready()) {
+        if (Entry.Job.Pending) LinkerDetail::GetQueue().Promote(Entry.Job.Pending);
+        if (Entry.DemandState) LinkerDetail::MarkDemandCompile(*Entry.DemandState);
+        return VK_NULL_HANDLE;
+    }
+    const VkPipeline Pipe = Entry.Job.Get([](const auto& J) { return LinkerDetail::GetQueue().Get(J); });
     if (Pipe) {
         M.Prog = &Prog;
         M.Topology = Topology;
@@ -193,8 +208,8 @@ void ShutdownShadersAndPipelines() {
     ShutdownTransferPipelines();
     const VkDevice Dev = ::SplatPortEngine::Renderer::Vulkan::GetDevice();
     if (Dev) {
-        for (auto& [K, Job] : PipelineLookupDetail::Pipelines) {
-            const VkPipeline Pipe = Job.Get([](const auto& J) { return J.Result.get(); });
+        for (auto& [K, Entry] : PipelineLookupDetail::Pipelines) {
+            const VkPipeline Pipe = Entry.Job.Get([](const auto& J) { return J.Result.get(); });
             if (Pipe != VK_NULL_HANDLE) vkDestroyPipeline(Dev, Pipe, nullptr);
         }
     }

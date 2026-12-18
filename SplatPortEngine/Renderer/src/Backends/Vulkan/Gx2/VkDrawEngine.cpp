@@ -4,6 +4,7 @@
 #include "ModRenderBridge.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkContinuedDraw.hpp"
+#include "Backends/Vulkan/Gx2/VkProgramAsync.hpp"
 #include "Utils.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
@@ -11,6 +12,7 @@
 #include "Backends/Vulkan/VkGpuProfile.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
 #include "Backends/Vulkan/VkMemory.hpp"
+#include "Backends/Vulkan/VkShader.hpp"
 #include "Backends/Vulkan/VkSync.hpp"
 
 #include <array>
@@ -42,23 +44,22 @@ Internal::ContinuedDrawState LastDraw{};
 
 bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count, uint32_t FirstVertex,
                       const Internal::IndexStream& Indices) {
-    ::SplatPortEngine::Renderer::Vulkan::CommandBatchScope Batch;
+    namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
+    Vk::CommandBatchScope Batch;
     auto& S = Internal::State();
     if (!Prog || !Prog->Valid) {
-        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSkip(Prog ? "prog_invalid" : "no_prog",
-                                                                     Prog ? Prog->Id : 0u, Prim, Count, S.CurrentFboId);
+        Vk::DebugDiag::NoteDrawSkip(Prog ? "prog_invalid" : "no_prog", Prog ? Prog->Id : 0u, Prim, Count,
+                                    S.CurrentFboId);
         return false;
     }
     const bool StreamoutOnly =
         (Prog->Info[0].StreamoutMask != 0u) && (S.Regs[0xA2ACu] & 1u) && (S.Regs[0xA204u] & (1u << 22));
     if (!S.Framebuffer.Valid) {
-        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSkip("no_render_pass", Prog->Id, Prim, Count,
-                                                                     S.CurrentFboId);
+        Vk::DebugDiag::NoteDrawSkip("no_render_pass", Prog->Id, Prim, Count, S.CurrentFboId);
         return false;
     }
     if (!StreamoutOnly && (S.Raster.Viewport[2] <= 0 || S.Raster.Viewport[3] <= 0)) {
-        ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSkip("dyn_state", Prog->Id, Prim, Count,
-                                                                     S.CurrentFboId);
+        Vk::DebugDiag::NoteDrawSkip("dyn_state", Prog->Id, Prim, Count, S.CurrentFboId);
         return false;
     }
 
@@ -85,6 +86,7 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
     uint64_t Epoch = UINT64_MAX;
 
     const uint32_t Loops = S.DrawFirstInstance ? S.DrawInstances : 1u;
+    const bool AllowAsync = Internal::CanAsyncSkipDraw(S);
     const bool HasModCallbacks = ModRenderBridge::HasActiveCallbacks();
     std::array<uint32_t, 16> VsUbAddrs, VsUbSizes;
     std::array<uint32_t, 8> ColorFmts;
@@ -99,12 +101,12 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
     bool Any = false;
     for (uint32_t I = 0; I < Loops; ++I) {
         S.InstanceUniform = S.DrawFirstInstance + I;
-        if (FrameInterp::IsCapturing() || FrameInterp::IsReplaying()) {
+        if (Renderer::Gx2::FrameInterp::IsCapturing() || Renderer::Gx2::FrameInterp::IsReplaying()) {
             uint64_t Key = (uint64_t(Prog->Id) << 32) ^ (uint64_t(Prim) << 24) ^ Count;
             Key = Key * Utils::Fnv1a64Prime ^ (uint64_t(FirstVertex) << 32 | Indices.Count);
             Key = Key * Utils::Fnv1a64Prime ^ (uint64_t(S.Attrib[0].GuestAddr) << 32 | S.Attrib[1].GuestAddr);
-            FrameInterp::BeginDrawUnit(Key, S.Raster.Blend);
-            if (FrameInterp::IsReplaying() && !FrameInterp::IsReplayDrawKnown()) continue;
+            Renderer::Gx2::FrameInterp::BeginDrawUnit(Key, S.Raster.Blend);
+            if (Renderer::Gx2::FrameInterp::IsReplaying() && !Renderer::Gx2::FrameInterp::IsReplayDrawKnown()) continue;
         }
 
         if (HasModCallbacks && I == 0 &&
@@ -121,23 +123,24 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         uint32_t InputCount = 0;
         Internal::BindVertexInputs(Mem, *Prog, InputCount, InputAttrs.data(), VbBuffers, VbOffsets);
         const bool SamePipe = SameAttachmentMeta && Prev.MatchesVertexLayout(InputCount, InputAttrs.data());
-        if (!SamePipe && (UintMask != 0u || SintMask != 0u) && Prog->PsSource.empty()) {
-            Internal::EnsureProgramPixelGlsl(Mem, *Prog);
+        if (!SamePipe && (UintMask != 0u || SintMask != 0u) && Prog->PsSource.empty() &&
+            !Internal::EnsureProgramPixelGlslAsync(Mem, *Prog, AllowAsync)) {
+            if (AllowAsync) Vk::RecordAsyncSkippedDraw();
+            return Any;
         }
         const VkPipeline Pipe = SamePipe
                                     ? Prev.Pipe
                                     : Internal::GetPipeline(*Prog, Topology, Colors, Blend, DepthFmt, Stencil, UintMask,
-                                                            SintMask, InputCount, InputAttrs.data(), false);
+                                                            SintMask, InputCount, InputAttrs.data(), false, AllowAsync);
         if (!Pipe) {
-            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSkip("no_pipe", Prog->Id, Prim, Count,
-                                                                         S.CurrentFboId);
+            if (AllowAsync) Vk::RecordAsyncSkippedDraw();
+            Vk::DebugDiag::NoteDrawSkip("no_pipe", Prog->Id, Prim, Count, S.CurrentFboId);
             return Any;
         }
         static thread_local Internal::StageDescriptors Sd;
         if (!Internal::StageBuildUniformsAndTextures(Mem, *Prog, 0, Sd) ||
             !Internal::StageBuildUniformsAndTextures(Mem, *Prog, 1, Sd)) {
-            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteDrawSkip("stage_desc", Prog->Id, Prim, Count,
-                                                                         S.CurrentFboId);
+            Vk::DebugDiag::NoteDrawSkip("stage_desc", Prog->Id, Prim, Count, S.CurrentFboId);
             return Any;
         }
         const bool HasStreamout = (S.Regs[0xA2ACu] & 1u) != 0u && Prog->Info[0].StreamoutMask != 0u;
@@ -200,29 +203,14 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
                                         VsUbSizes, ColorFmts);
         }
         ++Internal::Counters().Draws;
-        CountGpuDraw();
+        Renderer::Gx2::CountGpuDraw();
         ::SplatPortEngine::Renderer::Vulkan::CountGpuPassDraw();
-        FrameInterp::NoteFrameDraw();
-        if (!StreamoutOnly) {
-            uint8_t ColorMask = 0u;
-            for (unsigned A = 0; A < 8u; ++A) {
-                if (S.Framebuffer.Colors[A] && Blend[A].colorWriteMask) {
-                    ColorMask |= static_cast<uint8_t>(1u << A);
-                    ++S.Framebuffer.Colors[A]->Img.ContentGeneration;
-                }
-            }
-            const bool DepthWritten =
-                S.Framebuffer.Depth && ((S.Raster.DepthTest && S.Raster.DepthWrite) || S.Raster.StencilTest);
-            if (DepthWritten) ++S.Framebuffer.Depth->Img.ContentGeneration;
-            Internal::NoteActiveRenderPassWrite(ColorMask, DepthWritten);
-        }
-        if (S.Raster.LogicOp != 0xCCu) {
-            ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteLogicOp(
-                Prog->Id, S.Raster.LogicOp, ::SplatPortEngine::Renderer::Vulkan::GetCaps().LogicOp, S.CurrentFboId);
-        }
-        if (::SplatPortEngine::Renderer::Vulkan::DebugDiag::IsCaptureFrame()) {
+        Renderer::Gx2::FrameInterp::NoteFrameDraw();
+        if (!StreamoutOnly) Internal::RecordDrawTargetWrites(Blend);
+        if (S.Raster.LogicOp != 0xCCu)
+            Vk::DebugDiag::NoteLogicOp(Prog->Id, S.Raster.LogicOp, Vk::GetCaps().LogicOp, S.CurrentFboId);
+        if (Vk::DebugDiag::IsCaptureFrame())
             Internal::CaptureDrawDebugSummary(S, *Prog, Prim, Count, Blend, InputCount);
-        }
         if (StreamoutOnly || HasStreamout) {
             Prev.Valid = false;
         } else {
@@ -236,7 +224,7 @@ bool IssueDrawProgram(Program* Prog, uint8_t* Mem, uint32_t Prim, uint32_t Count
         !Internal::HasOpenQueries() && (!Internal::IsRenderingActive() || DrawDetail::SinceSubmit >= 4096u)) {
         DrawDetail::SinceSubmit = 0;
         DrawDetail::LastDraw.Valid = false;
-        ::SplatPortEngine::Renderer::Vulkan::SubmitCommands(false);
+        Vk::SubmitCommands(false);
     }
     return Any;
 }

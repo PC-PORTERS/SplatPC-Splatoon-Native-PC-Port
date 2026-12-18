@@ -150,15 +150,6 @@ void AotCollector::ImportExistingV2Blob(uint64_t Key, std::span<const uint8_t> B
     }
 }
 
-void AotCollector::ImportV1GlslForSpirv(std::span<const uint8_t> Blob) {
-    if (Mode == AotCacheMode::GlslOnly) return;
-    Renderer::Gx2::TranslationBlobData Parsed;
-    const bool Preloaded = Blob.size() >= 16u && std::memcmp(Blob.data() + 8u, "\0\0\0\0\0\0\0\0", 8u) == 0;
-    if (!Renderer::Gx2::ParseTranslationBlob(Blob, 0u, Preloaded, Parsed) || Parsed.IsSpirvOnly()) return;
-    AddSpirvStage(VK_SHADER_STAGE_VERTEX_BIT, Parsed.VsGlsl);
-    AddSpirvStage(VK_SHADER_STAGE_FRAGMENT_BIT, Parsed.PsGlsl);
-}
-
 void AotCollector::AddMask(uint64_t Base, const ExactReads& Reads) {
     Masks.try_emplace(Base, Reads);
 }

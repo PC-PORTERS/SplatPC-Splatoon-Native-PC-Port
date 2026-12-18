@@ -6,6 +6,7 @@
 #include "Backends/Vulkan/VkSync.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <vector>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
@@ -139,6 +140,56 @@ void CopyCompressedAliasSlices(TextureEntry& Entry, const std::vector<Compressed
         Entry.CopiedSources[Item.Cb->Id] = Item.Cb->Img.ContentGeneration;
     }
     BlockCopyDetail::FlushDirectBatch(Entry.Img);
+}
+
+namespace BlockCopyDetail {
+
+static bool TryComputeAliasDirtyRect(const ColorTarget& Cb, uint64_t PrevGen, uint32_t FullW, uint32_t FullH,
+                                     VkRect2D& OutRect, bool& OutSkip) {
+    const uint64_t CurGen = Cb.Img.ContentGeneration;
+    if (CurGen <= PrevGen || (CurGen - PrevGen) > Cb.DirtyWrites.size()) return false;
+    int32_t MinX = INT32_MAX, MinY = INT32_MAX, MaxX = 0, MaxY = 0;
+    for (uint64_t G = PrevGen + 1u; G <= CurGen; ++G) {
+        const auto& DW = Cb.DirtyWrites[G & (Cb.DirtyWrites.size() - 1u)];
+        if (DW.Gen != G) return false;
+        if (!DW.Rect.extent.width || !DW.Rect.extent.height) continue;
+        MinX = std::min(MinX, DW.Rect.offset.x);
+        MinY = std::min(MinY, DW.Rect.offset.y);
+        MaxX = std::max(MaxX, DW.Rect.offset.x + int32_t(DW.Rect.extent.width));
+        MaxY = std::max(MaxY, DW.Rect.offset.y + int32_t(DW.Rect.extent.height));
+    }
+    const int32_t X0 = std::max(0, MinX), Y0 = std::max(0, MinY);
+    const int32_t X1 = std::min(int32_t(FullW), MaxX), Y1 = std::min(int32_t(FullH), MaxY);
+    if (MinX == INT32_MAX || X1 <= X0 || Y1 <= Y0) {
+        OutSkip = true;
+        return true;
+    }
+    OutRect = {{X0, Y0}, {uint32_t(X1 - X0), uint32_t(Y1 - Y0)}};
+    return true;
+}
+
+} // namespace BlockCopyDetail
+
+void BuildColorAliasCopyRegion(const ColorTarget& Cb, const ::SplatPortEngine::Renderer::Vulkan::Image& Dst, uint32_t W,
+                               uint32_t H, uint32_t Mip, uint32_t DstSlice, bool HasPrevGen, uint64_t PrevGen,
+                               bool ForceFull, VkImageCopy& OutRegion, bool& OutSkipCopy) {
+    OutSkipCopy = false;
+    const uint32_t Mw = std::max(1u, W >> Mip), Mh = std::max(1u, H >> Mip);
+    const uint32_t FullW = std::min(Cb.Width, Mw), FullH = std::min(Cb.Height, Mh);
+    const bool Is3d = (Dst.Desc.Type == VK_IMAGE_TYPE_3D);
+    OutRegion = {{VK_IMAGE_ASPECT_COLOR_BIT, 0u, 0u, 1u},
+                 {0, 0, 0},
+                 {VK_IMAGE_ASPECT_COLOR_BIT, Mip, Is3d ? 0u : DstSlice, 1u},
+                 {0, 0, Is3d ? int32_t(DstSlice) : 0},
+                 {FullW, FullH, 1u}};
+    if (ForceFull || !HasPrevGen || Is3d || Cb.Img.Desc.Width != Cb.Width || Cb.Img.Desc.Height != Cb.Height) return;
+
+    VkRect2D DirtyRect{};
+    if (!BlockCopyDetail::TryComputeAliasDirtyRect(Cb, PrevGen, FullW, FullH, DirtyRect, OutSkipCopy) || OutSkipCopy)
+        return;
+    OutRegion.srcOffset = {DirtyRect.offset.x, DirtyRect.offset.y, 0};
+    OutRegion.dstOffset = {DirtyRect.offset.x, DirtyRect.offset.y, 0};
+    OutRegion.extent = {DirtyRect.extent.width, DirtyRect.extent.height, 1u};
 }
 
 void ShutdownAliasStaging() {

@@ -64,7 +64,7 @@ func runPrepareWithOverlays(repoRoot string, standalone bool, gamePath string, o
 		overlays = append(overlays, layer)
 	}
 
-	// The build matches code/Gambit.rpx against the sealed manifests too; do
+	// The build matches code/Gambit.rpx against the manifests too; do
 	// it here so a wrong copy fails the setup with a clear exit code instead
 	// of hours into the build.
 	if _, err := roms.SelectManifest(filepath.Join(repoRoot, "Manifest"), filepath.Join(effectiveDumpPath, "code", "Gambit.rpx")); err != nil {

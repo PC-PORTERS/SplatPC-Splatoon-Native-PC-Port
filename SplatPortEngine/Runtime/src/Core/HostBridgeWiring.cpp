@@ -61,9 +61,11 @@ static bool ConsumeGameSettingsSave(void*) {
     const float ImGuiScale = std::clamp(Cfg.ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
     const int ResIdx = std::clamp(Cfg.ResolutionIndex.load(std::memory_order_relaxed), 0,
                                   static_cast<int>(Settings::Resolution::Count) - 1);
+    const bool AsyncCompile = Cfg.AsyncShaderCompile.load(std::memory_order_relaxed);
     if (Cur.Fullscreen == Full && Cur.Borderless == Bord && Cur.Gsync == Gsync && Cur.FrameRate == Rate &&
         Cur.AnisotropicFiltering == Af && Cur.FpsOverlay == Perf && Cur.SimpleOverlay == Simple &&
-        std::abs(Cur.ImGuiScale - ImGuiScale) <= 0.001f && Cur.ResolutionIndex == ResIdx) {
+        Cur.AsyncShaderCompile == AsyncCompile && std::abs(Cur.ImGuiScale - ImGuiScale) <= 0.001f &&
+        Cur.ResolutionIndex == ResIdx) {
         return false;
     }
     Cur.Fullscreen = Full;
@@ -75,6 +77,7 @@ static bool ConsumeGameSettingsSave(void*) {
     Cur.SimpleOverlay = Simple;
     Cur.ImGuiScale = ImGuiScale;
     Cur.ResolutionIndex = ResIdx;
+    Cur.AsyncShaderCompile = AsyncCompile;
     Settings::Set(Cur);
     return true;
 }

@@ -3,7 +3,20 @@
 #include "Backends/Vulkan/Gx2/Gx2EngineApi.hpp"
 #include "Backends/Vulkan/Gx2/RenderProgramTypes.hpp"
 #include "Backends/Vulkan/Gx2/RenderState.hpp"
+#include "Backends/Vulkan/Resolution.hpp"
 #include "Backends/Vulkan/VkImages.hpp"
+#include "Gx2/AsyncContext.hpp"
+#include "Gx2/Attrib.hpp"
+#include "Gx2/Detile.hpp"
+#include "Gx2/FrameInterp.hpp"
+#include "Gx2/Perf.hpp"
+#include "Gx2/R700VulkanInterface.hpp"
+#include "Gx2/ShaderKey.hpp"
+#include "Gx2/ShaderKeyCompute.hpp"
+#include "Gx2/ShaderTranslator.hpp"
+#include "Gx2/Surface.hpp"
+#include "Gx2/SurfaceLayout.hpp"
+#include "Gx2/WriteWatch.hpp"
 
 #include <cstdint>
 #include <span>
@@ -112,7 +125,7 @@ void FlushPendingDepthClear(DepthTarget& Target);
 void FlushAllPendingClears();
 void BindTargetFramebuffer();
 void ApplyChannelMasks();
-void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count);
+void ApplyNativeRasterRegisters(const Renderer::Gx2::RegisterWrite* Writes, size_t Count);
 void CaptureColorAsDepthKey(const ColorImageKey& Key);
 
 bool IsRenderingActive();
@@ -153,6 +166,7 @@ void ShutdownVertexBuffers();
                                                                              unsigned Stage, VkDeviceSize Align);
 VkClearColorValue MakeTargetClearColor(const ColorTarget& Target, const std::array<float, 4>& Color);
 void ClearBoundTargets(bool Color, bool Depth, bool Stencil);
+void RecordDrawTargetWrites(const std::array<VkPipelineColorBlendAttachmentState, 8>& Blend);
 ::SplatPortEngine::Renderer::Vulkan::UploadSpan UploadGuestUniformBlock(uint8_t* Mem, uint32_t Addr, uint32_t Size,
                                                                         VkDeviceSize Bytes, VkDeviceSize Align,
                                                                         const uint8_t* OverrideSrc);
@@ -165,6 +179,7 @@ void BindUnit(uint32_t Unit, TexObject* Obj);
 bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash);
 uint64_t TextureWriteGeneration(uint8_t* Mem, const uint8_t* Data);
 uint64_t TextureRegionInvalidateStamp(uint32_t ImgAddr, uint32_t ImgSize, uint32_t MipAddr, uint32_t MipSize);
+uint64_t TextureRegionGuestWriteGen(uint32_t ImgAddr, uint32_t ImgSize, uint32_t MipAddr, uint32_t MipSize);
 bool IsTextureVerifyDirty(const RenderState& S, TextureEntry& Entry, const uint8_t* Data);
 void ResetTextureInvalidations();
 bool EnsureTextureStorage(TextureEntry& Entry, TexTarget Target, VkFormat Format, uint32_t W, uint32_t H,
@@ -181,16 +196,18 @@ struct TranslationSpirvKeys {
 };
 
 std::string TranslationCacheDir();
-bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs, std::array<R700TranslationInfo, 2>& OutInfo,
+bool LoadTranslation(uint64_t Key, std::string& OutVs, std::string& OutPs,
+                     std::array<Renderer::Gx2::R700TranslationInfo, 2>& OutInfo,
                      TranslationSpirvKeys* OutSpirvKeys = nullptr);
 void StoreTranslation(uint64_t Key, const std::string& Vs, const std::string& Ps,
-                      const std::array<R700TranslationInfo, 2>& Info, uint64_t CanonKey = 0);
-bool PreloadedTranslationLookup(uint64_t Key, std::array<R700TranslationInfo, 2>& OutInfo, std::string& OutVs,
-                                std::string& OutPs);
+                      const std::array<Renderer::Gx2::R700TranslationInfo, 2>& Info, uint64_t CanonKey = 0);
+bool PreloadedTranslationLookup(uint64_t Key, std::array<Renderer::Gx2::R700TranslationInfo, 2>& OutInfo,
+                                std::string& OutVs, std::string& OutPs);
 
 Program* ResolveActiveProgram(uint8_t* Mem);
-Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R700TranslationInfo, 2>& Info,
-                     uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background = false,
+Program* LinkProgram(const char* VsGlsl, const char* PsGlsl,
+                     const std::array<Renderer::Gx2::R700TranslationInfo, 2>& Info, uint32_t Rect, uint32_t Points,
+                     bool CountStats, bool& OutReused, bool Background = false,
                      const TranslationSpirvKeys* SpirvKeys = nullptr);
 void EnsureProgramPixelGlsl(uint8_t* Mem, Program& Prog);
 Program* FindCachedProgram(uint64_t Key);
@@ -198,7 +215,7 @@ void StoreCachedProgram(uint64_t Key, Program* Prog);
 VkPipeline GetPipeline(Program& Prog, VkPrimitiveTopology Topology, const std::array<VkFormat, 8>& Colors,
                        const std::array<VkPipelineColorBlendAttachmentState, 8>& Blend, VkFormat Depth, bool Stencil,
                        uint32_t PsUintMask, uint32_t PsSintMask, uint32_t InputCount, const void* InputAttrs,
-                       bool Xfb = false);
+                       bool Xfb = false, bool AllowAsync = true);
 void EnqueueWarmPipeline(const WarmPipelineSpec& Spec);
 void WarmStart(void (*Progress)(double) = nullptr);
 void WarmPoll();

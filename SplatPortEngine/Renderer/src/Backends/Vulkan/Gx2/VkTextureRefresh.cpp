@@ -11,7 +11,7 @@ void RefreshBoundRenderTexture(uint32_t Unit, uint8_t* Mem) {
     if (Unit >= S.BoundTextures.size()) return;
     const auto& Bound = S.BoundTextures[Unit];
     if (!Bound.Address) return;
-    const uint32_t Image = ReadDescriptorWord(Bound.Descriptor.data(), SurfaceOffset::Image);
+    const uint32_t Image = ReadDescriptorWord(Bound.Descriptor.data(), Renderer::Gx2::SurfaceOffset::Image);
     const uint64_t ColorRev = S.EffectiveColorRevision();
     const uint64_t DepthRev = S.EffectiveDepthRevision();
     const uint64_t ImgGen = ::SplatPortEngine::Renderer::Vulkan::GetImageWriteGeneration();

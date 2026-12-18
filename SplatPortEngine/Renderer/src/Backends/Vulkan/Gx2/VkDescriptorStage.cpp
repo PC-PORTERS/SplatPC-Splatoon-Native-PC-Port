@@ -47,7 +47,7 @@ static bool BuildStageUniforms(uint8_t* Mem, RenderState& S, Program& Prog, unsi
                                uint64_t& OutUboHash) {
     const auto& Info = Prog.Info[Stage];
     const auto& Vk = Info.Vk;
-    const bool InterpActive = FrameInterp::IsReplaying() || FrameInterp::IsCapturing();
+    const bool InterpActive = Renderer::Gx2::FrameInterp::IsReplaying() || Renderer::Gx2::FrameInterp::IsCapturing();
     const bool PendingSo = HasPendingStreamouts();
     const bool GpuSo = HasGpuStreamouts();
     const uint64_t Serial = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
@@ -126,10 +126,10 @@ static bool BuildStageUniforms(uint8_t* Mem, RenderState& S, Program& Prog, unsi
             } else {
                 if (PendingSo) FlushStreamoutsIfOverlaps(Mem, Blk.Address, Blk.Size);
                 const uint8_t* Src = nullptr;
-                if (FrameInterp::IsReplaying())
-                    Src = FrameInterp::ReplayUniformBank(Stage, Bank, Blk.Size);
-                else if (FrameInterp::IsCapturing())
-                    FrameInterp::RecordUniformBank(Stage, Bank, Mem + Blk.Address, Blk.Size);
+                if (Renderer::Gx2::FrameInterp::IsReplaying())
+                    Src = Renderer::Gx2::FrameInterp::ReplayUniformBank(Stage, Bank, Blk.Size);
+                else if (Renderer::Gx2::FrameInterp::IsCapturing())
+                    Renderer::Gx2::FrameInterp::RecordUniformBank(Stage, Bank, Mem + Blk.Address, Blk.Size);
                 Span = UploadGuestUniformBlock(Mem, Blk.Address, Blk.Size, Bytes, Align, Src);
                 if (!Span.BufferHandle) return false;
                 S.UboBindingPoints[GlBind] = Span;
@@ -191,7 +191,7 @@ static bool BuildStageUniforms(uint8_t* Mem, RenderState& S, Program& Prog, unsi
 }
 
 bool StageBuildUniformsAndTextures(uint8_t* Mem, Program& Prog, unsigned Stage, StageDescriptors& D) {
-    PerfScope Scope(PerfSlot::Stage);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Stage);
     auto& S = State();
     if (Stage == 0) {
         D.WriteCount = D.BufferCount = D.ImageCount = D.ReadImageCount = 0;

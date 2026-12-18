@@ -1,17 +1,16 @@
 # ============================================================================
-# RebrewU manifest Splatoon (EUR, AGMP, update v16)
+# SplatPortEngine manifest Splatoon (EUR, AGMP, update v16)
 # ============================================================================
 
 [manifest]
-format      = rebrew-manifest/1
+format      = splatport-manifest/1
 id          = gambit-eur-v16
 title       = Splatoon (EUR, AGMP, update v16)
-generator   = recompiler/tools/plt_resolver.py scan
+generator   = SplatPortRecompiler
 notes       = Structural metadata only: import symbols, stub addresses, entry points and file digests. No game code or assets.
 
 [identity]
 # Derived from the image itself and from app.xml / meta/meta.xml next to it.
-hash = 0x7E68EFA7331BCA54
 title_id        = 0x0005000010176A00
 title_version   = 0x0010
 app_version     = 16
@@ -25,37 +24,35 @@ sda_base        = 0x10256C80
 sda2_base       = 0x10008000
 
 [modules]
-# module = header file it is emitted into (relative to recompiler/port).
+# module = header file it is emitted into (relative to generated/Manifest).
 # Change the target here to move a whole module group between headers.
-hash = 0xA22AED8DEFC80441
-coreinit               = os/coreinit/coreinit_addrs.h
-gx2                    = os/gx2/gx2_addrs.h
-mic                    = os/stubs/stubs_addrs.h
-nlibcurl               = os/stubs/stubs_addrs.h
-nn_ac                  = os/stubs/stubs_addrs.h
-nn_acp                 = os/stubs/stubs_addrs.h
-nn_act                 = os/stubs/stubs_addrs.h
-nn_boss                = os/stubs/stubs_addrs.h
-nn_fp                  = os/stubs/stubs_addrs.h
-nn_ndm                 = os/stubs/stubs_addrs.h
-nn_nfp                 = os/stubs/stubs_addrs.h
-nn_olv.rpl             = os/stubs/stubs_addrs.h
-nn_save                = os/stubs/stubs_addrs.h
-nsysnet                = os/stubs/stubs_addrs.h
-padscore               = os/padscore/padscore_addrs.h
-proc_ui                = os/stubs/stubs_addrs.h
-snd_core               = os/snd_core/snd_core_addrs.h
-sysapp                 = os/stubs/stubs_addrs.h
-vpad                   = os/vpad/vpad_addrs.h
-vpadbase               = os/stubs/stubs_addrs.h
-zlib125                = os/stubs/stubs_addrs.h
+coreinit               = Addresses/CoreInitAddrs.hpp
+gx2                    = Addresses/Gx2Addrs.hpp
+mic                    = Addresses/StubsAddrs.hpp
+nlibcurl               = Addresses/StubsAddrs.hpp
+nn_ac                  = Addresses/StubsAddrs.hpp
+nn_acp                 = Addresses/StubsAddrs.hpp
+nn_act                 = Addresses/StubsAddrs.hpp
+nn_boss                = Addresses/StubsAddrs.hpp
+nn_fp                  = Addresses/StubsAddrs.hpp
+nn_ndm                 = Addresses/StubsAddrs.hpp
+nn_nfp                 = Addresses/StubsAddrs.hpp
+nn_olv.rpl             = Addresses/StubsAddrs.hpp
+nn_save                = Addresses/StubsAddrs.hpp
+nsysnet                = Addresses/StubsAddrs.hpp
+padscore               = Addresses/PadScoreAddrs.hpp
+proc_ui                = Addresses/StubsAddrs.hpp
+snd_core               = Addresses/SndCoreAddrs.hpp
+sysapp                 = Addresses/StubsAddrs.hpp
+vpad                   = Addresses/VpadAddrs.hpp
+vpadbase               = Addresses/StubsAddrs.hpp
+zlib125                = Addresses/StubsAddrs.hpp
 
 [imports]
 # module!symbol = PLT stub address [data]
 # "data" marks a .dimport_ slot holding a guest data address: it gets an
 # ADDR_ define but no PLT stub, because it is not a callable thunk.
 # 619 entries: the complete import table of Gambit.rpx (8 data, 611 code).
-hash = 0x9D13326B0B476052
 coreinit!COSWarn                                             = 0x02D09300
 coreinit!DCFlushRange                                        = 0x02D09320
 coreinit!DCFlushRangeNoSync                                  = 0x02D09328
@@ -682,7 +679,6 @@ zlib125!inflateInit_                                         = 0x02D0BD78
 # normal      = validated discovery hint
 # force       = hint that bypasses the code-address check in a coverage gap
 # corroborate = external analyzer evidence only; never a discovery hint
-hash = 0x61779F7D000ECFE3
 0x02043938 = normal
 0x023C620C = normal
 0x023C6238 = normal
@@ -705,7 +701,7 @@ hash = 0x61779F7D000ECFE3
 0x02C851D4 = normal
 
 # Corroborating function-start addresses for the supported game version.
-# They are analyzer evidence only: RebrewU still checks references,
+# They are analyzer evidence only: SplatPortRecompiler still checks references,
 # control flow and non-fallthrough separators in the RPX before use.
 0x0200C6F0 = corroborate
 0x0200E68C = corroborate
@@ -2023,7 +2019,6 @@ hash = 0x61779F7D000ECFE3
 [hooks]
 # Guest function entries wrapped so the port can attach opt-in host hooks.
 # Without a registered hook, a wrapper calls the original body directly.
-hash = 0xA359D087A60635C1
 0x026227C8 = hook  # player motion object constructor
 0x0262304C = hook  # player motion per-frame update
 0x025CF3A0 = hook  # animation controller (called by the constructor)
@@ -2041,11 +2036,10 @@ hash = 0xA359D087A60635C1
 # 0xADDR = instruction, applied before recompilation.
 # The instruction is PowerPC assembly (cmpwi, li, stw, b, ...).
 # Branch targets are absolute guest addresses.
-hash = Undefined
 
 [globals]
-# Guest addresses the port code needs by name (not covered by a hash).
-# rbrew_game_address() and the SPLATPORT_GAME_* constants are generated from this section.
+# Guest addresses the port code needs by name.
+# SPLATPORT_GAME_* constants are generated from this section.
 allocator            = 0x101D2554
 sda                  = 0x10256C80
 ctors                = 0x101BFA54

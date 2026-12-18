@@ -51,7 +51,6 @@ public:
 
     void ImportExistingV2Blob(uint64_t Key, std::span<const uint8_t> Blob, uint32_t Rect, uint32_t Points,
                               bool RecordWarm);
-    void ImportV1GlslForSpirv(std::span<const uint8_t> Blob);
     void AddMask(uint64_t Base, const ExactReads& Reads);
     bool CompileAllSpirv();
     bool WriteOutputs(const std::filesystem::path& TranslatedDir) const;

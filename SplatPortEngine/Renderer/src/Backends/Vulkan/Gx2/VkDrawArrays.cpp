@@ -130,7 +130,7 @@ void ResolveDrawAttachments(Program& Prog, std::array<VkFormat, 8>& OutColors,
 
 void DrawArrays(uint32_t PrimType, uint32_t Count, uint32_t FirstVertex, uint8_t* Mem, uint32_t Instances,
                 uint32_t FirstInstance) {
-    PerfScope Scope(PerfSlot::Draw);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Draw);
     auto& S = Internal::State();
     if (!S.ConditionalDraw || !::SplatPortEngine::Renderer::Vulkan::IsDeviceReady() || !Count || !Instances) return;
     S.DrawInstances = Instances;

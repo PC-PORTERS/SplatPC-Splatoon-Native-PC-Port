@@ -24,12 +24,13 @@ Mods are loaded in ascending filename order and shut down in reverse order.
 
 ## 2. SDK Headers (Zero Host Linkage Required)
 
-Mods only need the two pure C/C++ headers in `recompiler/port/include/`:
+Mods only need the pure C/C++ headers in `SplatPortEngine/ModSdk/include/` (and `SplatPortEngine/Common/include/CpuState.hpp`):
 
-- `splat_mod_api.h`: ABI version (`SPLATMOD_ABI_VERSION == 1`), `SplatModInfo`, `SplatModEarlyHost`, `SplatModHost`, `SplatModUi`, big-endian guest memory helpers (`splatmod_read32`, `splatmod_write32`, etc.), and trampoline macros.
-- `splat_cpu_state.h`: `CPUState` and `HostFunc` definitions.
+- `SplatModApi.hpp`: ABI version (`SPLATMOD_ABI_VERSION == 2u`), `SplatModInfo`, `SplatModEarlyHost`, `SplatModHost`, `SplatModUi`, and big-endian guest memory helpers (`splatmod_read32`, `splatmod_write32`, etc.).
+- `SplatModMacros.hpp`: C++ trampoline helpers (`SPLAT_DEFINE_GUEST_HOOK`, `SPLAT_DEFINE_NATIVE_HOOK`).
+- `CpuState.hpp`: `CPUState` and `HostFunc` definitions.
 
-Plugins do not link `gambit_runtime`, Vulkan, SDL3, or Dear ImGui, avoiding C++/CRT ABI mismatches across compilers.
+Plugins do not link `SplatPortRuntime`, Vulkan, SDL3, or Dear ImGui, avoiding C++/CRT ABI mismatches across compilers.
 
 ---
 
@@ -40,7 +41,7 @@ Export these C symbols with `SPLATMOD_EXPORT`:
 - **Required** `const SplatModInfo* splatmod_info(void)`
   - Return a static `SplatModInfo` with `abi_version = SPLATMOD_ABI_VERSION`, a unique `id` (e.g. `"author.my_mod"`), `name`, `version`, and optional `author`.
 - **Optional** `int splatmod_early_init(const SplatModEarlyHost* host, int argc, char** argv)`
-  - Runs at startup right after `rbrew_settings::load()`, before Vulkan or guest memory allocation (useful for CLI modes or headless helpers).
+  - Runs at startup right after `Settings::Load()`, before Vulkan or guest memory allocation (useful for CLI modes or headless helpers).
   - Return `-1` to continue normal game launch, or `>= 0` to exit immediately with that exit code.
 - **Required** `bool splatmod_init(const SplatModHost* host)`
   - Runs after the guest CPU, arena, OS thunks, and built-in hooks are initialized.
@@ -55,7 +56,7 @@ Export these C symbols with `SPLATMOD_EXPORT`:
 
 `host->hook_guest(guest_addr, callback, &orig, priority)` supports every PowerPC guest address uniformly across three host tiers:
 
-1. **Manifest-hooked functions**: dynamically stacked via `rbrew_set_guest_hook`, preserving any built-in host hooks underneath mods.
+1. **Manifest-hooked functions**: dynamically stacked via `SetGuestHook`, preserving any built-in host hooks underneath mods.
 2. **All other recompiled `Gambit_fn_XXXXXXXX` functions**: hooked automatically at runtime via x86-64 near-trampolines without modifying `.manifest` files or recompiling the game.
 3. **Host OS / `dispatch_table`-only addresses**: wrapped transparently via JIT dispatch bridges.
 
@@ -79,7 +80,8 @@ enum class HookPriority : unsigned int {
 - Equal priorities execute in **LIFO** order (most recently installed runs first).
 
 ```cpp
-#include "splat_mod_api.h"
+#include "SplatModApi.hpp"
+#include "SplatModMacros.hpp"
 
 static const SplatModHost* g_host = nullptr;
 
@@ -147,7 +149,10 @@ project(my_splat_mod CXX)
 set(CMAKE_CXX_STANDARD 20)
 
 add_library(my_splat_mod MODULE src/mod.cpp)
-target_include_directories(my_splat_mod PRIVATE path/to/recompiler/port/include)
+target_include_directories(my_splat_mod PRIVATE
+    path/to/SplatPortEngine/ModSdk/include
+    path/to/SplatPortEngine/Common/include
+)
 if(MINGW)
     target_link_options(my_splat_mod PRIVATE -static)
 endif()

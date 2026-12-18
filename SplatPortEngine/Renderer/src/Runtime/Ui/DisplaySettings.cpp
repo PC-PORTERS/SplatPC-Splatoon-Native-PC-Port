@@ -74,6 +74,8 @@ void LoadDisplayConfig(const std::string& Path) {
         } else if (Key == "fps_overlay") {
             Cfg.ShowPerfOverlay.store(BoolVal, std::memory_order_relaxed);
             SetPerfOverlayVisible(BoolVal);
+        } else if (Key == "async_shader_compile") {
+            Cfg.AsyncShaderCompile.store(BoolVal, std::memory_order_relaxed);
         }
     }
     if (SawTargetW && SawTargetH) {
@@ -99,6 +101,7 @@ void SaveDisplayConfig(const std::string& Path) {
     Out << "imgui_scale=" << Cfg.ImGuiScale.load(std::memory_order_relaxed) << '\n';
     Out << "simple_overlay=" << (IsSimpleOverlayVisible() ? 1 : 0) << '\n';
     Out << "fps_overlay=" << (IsPerfOverlayVisible() ? 1 : 0) << '\n';
+    Out << "async_shader_compile=" << (Cfg.AsyncShaderCompile.load(std::memory_order_relaxed) ? 1 : 0) << '\n';
     std::error_code Error;
     const auto Parent = std::filesystem::path(Path).parent_path();
     if (!Parent.empty()) std::filesystem::create_directories(Parent, Error);

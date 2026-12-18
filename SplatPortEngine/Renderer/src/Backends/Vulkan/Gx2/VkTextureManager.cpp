@@ -75,17 +75,36 @@ uint64_t TextureRegionInvalidateStamp(uint32_t ImgAddr, uint32_t ImgSize, uint32
     return Stamp;
 }
 
+uint64_t TextureRegionGuestWriteGen(uint32_t ImgAddr, uint32_t ImgSize, uint32_t MipAddr, uint32_t MipSize) {
+    if (!Renderer::Gx2::GuestWriteTrackingEnabled()) return 0u;
+    uint64_t Gen = (ImgAddr && ImgSize) ? Renderer::Gx2::GuestWriteGeneration(ImgAddr, ImgSize) : 0u;
+    if (MipAddr && MipSize) Gen ^= Renderer::Gx2::GuestWriteGeneration(MipAddr, MipSize) * 0x9E3779B97F4A7C15ull;
+    return Gen;
+}
+
 bool IsTextureVerifyDirty(const RenderState& S, TextureEntry& Entry, const uint8_t* Data) {
     if (Entry.Verify) return true;
-    if (Entry.InvalidateGen == S.TexInvalidationGen) return false;
-    const uint32_t MipAddr = Data ? ReadDescriptorWord(Data, SurfaceOffset::Mipmaps) : Entry.MipAddr;
-    const uint32_t MipSize = Data ? ReadDescriptorWord(Data, SurfaceOffset::MipmapSize) : Entry.MipSize;
-    const uint64_t Stamp = TextureRegionInvalidateStamp(Entry.ImageAddr, Entry.ImageSize, MipAddr, MipSize);
-    if (Stamp != Entry.InvalidateStamp) {
-        Entry.Verify = true;
-        return true;
+    const uint32_t MipAddr = Data ? ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Mipmaps) : Entry.MipAddr;
+    const uint32_t MipSize = Data ? ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::MipmapSize) : Entry.MipSize;
+    if (Entry.InvalidateGen != S.TexInvalidationGen) {
+        const uint64_t Stamp = TextureRegionInvalidateStamp(Entry.ImageAddr, Entry.ImageSize, MipAddr, MipSize);
+        if (Stamp != Entry.InvalidateStamp) {
+            Entry.Verify = true;
+            return true;
+        }
+        Entry.InvalidateGen = S.TexInvalidationGen;
     }
-    Entry.InvalidateGen = S.TexInvalidationGen;
+    if (Entry.GuestWriteTracked) {
+        const uint64_t Seq = Renderer::Gx2::GuestWriteSequence();
+        if (Seq != Entry.GuestWriteSeq) {
+            const uint64_t Gen = TextureRegionGuestWriteGen(Entry.ImageAddr, Entry.ImageSize, MipAddr, MipSize);
+            if (Gen != Entry.GuestWriteGen) {
+                Entry.Verify = true;
+                return true;
+            }
+            Entry.GuestWriteSeq = Seq;
+        }
+    }
     return false;
 }
 
@@ -94,15 +113,15 @@ void ResetTextureInvalidations() {
 }
 
 bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash) {
-    PerfScope Scope(PerfSlot::TexHash);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::TexHash);
     ++Counters().TextureHashes;
-    const uint64_t Total = uint64_t(ReadDescriptorWord(Data, SurfaceOffset::ImageSize)) +
-                           ReadDescriptorWord(Data, SurfaceOffset::MipmapSize);
-    RecordPerfBytes(PerfBytes::TexHash, Total);
-    const bool Compressed = GetVkFormat(ReadDescriptorWord(Data, SurfaceOffset::Format)).Compressed;
+    const uint64_t Total = uint64_t(ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::ImageSize)) +
+                           ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::MipmapSize);
+    Renderer::Gx2::RecordPerfBytes(Renderer::Gx2::PerfBytes::TexHash, Total);
+    const bool Compressed = GetVkFormat(ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Format)).Compressed;
     uint64_t H0 = Utils::XxHash64InitLane0;
     uint64_t H1 = Utils::XxHash64Prime2;
-    for (uint32_t Offset : {SurfaceOffset::ImageSize, SurfaceOffset::MipmapSize}) {
+    for (uint32_t Offset : {Renderer::Gx2::SurfaceOffset::ImageSize, Renderer::Gx2::SurfaceOffset::MipmapSize}) {
         const uint32_t Bytes = ReadDescriptorWord(Data, Offset);
         const uint32_t Addr = ReadDescriptorWord(Data, Offset + 4u);
         if (!Bytes) continue;
@@ -117,13 +136,13 @@ bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash) {
 
 uint64_t TextureWriteGeneration(uint8_t* Mem, const uint8_t* Data) {
     uint64_t Newest = 0;
-    for (uint32_t Offset : {SurfaceOffset::ImageSize, SurfaceOffset::MipmapSize}) {
+    for (uint32_t Offset : {Renderer::Gx2::SurfaceOffset::ImageSize, Renderer::Gx2::SurfaceOffset::MipmapSize}) {
         const uint32_t Bytes = ReadDescriptorWord(Data, Offset);
         const uint32_t Addr = ReadDescriptorWord(Data, Offset + 4u);
         if (!Bytes) continue;
-        if (!Addr || !MemoryAccessible(Mem, Addr, Bytes)) return WriteUntracked;
-        const uint64_t Gen = WriteGeneration(Mem, Addr, Bytes);
-        if (Gen == WriteUntracked) return Gen;
+        if (!Addr || !MemoryAccessible(Mem, Addr, Bytes)) return Renderer::Gx2::WriteUntracked;
+        const uint64_t Gen = Renderer::Gx2::WriteGeneration(Mem, Addr, Bytes);
+        if (Gen == Renderer::Gx2::WriteUntracked) return Gen;
         Newest = std::max(Newest, Gen);
     }
     return Newest;
@@ -165,15 +184,14 @@ bool EnsureTextureStorage(TextureEntry& Entry, TexTarget Target, VkFormat Format
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
 void InvalidateTextures(uint32_t Addr, uint32_t Size) {
-    PerfScope Scope(PerfSlot::Invalidate);
-    // Global blanket invalidation (0xFFFFFFFF) matches main/Cemu: real CPU writes flush their own range.
-    if (!Size || !Addr || Size == 0xFFFFFFFFu) return;
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Invalidate);
+    if (!Size || (!Addr && Size < 0x40000000u)) return;
     Internal::TextureManagerDetail::Invalidations.Invalidate(Addr, Size);
     ++Internal::State().TexInvalidationGen;
 }
 
 void Invalidate(uint32_t Mode, uint32_t Addr, uint32_t Size) {
-    if (!Addr || !Size) return;
+    if (!Size || (!Addr && Size < 0x40000000u)) return;
     if (Mode & (0x02u | 0x40u)) InvalidateTextures(Addr, Size);
     if (Mode & (0x01u | 0x40u | 0x80u)) {
         Internal::InvalidateVertexCache(Addr, Size);

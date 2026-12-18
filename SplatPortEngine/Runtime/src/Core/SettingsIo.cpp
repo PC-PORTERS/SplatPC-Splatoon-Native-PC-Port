@@ -50,7 +50,6 @@ int& StoredActiveResolution() {
 static bool IsOwnedKey(const std::string& Key) {
     static constexpr const char* Owned[] = {"resolution",
                                             "frame_rate",
-                                            "fps120",
                                             "gsync",
                                             "fullscreen",
                                             "borderless",
@@ -110,6 +109,7 @@ void WriteIni(const Values& V) {
         << "fps_overlay=" << V.FpsOverlay << "\n"
         << "simple_overlay=" << V.SimpleOverlay << "\n"
         << "imgui_scale=" << V.ImGuiScale << "\n"
+        << "async_shader_compile=" << V.AsyncShaderCompile << "\n"
         << "confirm_quit=" << V.ConfirmQuit << "\n"
         << "anisotropic_filtering=" << V.AnisotropicFiltering << "\n"
         << "gyro=" << V.Gyro << "\n"
@@ -130,8 +130,7 @@ void WriteIni(const Values& V) {
     Out << Foreign;
 }
 
-static bool ApplyDisplayIniKey(Values& V, const std::string& Key, const std::string& Val, int Num, bool& LegacyFps120,
-                               bool& SawFrameRate) {
+static bool ApplyDisplayIniKey(Values& V, const std::string& Key, const std::string& Val, int Num) {
     if (Key == "resolution") {
         if (const int Parsed = ParseResolutionName(Val); Parsed >= 0) V.ResolutionIndex = Parsed;
         return true;
@@ -141,13 +140,8 @@ static bool ApplyDisplayIniKey(Values& V, const std::string& Key, const std::str
         if (std::isfinite(Parsed) && Parsed > 0.0f) V.ImGuiScale = std::clamp(Parsed, 0.5f, 3.0f);
         return true;
     }
-    if (Key == "fps120") {
-        LegacyFps120 = Num != 0;
-        return true;
-    }
     if (Key == "frame_rate") {
         V.FrameRate = Num;
-        SawFrameRate = true;
         return true;
     }
     if (Key == "gsync") {
@@ -174,10 +168,14 @@ static bool ApplyDisplayIniKey(Values& V, const std::string& Key, const std::str
         V.AnisotropicFiltering = Num;
         return true;
     }
+    if (Key == "async_shader_compile") {
+        V.AsyncShaderCompile = Num != 0;
+        return true;
+    }
     return false;
 }
 
-static bool ApplyControlIniKey(Values& V, const std::string& Key, int Num, int& BindingsVersion) {
+static bool ApplyControlIniKey(Values& V, const std::string& Key, int Num) {
     if (Key == "rumble") {
         V.Rumble = Num != 0;
         return true;
@@ -227,7 +225,6 @@ static bool ApplyControlIniKey(Values& V, const std::string& Key, int Num, int& 
         return true;
     }
     if (Key == "bindings") {
-        BindingsVersion = Num;
         return true;
     }
     return false;
@@ -241,13 +238,14 @@ static void ApplyBindingIniKey(Values& V, const std::string& Key, int Num) {
 }
 
 static void ApplyGraphicsEnvOverrides(Values& V) {
-    if (const std::string ResEnv = Utils::GetEnv({"SPLATPORT_RENDER_RESOLUTION", "RBREW_RENDER_RESOLUTION"});
-        !ResEnv.empty()) {
+    if (const std::string ResEnv = Utils::GetEnv("SPLATPORT_RENDER_RESOLUTION"); !ResEnv.empty()) {
         if (const int Parsed = ParseResolutionName(ResEnv); Parsed >= 0) V.ResolutionIndex = Parsed;
     }
-    if (const std::string AfEnv = Utils::GetEnv({"SPLATPORT_ANISOTROPIC_FILTERING", "RBREW_ANISOTROPIC_FILTERING"});
-        !AfEnv.empty()) {
+    if (const std::string AfEnv = Utils::GetEnv("SPLATPORT_ANISOTROPIC_FILTERING"); !AfEnv.empty()) {
         V.AnisotropicFiltering = std::atoi(AfEnv.c_str());
+    }
+    if (const std::string AsyncEnv = Utils::GetEnv("SPLATPORT_ASYNC_SHADER_COMPILE"); !AsyncEnv.empty()) {
+        V.AsyncShaderCompile = AsyncEnv[0] != '0';
     }
 }
 
@@ -259,12 +257,10 @@ static void ApplyGeneralEnvOverrides(Values& V) {
     if (const std::string SimpleOverlay = Utils::GetEnv("SPLATPORT_SIMPLE_OVERLAY"); !SimpleOverlay.empty())
         V.SimpleOverlay = SimpleOverlay[0] != '0';
     if (const std::string Gyro = Utils::GetEnv("SPLATPORT_GYRO"); !Gyro.empty()) V.Gyro = Gyro[0] != '0';
-    V.DisableAutoPitch =
-        Utils::GetEnvFlag({"SPLATPORT_DISABLE_AUTO_PITCH", "RBREW_DISABLE_AUTO_PITCH"}, V.DisableAutoPitch);
+    V.DisableAutoPitch = Utils::GetEnvFlag("SPLATPORT_DISABLE_AUTO_PITCH", V.DisableAutoPitch);
 }
 
-void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
-    bool LegacyFps120 = false;
+void ApplyIniFile(Values& V) {
     std::ifstream In(ResolveSettingsPath());
     for (std::string Line; In && std::getline(In, Line);) {
         while (!Line.empty() && (Line.back() == '\r' || Line.back() == '\n')) Line.pop_back();
@@ -272,12 +268,10 @@ void ApplyIniFile(Values& V, int& BindingsVersion, bool& SawFrameRate) {
         if (Line.empty() || Line[0] == '#' || Eq == std::string::npos) continue;
         const std::string Key = Line.substr(0, Eq), Val = Line.substr(Eq + 1);
         const int Num = std::atoi(Val.c_str());
-        if (!ApplyDisplayIniKey(V, Key, Val, Num, LegacyFps120, SawFrameRate) &&
-            !ApplyControlIniKey(V, Key, Num, BindingsVersion)) {
+        if (!ApplyDisplayIniKey(V, Key, Val, Num) && !ApplyControlIniKey(V, Key, Num)) {
             ApplyBindingIniKey(V, Key, Num);
         }
     }
-    if (!SawFrameRate && LegacyFps120) V.FrameRate = 120;
 
     ApplyGraphicsEnvOverrides(V);
     ApplyGeneralEnvOverrides(V);

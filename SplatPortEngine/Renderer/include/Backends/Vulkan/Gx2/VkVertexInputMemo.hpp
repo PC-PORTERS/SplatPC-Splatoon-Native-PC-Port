@@ -37,7 +37,7 @@ struct FastInputMemo {
     uint8_t Count{0};
     std::array<uint8_t, 16> SlotIdx{};
     std::array<uint32_t, 16> SlotStrides{};
-    std::array<WriteRange, 16> Checks{};
+    std::array<Renderer::Gx2::WriteRange, 16> Checks{};
     std::array<uint64_t, 16> ChunkIds{};
     std::array<VertexAttrInput, 32> Attrs{};
     std::array<VkBuffer, 32> Buffers{};
@@ -74,13 +74,14 @@ inline bool TryReplayFastInputs(FastInputMemo& Fast, uint8_t* Mem, const Program
                 }
             }
         } else {
-            std::array<WriteRange, 16> CurChecks;
-            std::memcpy(CurChecks.data(), Fast.Checks.data(), Fast.CheckCount * sizeof(WriteRange));
-            WriteGenerations(Mem, CurChecks.data(), Fast.CheckCount);
+            std::array<Renderer::Gx2::WriteRange, 16> CurChecks;
+            std::memcpy(CurChecks.data(), Fast.Checks.data(), Fast.CheckCount * sizeof(Renderer::Gx2::WriteRange));
+            Renderer::Gx2::WriteGenerations(Mem, CurChecks.data(), Fast.CheckCount);
             for (uint8_t I = 0u; I < Fast.CheckCount; ++I) {
                 const uint64_t CurG = CurChecks[I].Generation;
-                if (CurG != WriteUntracked
-                        ? (Fast.Checks[I].Generation == WriteUntracked || CurG > Fast.Checks[I].Generation)
+                if (CurG != Renderer::Gx2::WriteUntracked
+                        ? (Fast.Checks[I].Generation == Renderer::Gx2::WriteUntracked ||
+                           CurG > Fast.Checks[I].Generation)
                         : (Fast.Epoch != Epoch)) {
                     return false;
                 }
@@ -114,8 +115,9 @@ inline bool TryReplayFastInputs(FastInputMemo& Fast, uint8_t* Mem, const Program
 inline void StoreFastInputs(FastInputMemo& Fast, uint8_t* Mem, const Program& Prog, uint64_t Rev, uint64_t Epoch,
                             uint64_t Serial, uint32_t UsedMask, const RenderState& S, bool HasInst, bool AllUntracked,
                             bool StaticTrusted, uint32_t CheckCount, const unsigned* CheckedSlots,
-                            const WriteRange* Checks, uint32_t ChunkCount, const uint64_t* ChunkIds, uint32_t OutCount,
-                            const void* OutAttrs, const VkBuffer* OutBuffers, const VkDeviceSize* OutOffsets) {
+                            const Renderer::Gx2::WriteRange* Checks, uint32_t ChunkCount, const uint64_t* ChunkIds,
+                            uint32_t OutCount, const void* OutAttrs, const VkBuffer* OutBuffers,
+                            const VkDeviceSize* OutOffsets) {
     if (CheckCount > 16u || ChunkCount > 16u || OutCount > 32u) return;
     Fast.ProgId = Prog.Id;
     Fast.Mem = Mem;
@@ -138,7 +140,7 @@ inline void StoreFastInputs(FastInputMemo& Fast, uint8_t* Mem, const Program& Pr
         Fast.SlotStrides[I] = S.Attrib[CheckedSlots[I]].Stride;
     }
     if (CheckCount) {
-        std::memcpy(Fast.Checks.data(), Checks, CheckCount * sizeof(WriteRange));
+        std::memcpy(Fast.Checks.data(), Checks, CheckCount * sizeof(Renderer::Gx2::WriteRange));
         if (StaticTrusted) {
             for (uint32_t I = 0u; I < CheckCount; ++I) {
                 Fast.Checks[I].Generation =

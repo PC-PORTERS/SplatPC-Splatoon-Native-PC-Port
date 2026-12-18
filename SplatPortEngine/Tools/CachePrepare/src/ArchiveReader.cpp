@@ -59,6 +59,7 @@ bool ParseSarc(std::span<const uint8_t> Buf, std::vector<SarcEntry>& OutEntries)
     const size_t NodesOff = SfatOff + 12u;
     const size_t SfntOff = NodesOff + size_t(NodeCount) * 16u;
     if (SfntOff + 8u > Buf.size() || std::memcmp(Buf.data() + SfntOff, "SFNT", 4u) != 0) return false;
+    if (DataOff < SfntOff + 8u || DataOff > Buf.size()) return false;
 
     OutEntries.reserve(NodeCount);
     for (uint16_t I = 0u; I < NodeCount; ++I) {

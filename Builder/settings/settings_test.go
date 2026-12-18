@@ -172,30 +172,6 @@ look_1=custom_look_data
 	}
 }
 
-func TestHDTexturingOption(t *testing.T) {
-	tempDir, err := os.MkdirTemp("", "test_hd_settings_*")
-	if err != nil {
-		t.Fatalf("Failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tempDir)
-
-	cfg := DefaultConfiguration("/tmp")
-	cfg.UpscaleTextures = true
-
-	if err := WriteSettingsIni(cfg, tempDir); err != nil {
-		t.Fatalf("WriteSettingsIni failed: %v", err)
-	}
-
-	data, err := os.ReadFile(filepath.Join(tempDir, "settings.ini"))
-	if err != nil {
-		t.Fatalf("Failed to read settings.ini: %v", err)
-	}
-
-	if !strings.Contains(string(data), "hd_textures=1") {
-		t.Errorf("Expected hd_textures=1 in settings.ini, got:\n%s", string(data))
-	}
-}
-
 func TestOnlineSettings(t *testing.T) {
 	tempDir, err := os.MkdirTemp("", "test_online_settings_*")
 	if err != nil {

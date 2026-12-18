@@ -34,8 +34,11 @@ struct TextureEntry {
     uint64_t Written{0};
     uint64_t InvalidateStamp{0};
     uint64_t InvalidateGen{0};
+    uint64_t GuestWriteSeq{0};
+    uint64_t GuestWriteGen{0};
     bool HashValid{false};
     bool Verify{false};
+    bool GuestWriteTracked{false};
     std::array<uint8_t, 0x14> CachedRegsSlice{};
     std::array<uint32_t, 7> CachedTexRegs{};
     uint32_t CachedWord4{0};

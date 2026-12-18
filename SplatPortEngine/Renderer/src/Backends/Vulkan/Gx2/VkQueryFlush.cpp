@@ -64,7 +64,7 @@ bool FinishRenderer() {
     if (!::SplatPortEngine::Renderer::Vulkan::IsDeviceReady()) return false;
     Internal::EndRendering();
     Internal::FlushAllPendingClears();
-    if (FrameInterp::IsModeEnabled() && !Internal::HasPendingStreamouts()) {
+    if (Renderer::Gx2::FrameInterp::IsModeEnabled() && !Internal::HasPendingStreamouts()) {
         ::SplatPortEngine::Renderer::Vulkan::SubmitCommands(false);
         QueryPoll();
         return true;

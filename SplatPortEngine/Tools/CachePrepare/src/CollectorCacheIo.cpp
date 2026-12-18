@@ -55,13 +55,6 @@ bool AotCollector::WriteOutputs(const Fs::path& TranslatedDir) const {
     }
     if (!TlOk.load()) return false;
 
-    // The runtime only reads *.tl and warm.bin, so drop stale packs written by older tools.
-    {
-        std::error_code RemoveErr;
-        Fs::remove(TranslatedDir / (std::string(CachePrefix) + "pack.bin"), RemoveErr);
-        Fs::remove(TranslatedDir / "v1_c1_pack.bin", RemoveErr);
-    }
-
     const Fs::path WarmPath = TranslatedDir / (std::string(CachePrefix) + "warm.bin");
     std::vector<uint8_t> WarmBytes;
     WarmBytes.reserve(8u + Masks.size() * (8u + sizeof(WarmMasksRecord)) +
@@ -87,40 +80,6 @@ bool AotCollector::WriteOutputs(const Fs::path& TranslatedDir) const {
 
 void HarvestExistingCache(const Fs::path& TranslatedDir, AotCollector& Collector) {
     if (!Fs::exists(TranslatedDir)) return;
-    auto ReadPack = [&](const Fs::path& PackPath, bool IsV2) {
-        std::vector<uint8_t> Bytes;
-        if (!ReadFileBytes(PackPath, Bytes) || Bytes.size() < 16u) return;
-        const uint32_t Magic = ReadU32Le(Bytes.data());
-        const uint32_t Ver = ReadU32Le(Bytes.data() + 4u);
-        const uint32_t Keys = ReadU32Le(Bytes.data() + 8u);
-        const uint32_t Bodies = ReadU32Le(Bytes.data() + 12u);
-        if (Magic != TranslationPackMagic || Ver != 2u) return;
-        size_t Pos = 16u;
-        if (Pos + size_t(Keys) * 12u + size_t(Bodies) * 4u > Bytes.size()) return;
-        std::vector<std::vector<uint64_t>> Users(Bodies);
-        for (uint32_t I = 0u; I < Keys; ++I) {
-            uint64_t K = 0u;
-            std::memcpy(&K, Bytes.data() + Pos, 8u);
-            const uint32_t B = ReadU32Le(Bytes.data() + Pos + 8u);
-            Pos += 12u;
-            if (B < Bodies) Users[B].push_back(K);
-        }
-        std::vector<uint32_t> Sizes(Bodies);
-        for (uint32_t B = 0u; B < Bodies; ++B) {
-            Sizes[B] = ReadU32Le(Bytes.data() + Pos);
-            Pos += 4u;
-        }
-        for (uint32_t B = 0u; B < Bodies; ++B) {
-            if (Pos + Sizes[B] > Bytes.size()) break;
-            const auto Blob = std::span<const uint8_t>(Bytes.data() + Pos, Sizes[B]);
-            Pos += Sizes[B];
-            if (IsV2) {
-                for (uint64_t K : Users[B]) Collector.ImportExistingV2Blob(K, Blob, 0u, 0u, false);
-            } else {
-                Collector.ImportV1GlslForSpirv(Blob);
-            }
-        }
-    };
 
     const Fs::path WarmPath = TranslatedDir / (std::string(CachePrefix) + "warm.bin");
     std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> ExistingWarm;
@@ -144,9 +103,6 @@ void HarvestExistingCache(const Fs::path& TranslatedDir, AotCollector& Collector
         }
         std::fclose(Wf);
     }
-
-    ReadPack(TranslatedDir / (std::string(CachePrefix) + "pack.bin"), true);
-    ReadPack(TranslatedDir / "v1_c1_pack.bin", false);
 
     std::error_code Error;
     for (Fs::directory_iterator It(TranslatedDir, Error), End; !Error && It != End; It.increment(Error)) {

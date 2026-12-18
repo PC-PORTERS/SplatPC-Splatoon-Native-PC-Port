@@ -27,7 +27,7 @@ struct NativeContextSnapshot {
 };
 
 struct FetchShaderInfo {
-    std::vector<R700FetchAttribute> Attributes;
+    std::vector<Renderer::Gx2::R700FetchAttribute> Attributes;
     std::vector<uint8_t> Program;
     uint64_t Revision{0};
     uint64_t ExactHash{0};

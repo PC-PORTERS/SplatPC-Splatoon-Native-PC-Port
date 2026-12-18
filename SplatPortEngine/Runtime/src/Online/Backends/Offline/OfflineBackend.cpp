@@ -63,7 +63,7 @@ bool OfflineBackend::AcquireNexToken(uint32_t, NexAuthToken& OutToken, std::stri
 void OfflineBackend::LoadConfig(const std::filesystem::path& SettingsPath) {
     LoadedSettingsPath = SettingsPath;
     std::string Resolved;
-    if (const std::string EnvName = Utils::GetEnv({"SPLATPORT_PLAYER_NAME", "SPLATPORT_MII_NAME"}); !EnvName.empty()) {
+    if (const std::string EnvName = Utils::GetEnv("SPLATPORT_PLAYER_NAME"); !EnvName.empty()) {
         Resolved = EnvName;
     } else if (!SettingsPath.empty()) {
         std::ifstream In(SettingsPath, std::ios::binary);

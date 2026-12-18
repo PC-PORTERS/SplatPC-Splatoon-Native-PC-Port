@@ -146,29 +146,9 @@ int RunManifestCommand(const CliOptions& Opts, const char* Argv0) {
     if (!Parsed) return EXIT_FAILURE;
     std::string Error;
 
-    if (Action == "seal") {
+    if (Action == "emit") {
         if (!Parsed->Errors.empty()) {
             for (const auto& E : Parsed->Errors) Utils::TraceLog(Utils::LogLevel::Error, "Manifest", "%s", E.c_str());
-            return EXIT_FAILURE;
-        }
-        if (!Manifest::SealFile(Path, &Error)) {
-            Utils::TraceLog(Utils::LogLevel::Error, "Manifest", "%s", Error.c_str());
-            return EXIT_FAILURE;
-        }
-        const auto Resealed = Manifest::ParseFile(Path, &Error);
-        if (!Resealed) {
-            Utils::TraceLog(Utils::LogLevel::Error, "Manifest", "%s", Error.c_str());
-            return EXIT_FAILURE;
-        }
-        Utils::TraceLog(Utils::LogLevel::Info, "Manifest", "Sealed %s (%zu hashed sections)", Path.c_str(),
-                        Resealed->HashedSectionCount());
-        return EXIT_SUCCESS;
-    }
-
-    if (Action == "emit") {
-        if (!Manifest::VerifyHashes(*Parsed)) {
-            for (const auto& E : Parsed->Errors) Utils::TraceLog(Utils::LogLevel::Error, "Manifest", "%s", E.c_str());
-            Utils::TraceLog(Utils::LogLevel::Error, "Manifest", "Refusing to emit from an unsealed manifest");
             return EXIT_FAILURE;
         }
         const std::string Out = Opts.ManifestEmitDir.empty() ? "generated/Manifest" : Opts.ManifestEmitDir.string();
@@ -196,8 +176,7 @@ int RunManifestCommand(const CliOptions& Opts, const char* Argv0) {
             << "\nModules:     " << Parsed->Modules.size() << "\nImports:     " << Parsed->Imports.size()
             << "\nEntries:     " << Parsed->Entries.size() << " (" << Parsed->Entries.size() - Corroborating
             << " hints, " << Corroborating << " corroborating)\nHooks:       " << Parsed->Hooks.size()
-            << "\nPatches:     " << Parsed->Patches.size() << "\nSections:    " << Parsed->HashedSectionCount()
-            << " hashed";
+            << "\nPatches:     " << Parsed->Patches.size();
         return EXIT_SUCCESS;
     }
 
@@ -206,7 +185,7 @@ int RunManifestCommand(const CliOptions& Opts, const char* Argv0) {
         return EXIT_FAILURE;
     }
 
-    const bool HashesOk = Manifest::VerifyHashes(*Parsed);
+    const bool ParseOk = Parsed->Errors.empty();
     for (const auto& E : Parsed->Errors) Utils::TraceLog(Utils::LogLevel::Error, "Manifest", "%s", E.c_str());
     for (const auto& W : Parsed->Warnings) Utils::TraceLog(Utils::LogLevel::Warning, "Manifest", "%s", W.c_str());
 
@@ -233,12 +212,11 @@ int RunManifestCommand(const CliOptions& Opts, const char* Argv0) {
         ImagesOk = Manifest::VerifyImage(*Parsed, Opts.RpxPath.string(), Problems);
         for (const auto& Problem : Problems) Utils::TraceLog(Utils::LogLevel::Error, "Manifest", "%s", Problem.c_str());
     }
-    if (!HashesOk || !PatchesOk || !ImagesOk) return EXIT_FAILURE;
+    if (!ParseOk || !PatchesOk || !ImagesOk) return EXIT_FAILURE;
 
     Utils::TraceLog(Utils::LogLevel::Info, "Manifest",
-                    "Manifest OK: %s (%zu hashed sections, %zu imports, %zu entries, %zu hooks, %zu patches)",
-                    Parsed->Id.c_str(), Parsed->HashedSectionCount(), Parsed->Imports.size(), Parsed->Entries.size(),
-                    Parsed->Hooks.size(), Parsed->Patches.size());
+                    "Manifest OK: %s (%zu imports, %zu entries, %zu hooks, %zu patches)", Parsed->Id.c_str(),
+                    Parsed->Imports.size(), Parsed->Entries.size(), Parsed->Hooks.size(), Parsed->Patches.size());
     return EXIT_SUCCESS;
 }
 

@@ -1,12 +1,10 @@
 #pragma once
 
-// Forward declarations of the restored Vulkan GX2 engine entry points.
-//
-// Mirrors the pre-rewrite Gx2 render API 1:1 so translation units inside the
-// engine can call entry points defined in other engine translation units.
-// The Backend implementation layer delegates to these functions.
+// Forward declarations for the Vulkan GX2 backend engine.
 
-#include "Backends/Vulkan/Gx2/Gx2Compat.hpp"
+#include "Gx2/Pm4State.hpp"
+#include "Gx2/R700Types.hpp"
+#include "Gx2/RenderApi.hpp"
 
 #include <cstdint>
 #include <string>
@@ -14,9 +12,7 @@
 
 namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
-// Reuses the public Renderer::Gx2::HostMemoryStats (see Gx2Compat.hpp).
-
-HostMemoryStats QueryHostMemoryStats();
+Renderer::Gx2::HostMemoryStats QueryHostMemoryStats();
 
 bool SetDisplayResolution(uint32_t Width, uint32_t Height);
 void InitRenderer();
@@ -47,7 +43,7 @@ void SetBlendControl(bool BlendEnable, uint32_t SrcColor, uint32_t DstColor, uin
                      uint32_t DstAlpha, uint32_t AlphaCombine);
 void SetColorWrite(bool Enable);
 void SetSamplerComparison(uint32_t NativeSlot, bool Compare);
-void ApplyRegisters(const RegisterWrite* Writes, size_t Count);
+void ApplyRegisters(const Renderer::Gx2::RegisterWrite* Writes, size_t Count);
 uint32_t GetRegister(uint32_t Index);
 
 void InvalidateTextures(uint32_t Addr, uint32_t Size);
@@ -70,9 +66,9 @@ uint64_t GetCompletedSerial();
 void SaveFetchShader(uint32_t FsAddr, uint32_t AttribCount, uint32_t StreamsGuestAddr, uint8_t* Mem);
 void SetActiveFetchShader(uint32_t FsAddr);
 uint32_t GetActiveFetchShader();
-void StoreFetchAttributes(uint32_t Program, const std::vector<R700FetchAttribute>& Attributes);
-void StoreFetchAttributes(uint32_t Program, const std::vector<R700FetchAttribute>& Attributes, const uint8_t* Bytes,
-                          uint32_t Size);
+void StoreFetchAttributes(uint32_t Program, const std::vector<Renderer::Gx2::R700FetchAttribute>& Attributes);
+void StoreFetchAttributes(uint32_t Program, const std::vector<Renderer::Gx2::R700FetchAttribute>& Attributes,
+                          const uint8_t* Bytes, uint32_t Size);
 bool IsFetchProgramCurrent(uint32_t Program, const uint8_t* Bytes, uint32_t Size);
 uint32_t GetActiveFetchAttributeCount();
 void SetAttribBuffer(uint32_t Slot, uint32_t GuestAddr, uint32_t Size, uint32_t Stride);
@@ -100,7 +96,7 @@ void ConditionalEnd();
 void FlushRenderer();
 bool FinishRenderer();
 
-// Legacy GLSL post-processors (pattern-based, no-op when patterns are absent).
+// GLSL post-processors for integer color outputs and transform-feedback capture.
 std::string TransformVulkanIntegerOutputs(const std::string& PixelSource, uint32_t UintMask, uint32_t SintMask);
 std::string TransformVulkanCapturePosition(const std::string& Source);
 void FlushPendingStreamouts(uint8_t* Mem);

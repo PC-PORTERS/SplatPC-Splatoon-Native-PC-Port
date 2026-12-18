@@ -11,7 +11,6 @@ void ParseImports(const SectionMap& Sections, ManifestDocument& Out) {
     const auto It = Sections.find("imports");
     if (It == Sections.end()) return;
     for (const auto& [Key, Value] : It->second) {
-        if (Key == "hash") continue;
         const auto Bang = Key.find('!');
         if (Bang == std::string::npos || Bang == 0 || Bang + 1 >= Key.size()) {
             Out.Errors.push_back("[imports] key '" + Key + "' is not 'module!symbol'");
@@ -43,7 +42,6 @@ void ParseEntriesAndHooks(const SectionMap& Sections, ManifestDocument& Out) {
     if (const auto It = Sections.find("entries"); It != Sections.end()) {
         std::map<uint32_t, std::string> Seen;
         for (const auto& [Key, Value] : It->second) {
-            if (Key == "hash") continue;
             FunctionEntry Entry;
             if (!ParseHexU32(Key, Entry.Address)) {
                 Out.Errors.push_back("[entries] '" + Key + "' is not a 32-bit address");
@@ -66,7 +64,6 @@ void ParseEntriesAndHooks(const SectionMap& Sections, ManifestDocument& Out) {
     if (const auto It = Sections.find("hooks"); It != Sections.end()) {
         std::map<uint32_t, std::string> Seen;
         for (const auto& [Key, Value] : It->second) {
-            if (Key == "hash") continue;
             uint32_t Addr = 0;
             if (!ParseHexU32(Key, Addr) || (Addr & 3u) != 0) {
                 Out.Errors.push_back("[hooks] invalid aligned address '" + Key + "'");
@@ -84,7 +81,6 @@ void ParsePatchesGlobalsAndTables(const SectionMap& Sections, ManifestDocument& 
     if (const auto It = Sections.find("patches"); It != Sections.end()) {
         std::map<uint32_t, std::string> Seen;
         for (const auto& [Key, Value] : It->second) {
-            if (Key == "hash") continue;
             PatchEntry Patch;
             if (!ParseHexU32(Key, Patch.Address) || (Patch.Address & 3u) != 0) {
                 Out.Errors.push_back("[patches] invalid aligned address '" + Key + "'");
@@ -100,14 +96,12 @@ void ParsePatchesGlobalsAndTables(const SectionMap& Sections, ManifestDocument& 
     }
     if (const auto It = Sections.find("globals"); It != Sections.end()) {
         for (const auto& [Key, Value] : It->second) {
-            if (Key == "hash") continue;
             uint32_t Addr = 0;
             if (ParseHexU32(Value, Addr)) Out.Globals[Key] = Addr;
         }
     }
     if (const auto It = Sections.find("branch_tables"); It != Sections.end()) {
         for (const auto& [Key, Value] : It->second) {
-            if (Key == "hash") continue;
             uint32_t Base = 0;
             if (!ParseHexU32(Key, Base)) continue;
             BranchTableEntry Table{Base, {}};
@@ -166,8 +160,6 @@ ManifestDocument ParseText(const std::string& Text, const std::string& Path) {
     Out.Meta = Sections["manifest"];
     Out.Identity = Sections["identity"];
     Out.Modules = Sections["modules"];
-    Out.Identity.erase("hash");
-    Out.Modules.erase("hash");
     if (const auto IdIt = Out.Meta.find("id"); IdIt != Out.Meta.end()) Out.Id = Utils::Trim(IdIt->second);
     if (const auto FmtIt = Out.Meta.find("format"); FmtIt == Out.Meta.end()) {
         Out.Warnings.push_back("missing [manifest] format");
@@ -189,26 +181,6 @@ ManifestDocument ParseText(const std::string& Text, const std::string& Path) {
               [](const PatchEntry& A, const PatchEntry& B) { return A.Address < B.Address; });
     std::sort(Out.BranchTables.begin(), Out.BranchTables.end(),
               [](const BranchTableEntry& A, const BranchTableEntry& B) { return A.Base < B.Base; });
-
-    for (const auto& [Name, Pairs] : Sections) {
-        if (!IsHashedSection(Name)) continue;
-        const auto Stored = Pairs.find("hash");
-        if (Stored != Pairs.end() && Utils::ToLower(Utils::Trim(Stored->second)) == "undefined") {
-            Out.IgnoredHashes.insert(Name);
-            continue;
-        }
-        Out.ComputedHashes[Name] = ComputeSectionHash(Pairs);
-        if (Stored == Pairs.end()) {
-            Out.Warnings.push_back("section [" + Name + "] has no hash line");
-            continue;
-        }
-        const auto ParsedHash = Utils::ParseHexU64(Stored->second);
-        if (!ParsedHash) {
-            Out.Errors.push_back("[" + Name + "] hash is not a 64-bit value");
-            continue;
-        }
-        Out.StoredHashes[Name] = *ParsedHash;
-    }
     return Out;
 }
 

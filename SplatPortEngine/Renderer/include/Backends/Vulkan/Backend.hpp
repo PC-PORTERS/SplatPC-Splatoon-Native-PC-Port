@@ -11,7 +11,7 @@ namespace SplatPortEngine::Renderer::Backends {
 
 class Backend {
 public:
-    static Gx2::HostMemoryStats QueryHostMemoryStats();
+    static Renderer::Gx2::HostMemoryStats QueryHostMemoryStats();
     static bool SetDisplayResolution(uint32_t Width, uint32_t Height);
     static void InitRenderer();
     static void FinishGpuWork();
@@ -143,7 +143,7 @@ public:
     static void SetAlphaToMask(bool Enable);
     static void SetAlphaTest(bool Enable, uint32_t Func, float Ref);
     static void SetSamplerComparison(uint32_t NativeSlot, bool Compare);
-    static void ApplyRegisters(const Gx2::RegisterWrite* Writes, size_t Count);
+    static void ApplyRegisters(const Renderer::Gx2::RegisterWrite* Writes, size_t Count);
     static uint32_t GetRegister(uint32_t Index);
 
     static void InitAaMaskReg(uint32_t RegAddr, uint8_t UpperLeft, uint8_t UpperRight, uint8_t LowerLeft,
@@ -235,8 +235,9 @@ public:
     static void SaveFetchShader(uint32_t FsAddr, uint32_t AttribCount, uint32_t StreamsGuestAddr, uint8_t* Mem);
     static void SetActiveFetchShader(uint32_t FsAddr);
     static uint32_t GetActiveFetchShader();
-    static void StoreFetchAttributes(uint32_t Program, const std::vector<Gx2::R700FetchAttribute>& Attributes);
-    static void StoreFetchAttributes(uint32_t Program, const std::vector<Gx2::R700FetchAttribute>& Attributes,
+    static void StoreFetchAttributes(uint32_t Program,
+                                     const std::vector<Renderer::Gx2::R700FetchAttribute>& Attributes);
+    static void StoreFetchAttributes(uint32_t Program, const std::vector<Renderer::Gx2::R700FetchAttribute>& Attributes,
                                      const uint8_t* Bytes, uint32_t Size);
     static bool IsFetchProgramCurrent(uint32_t Program, const uint8_t* Bytes, uint32_t Size);
     static uint32_t GetActiveFetchAttributeCount();

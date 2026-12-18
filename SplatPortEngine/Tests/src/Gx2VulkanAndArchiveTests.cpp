@@ -188,7 +188,7 @@ TEST_CASE("Vulkan depth formats keep FloatD24S8 on D24_UNORM_S8_UINT by default"
     using namespace Renderer::Backends::Gx2;
     using namespace Renderer::Backends::Gx2::Internal;
 
-    const VkFormatInfo Fmt0811 = GetVkFormat(SurfaceFormat::FloatD24S8);
+    const VkFormatInfo Fmt0811 = GetVkFormat(Renderer::Gx2::SurfaceFormat::FloatD24S8);
     REQUIRE(Fmt0811.Depth);
     REQUIRE(Fmt0811.Format == VK_FORMAT_D24_UNORM_S8_UINT);
     REQUIRE(Fmt0811.Attachment == VK_FORMAT_D24_UNORM_S8_UINT);

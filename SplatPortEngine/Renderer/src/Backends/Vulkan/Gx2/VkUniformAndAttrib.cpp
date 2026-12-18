@@ -14,11 +14,11 @@ void SaveFetchShader(uint32_t FsAddr, uint32_t AttribCount, uint32_t StreamsGues
         !Internal::MemoryAccessible(Mem, StreamsGuestAddr, uint64_t(AttribCount) * 32u)) {
         return;
     }
-    std::vector<R700FetchAttribute> Attrs;
+    std::vector<Renderer::Gx2::R700FetchAttribute> Attrs;
     Attrs.reserve(AttribCount);
     for (uint32_t I = 0; I < AttribCount; ++I) {
         const uint32_t Base = StreamsGuestAddr + I * 32u;
-        R700FetchAttribute A{};
+        Renderer::Gx2::R700FetchAttribute A{};
         A.Semantic = Internal::ReadGuestU32(Mem, Base);
         A.Buffer = Internal::ReadGuestU32(Mem, Base + 4u);
         A.Offset = Internal::ReadGuestU32(Mem, Base + 8u);
@@ -49,7 +49,7 @@ uint32_t GetActiveFetchShader() {
     return Internal::State().ActiveFetch;
 }
 
-void StoreFetchAttributes(uint32_t Program, const std::vector<R700FetchAttribute>& Attributes) {
+void StoreFetchAttributes(uint32_t Program, const std::vector<Renderer::Gx2::R700FetchAttribute>& Attributes) {
     if (!Program || Attributes.empty()) return;
     auto& S = Internal::State();
     auto& Fetch = S.FetchShaders[Program];
@@ -59,8 +59,8 @@ void StoreFetchAttributes(uint32_t Program, const std::vector<R700FetchAttribute
     S.InvalidateFetchCache();
 }
 
-void StoreFetchAttributes(uint32_t Program, const std::vector<R700FetchAttribute>& Attributes, const uint8_t* Bytes,
-                          uint32_t Size) {
+void StoreFetchAttributes(uint32_t Program, const std::vector<Renderer::Gx2::R700FetchAttribute>& Attributes,
+                          const uint8_t* Bytes, uint32_t Size) {
     if (!Program) return;
     auto& S = Internal::State();
     auto It = S.FetchShaders.find(Program);
@@ -101,10 +101,10 @@ void SetVertexShader(uint32_t VsAddr, uint8_t* Mem) {
     if (!VsAddr || (S.CurVs == VsAddr && !S.VsFromRegs && S.CurVsInfo)) return;
     S.CurVs = VsAddr;
     S.VsFromRegs = false;
-    const auto Info = ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, VsAddr, false);
+    const auto Info = Renderer::Gx2::ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, VsAddr, false);
     S.CurVsInfo = Info;
     S.CurVsAttribs = Info.AttributeCount;
-    ExtractShaderRegisters(S.Regs.data(), Mem + VsAddr, false);
+    Renderer::Gx2::ExtractShaderRegisters(S.Regs.data(), Mem + VsAddr, false);
     ++S.ShaderGeneration;
     ++S.RegGeneration;
     ++S.TranslatorRegGen;
@@ -115,8 +115,8 @@ void SetPixelShader(uint32_t PsAddr, uint8_t* Mem) {
     if (!PsAddr || (S.CurPs == PsAddr && !S.PsFromRegs && S.CurPsInfo)) return;
     S.CurPs = PsAddr;
     S.PsFromRegs = false;
-    S.CurPsInfo = ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, PsAddr, true);
-    ExtractShaderRegisters(S.Regs.data(), Mem + PsAddr, true);
+    S.CurPsInfo = Renderer::Gx2::ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, PsAddr, true);
+    Renderer::Gx2::ExtractShaderRegisters(S.Regs.data(), Mem + PsAddr, true);
     ++S.ShaderGeneration;
     ++S.RegGeneration;
     ++S.TranslatorRegGen;

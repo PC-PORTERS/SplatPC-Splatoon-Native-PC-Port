@@ -35,7 +35,7 @@ static void UpdateNativeViewport() {
     S.Raster.DepthRange = {std::clamp(double(NearZ), 0.0, 1.0), std::clamp(double(FarZ), 0.0, 1.0)};
 }
 
-void ApplyNativeRasterRegisters(const RegisterWrite* Writes, size_t Count) {
+void ApplyNativeRasterRegisters(const Renderer::Gx2::RegisterWrite* Writes, size_t Count) {
     auto& S = State();
     bool Mask = false, Blend = false, ColorCtrl = false, Alpha = false, Point = false;
     uint8_t BlendCtrlMask = 0;
@@ -209,8 +209,9 @@ void SetDepthStencilControl(bool DepthTest, bool DepthWrite, uint32_t Gx2Cmp) {
 void SetPolygonControl(uint32_t FrontFace, bool CullFront, bool CullBack) {
     auto& S = Internal::State();
     ++S.RegGeneration;
-    S.Raster.FrontFace = (FrontFace == static_cast<uint32_t>(FrontFaceMode::Cw)) ? VK_FRONT_FACE_CLOCKWISE
-                                                                                 : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    S.Raster.FrontFace = (FrontFace == static_cast<uint32_t>(Renderer::Gx2::FrontFaceMode::Cw))
+                             ? VK_FRONT_FACE_CLOCKWISE
+                             : VK_FRONT_FACE_COUNTER_CLOCKWISE;
     S.Raster.Cull = CullFront || CullBack;
     if (CullFront && CullBack)
         S.Raster.CullFace = VK_CULL_MODE_FRONT_AND_BACK;

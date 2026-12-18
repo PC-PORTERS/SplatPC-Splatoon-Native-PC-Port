@@ -51,17 +51,10 @@ func LaunchGame(gameDir string, cfg settings.Configuration, log func(string, ...
 	cmd.Env = os.Environ()
 	cmd.Env = append(cmd.Env,
 		fmt.Sprintf("SPLATPORT_PLAYER_NAME=%s", cfg.PlayerName),
-		fmt.Sprintf("SPLATPORT_MII_NAME=%s", cfg.PlayerName),
 		fmt.Sprintf("SPLATPORT_CONSOLE_LANGUAGE=%d", cfg.LanguageID),
 		fmt.Sprintf("SPLATPORT_CONSOLE_REGION=%s", settings.RegionMask(cfg.ConsoleRegion)),
 		fmt.Sprintf("SPLATPORT_PLAZA_60FPS=%s", plaza60Val),
 	)
-
-	if cfg.UpscaleTextures {
-		dumpDir := filepath.Join(gameDir, "texture-dump")
-		_ = os.MkdirAll(dumpDir, 0755)
-		cmd.Env = append(cmd.Env, fmt.Sprintf("SPLAT_TEXTURE_DUMP=%s", dumpDir))
-	}
 
 	if cfg.EnableOnline && strings.TrimSpace(cfg.OnlineServer) != "" {
 		server := strings.TrimSpace(cfg.OnlineServer)

@@ -217,6 +217,7 @@ TEST_CASE("GX2 Perf snapshots and resets GPU draw count per frame", "[renderer][
     using namespace Renderer::Gx2;
 
     FlushPerfFrame();
+    FlushPerfFrame();
     REQUIRE(PerfLastGpuDraws.load(std::memory_order_relaxed) == 0u);
 
     CountGpuDraw();

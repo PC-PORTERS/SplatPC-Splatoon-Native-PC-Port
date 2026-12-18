@@ -65,7 +65,7 @@ BlockInvalidationTable Invalidations;
 
 VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Written, uint32_t Stride) {
     namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
-    const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
+    const uint64_t Epoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
     if (VertexCacheDetail::Buffers.size() > 2048u && Epoch >= VertexCacheDetail::PruneEpoch + 120u) {
         VertexCacheDetail::PruneEpoch = Epoch;
         if (PruneStaleGuestBufferCache(VertexCacheDetail::Buffers, VertexCacheDetail::Mru, VertexCacheDetail::LastKey,
@@ -94,7 +94,7 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
     auto& B = *Entry;
     B.LastUse = ++VertexCacheDetail::VertexClock;
 
-    const bool Untracked = (Written == WriteUntracked);
+    const bool Untracked = (Written == Renderer::Gx2::WriteUntracked);
     const uint64_t Stamp = VertexCacheDetail::Invalidations.QueryStamp(Addr, Size);
     const bool TrackWrites = Untracked && ::SplatPortEngine::Renderer::Gx2::GuestWriteTrackingEnabled();
     const uint64_t WriteGen = TrackWrites ? ::SplatPortEngine::Renderer::Gx2::GuestWriteGeneration(Addr, Size) : 0u;
@@ -134,7 +134,7 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
                 B.UsesSpan ? B.Span.ChunkId : 0u, Trusted};
     }
 
-    RecordPerfBytes(PerfBytes::Vertex, Size);
+    Renderer::Gx2::RecordPerfBytes(Renderer::Gx2::PerfBytes::Vertex, Size);
     ++Counters().VertexUploads;
     if (Untracked && !HasHash) Content = Utils::HashBytes(Mem + Addr, Size);
     if (B.Valid && B.Reuploads < 255u) ++B.Reuploads;

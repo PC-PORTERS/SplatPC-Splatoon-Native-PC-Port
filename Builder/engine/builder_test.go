@@ -192,14 +192,13 @@ func TestCopyBuiltModsPrunesRemovedMods(t *testing.T) {
 	}
 	writeDummy(t, filepath.Join(srcMods, "SplatPortDiscordRpcMod"+ext))
 	writeDummy(t, filepath.Join(dstMods, "SplatPortDiscordRpcMod"+ext))
-	writeDummy(t, filepath.Join(dstMods, "AtmosphereMod"+ext))
-	writeDummy(t, filepath.Join(dstMods, "CinemaCameraMod"+ext))
-	writeDummy(t, filepath.Join(dstMods, "AtmosphereMod.ini"))
+	writeDummy(t, filepath.Join(dstMods, "OldRemovedMod"+ext))
+	writeDummy(t, filepath.Join(dstMods, "AnotherRemovedMod"+ext))
 
 	if err := copyBuiltMods(filepath.Join(dir, "src", "mods"), dstMods, nil); err != nil {
 		t.Fatalf("copyBuiltMods failed: %v", err)
 	}
-	for _, stale := range []string{"AtmosphereMod" + ext, "CinemaCameraMod" + ext, "AtmosphereMod.ini"} {
+	for _, stale := range []string{"OldRemovedMod" + ext, "AnotherRemovedMod" + ext} {
 		if _, err := os.Stat(filepath.Join(dstMods, stale)); !os.IsNotExist(err) {
 			t.Errorf("expected stale %s to be removed", stale)
 		}

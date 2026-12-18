@@ -7,7 +7,7 @@
 
 namespace SplatPortEngine::Recompiler::Manifest {
 
-inline constexpr const char* FormatVersion = "rebrew-manifest/1";
+inline constexpr const char* FormatVersion = "splatport-manifest/1";
 
 struct ImportEntry {
     std::string Module;

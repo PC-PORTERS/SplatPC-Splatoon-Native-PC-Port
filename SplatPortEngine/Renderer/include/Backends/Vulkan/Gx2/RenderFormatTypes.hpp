@@ -60,7 +60,6 @@ struct TexObject {
     bool Depth{false};
     bool Compressed{false};
     bool CompleteStorage{true};
-    uint64_t ContentHash{0};
     TexParams Params{};
     std::array<float, 2> CoordinateScale{1.0f, 1.0f};
 

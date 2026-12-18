@@ -5,6 +5,7 @@
 #include "Gx2/ShaderProgram.hpp"
 #include "MemoryLayout.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkProgramAsync.hpp"
 #include "Backends/Vulkan/Gx2/VkProgramFastResolve.hpp"
 #include "Utils.hpp"
 #include "Utils/Binary.hpp"
@@ -23,17 +24,24 @@ namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 Program* TryResolveProgramMemo(const RenderState& S, uint8_t* Mem, uint32_t VsAddr, uint32_t VsSize, uint32_t PsAddr,
                                uint32_t PsSize, uint64_t FetchRev, uint32_t Rect, uint32_t Points, uint64_t& OutKey);
 Program* LookupProgramMru(uint64_t ExactKey);
+void InvalidateProgramMru(uint64_t ExactKey);
 void RecordProgramMemo(const RenderState& S, const uint8_t* Mem, uint32_t VsAddr, uint32_t VsSize, uint32_t PsAddr,
                        uint32_t PsSize, uint64_t FetchRev, uint32_t Rect, uint32_t Points,
-                       const ShaderProgramKeys& Keys, Program* Prog);
+                       const Renderer::Gx2::ShaderProgramKeys& Keys, Program* Prog);
 void ResetProgramKeyMemo();
 
-static Program* EnsureProgramCompiled(Program* Prog) {
+static Program* EnsureProgramCompiled(Program* Prog, bool AllowAsync) {
     if (!Prog) return nullptr;
     if (!Prog->Compiled.Ready()) {
+        if (AllowAsync) {
+            PromoteProgramCompile(*Prog);
+            return nullptr;
+        }
         if (!Prog->Compiled.Get([](const auto& J) { return LinkerDetail::GetQueue().Get(J); })) return nullptr;
+    } else if (!Prog->Compiled.Get([](const auto& J) { return LinkerDetail::GetQueue().Get(J); })) {
+        return nullptr;
     }
-    return Prog;
+    return Prog->Valid ? Prog : nullptr;
 }
 
 Program* FindCachedProgram(uint64_t Key) {
@@ -48,42 +56,15 @@ void StoreCachedProgram(uint64_t Key, Program* Prog) {
     LinkerDetail::ProgCache()[Key] = Prog;
 }
 
-Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R700TranslationInfo, 2>& Info,
-                     uint32_t Rect, uint32_t Points, bool CountStats, bool& OutReused, bool Background,
-                     const TranslationSpirvKeys* SpirvKeys) {
+Program* LinkProgram(const char* VsGlsl, const char* PsGlsl,
+                     const std::array<Renderer::Gx2::R700TranslationInfo, 2>& Info, uint32_t Rect, uint32_t Points,
+                     bool CountStats, bool& OutReused, bool Background, const TranslationSpirvKeys* SpirvKeys) {
     OutReused = false;
     const bool HasGlsl = (VsGlsl && *VsGlsl && PsGlsl && *PsGlsl);
     const bool HasSpirv = (SpirvKeys && SpirvKeys->Valid && SpirvKeys->Vs.Size != 0u && SpirvKeys->Ps.Size != 0u &&
                            (!Rect || SpirvKeys->Gs.Size != 0u));
     if (!HasGlsl && !HasSpirv) return nullptr;
-    auto Mix = [](uint64_t& Acc, uint64_t Val) { Acc = Utils::HashCombine64(Acc, Val); };
-    uint64_t H = 0u;
-    if (HasGlsl) {
-        H = Utils::HashBytes(VsGlsl, std::strlen(VsGlsl));
-        Mix(H, Utils::HashBytes(PsGlsl, std::strlen(PsGlsl)));
-    } else {
-        auto MixKey = [&](const ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey& K) {
-            Mix(H, K.A);
-            Mix(H, K.B);
-            Mix(H, K.Size);
-            Mix(H, K.Stage);
-        };
-        MixKey(SpirvKeys->Vs);
-        MixKey(SpirvKeys->Ps);
-        if (Rect) MixKey(SpirvKeys->Gs);
-    }
-    Mix(H, (uint64_t(Rect) << 32) | Points);
-    for (const auto& Stage : Info) {
-        Mix(H, (uint64_t(Stage.UniformMode) << 16) | Stage.RegisterCount);
-        Mix(H, (uint64_t(Stage.StreamoutMask) << 32) | Stage.Vk.PixelOutputs);
-        for (const auto& Entry : Stage.Remapped) {
-            const uint32_t Words[] = {Entry.IsRegister, Entry.Bank, Entry.Index, Entry.MappedIndex};
-            Mix(H, Utils::HashBytes(Words, sizeof(Words)));
-        }
-        Mix(H, Utils::HashBytes(Stage.AttributeLocations.data(), sizeof(Stage.AttributeLocations)));
-        Mix(H, Utils::HashBytes(Stage.BufferBindings.data(), sizeof(Stage.BufferBindings)));
-        Mix(H, Utils::HashBytes(Stage.TextureCompare.data(), Stage.TextureCompare.size()));
-    }
+    const uint64_t H = ComputeProgramSourceHash(VsGlsl, PsGlsl, Info, Rect, Points, HasSpirv ? SpirvKeys : nullptr);
 
     // Keep the miss path under lock so entries are fully built before reuse.
     Program* LinkedPtr = nullptr;
@@ -92,16 +73,16 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
         auto& Linked = LinkerDetail::ProgramsBySource()[H];
         if (Linked != nullptr) {
             OutReused = true;
-            LinkedPtr = Linked.get();
+            LinkedPtr = Linked;
         } else {
-            Linked = std::make_unique<Program>();
-            auto& P = *Linked;
+            auto Owned = std::make_unique<Program>();
+            auto& P = *Owned;
             P.Id = LinkerDetail::NextProgramId()++;
             P.Info = Info;
             if (HasGlsl) {
                 P.VsSource = VsGlsl;
                 P.PsSource = PsGlsl;
-                if (Rect) P.GsSource = BuildRectGeometryShader(VsGlsl, Rect == 2u);
+                if (Rect) P.GsSource = Renderer::Gx2::BuildRectGeometryShader(VsGlsl, Rect == 2u);
             } else {
                 P.VsKey = SpirvKeys->Vs;
                 P.PsKey = SpirvKeys->Ps;
@@ -109,36 +90,16 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
             }
             P.Rect = Rect;
             P.Points = (Points != 0u);
+            if (!Background) LinkerDetail::MarkDemandCompile(P.DemandState);
             ++Counters().UniformLookups;
             P.Compiled = LinkerDetail::GetQueue().Post(
                 [Prog = &P, Background] {
-                    auto LoadStage = [](VkShaderStageFlagBits Stage, const std::string& Source,
-                                        const ::SplatPortEngine::Renderer::Vulkan::ShaderModuleKey& Key) {
-                        return !Source.empty()
-                                   ? ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModule(Stage, Source)
-                                   : ::SplatPortEngine::Renderer::Vulkan::GetOrCreateShaderModuleByKey(Key);
-                    };
-                    std::future<VkShaderModule> Pixel;
-                    if (!Background) {
-                        Pixel = std::async(std::launch::async, [Prog, LoadStage] {
-                            return LoadStage(VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource, Prog->PsKey);
-                        });
-                    }
-                    Prog->Vs = LoadStage(VK_SHADER_STAGE_VERTEX_BIT, Prog->VsSource, Prog->VsKey);
-                    if (Prog->Rect) Prog->Gs = LoadStage(VK_SHADER_STAGE_GEOMETRY_BIT, Prog->GsSource, Prog->GsKey);
-                    Prog->Ps = Pixel.valid() ? Pixel.get()
-                                             : LoadStage(VK_SHADER_STAGE_FRAGMENT_BIT, Prog->PsSource, Prog->PsKey);
-                    Prog->Valid =
-                        Prog->Vs && Prog->Ps && (!Prog->Rect || Prog->Gs) && LinkerDetail::CreateProgramLayouts(*Prog);
-                    if (!Prog->Valid && !Prog->VsSource.empty()) {
-                        Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg",
-                                        "LinkInvalid id=%u vs=%d ps=%d rect=%u gs=%d", Prog->Id,
-                                        Prog->Vs != VK_NULL_HANDLE, Prog->Ps != VK_NULL_HANDLE, Prog->Rect,
-                                        Prog->Gs != VK_NULL_HANDLE);
-                    }
-                    return Prog->Valid;
+                    LinkerDetail::DemandCompileGuard Guard{&Prog->DemandState};
+                    return CompileProgramStages(*Prog, !Background);
                 },
                 Background);
+            LinkerDetail::OwnedPrograms().push_back(std::move(Owned));
+            Linked = &P;
             LinkedPtr = &P;
         }
     }
@@ -149,10 +110,10 @@ Program* LinkProgram(const char* VsGlsl, const char* PsGlsl, const std::array<R7
     return LinkedPtr;
 }
 
-static ShaderProgramInfo ActiveShaderProgram(RenderState& S, uint8_t* Mem, bool Pixel) {
+static Renderer::Gx2::ShaderProgramInfo ActiveShaderProgram(RenderState& S, uint8_t* Mem, bool Pixel) {
     if (Pixel ? S.PsFromRegs : S.VsFromRegs) {
         const uint32_t Start = Pixel ? 0xA210u : 0xA216u;
-        ShaderProgramInfo P{};
+        Renderer::Gx2::ShaderProgramInfo P{};
         P.Address = S.Regs[Start] << 8;
         P.Size = S.Regs[Start + 1u] << 3;
         if (!P.Address || !P.Size || !MemoryAccessible(Mem, P.Address, P.Size)) return {};
@@ -161,16 +122,18 @@ static ShaderProgramInfo ActiveShaderProgram(RenderState& S, uint8_t* Mem, bool 
     const uint32_t Descriptor = Pixel ? S.CurPs : S.CurVs;
     if (!Descriptor) return {};
     auto& Cached = Pixel ? S.CurPsInfo : S.CurVsInfo;
-    if (!Cached) Cached = ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, Descriptor, Pixel);
+    if (!Cached)
+        Cached = Renderer::Gx2::ReadShaderProgramInfo({Mem, Common::MemoryLayout::ArenaEnd}, Descriptor, Pixel);
     return Cached;
 }
 
 Program* ResolveActiveProgram(uint8_t* Mem) {
-    PerfScope Scope(PerfSlot::Shader);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Shader);
     auto& S = State();
     const uint32_t Prim = S.Regs[0x2256u] & 31u;
-    const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
-    if (Program* Quick = TryQuickProgramHit(S, Mem, Prim, Epoch)) return EnsureProgramCompiled(Quick);
+    const uint64_t Epoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
+    const bool AllowAsync = CanAsyncSkipDraw(S);
+    if (Program* Quick = TryQuickProgramHit(S, Mem, Prim, Epoch)) return EnsureProgramCompiled(Quick, AllowAsync);
     WarmStart();
     const auto Vs = ActiveShaderProgram(S, Mem, false);
     const auto Ps = ActiveShaderProgram(S, Mem, true);
@@ -182,54 +145,83 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
     }
 
     const auto* Fs = S.FindFetchInfo(S.ActiveFetch);
-    const std::span<const R700FetchAttribute> Attrs =
-        Fs ? std::span<const R700FetchAttribute>(Fs->Attributes) : std::span<const R700FetchAttribute>{};
+    const std::span<const Renderer::Gx2::R700FetchAttribute> Attrs =
+        Fs ? std::span<const Renderer::Gx2::R700FetchAttribute>(Fs->Attributes)
+           : std::span<const Renderer::Gx2::R700FetchAttribute>{};
     const uint64_t FetchRev = Fs ? Fs->Revision : 0u;
     const uint32_t Rect = (Prim == 0x11u) ? 1u : ((Prim == 0x13u || Prim == 0x14u) ? 2u : 0u);
     const uint32_t Points = (Prim == 0x01u) ? 1u : 0u;
 
-    auto Finish = [&](Program* P, const char* Tag) -> Program* {
-        Program* Out = EnsureProgramCompiled(P);
-        if (Out)
-            StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Out);
-        else
+    auto TryUseExisting = [&](Program* P, const char* Tag, bool& OutShouldFallback) -> Program* {
+        OutShouldFallback = false;
+        if (!P) return nullptr;
+        if (Program* Out = EnsureProgramCompiled(P, AllowAsync)) return Out;
+        if (!P->Compiled.Ready()) {
+            ::SplatPortEngine::Renderer::Vulkan::RecordAsyncSkippedDraw();
+            return nullptr;
+        }
+        if (!P->VsSource.empty() || P->AsyncAttempted) {
             ::SplatPortEngine::Renderer::Vulkan::DebugDiag::NoteProgramFail(Tag, Vs.Address, Ps.Address, P->Id,
                                                                             P->Valid ? 1u : 0u);
-        return Out;
+            if (AllowAsync) ::SplatPortEngine::Renderer::Vulkan::RecordAsyncSkippedDraw();
+            return nullptr;
+        }
+        OutShouldFallback = true;
+        return nullptr;
     };
 
+    bool ShouldFallback = false;
     uint64_t MemoKey = 0u;
     if (Program* FastHit =
             TryResolveProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, MemoKey)) {
-        if (Program* Out = EnsureProgramCompiled(FastHit)) {
+        if (Program* Out = TryUseExisting(FastHit, "ensure_fast", ShouldFallback)) {
             StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Out);
             return Out;
         }
-        if (!FastHit->VsSource.empty()) return Finish(FastHit, "ensure_fast");
+        if (!ShouldFallback) return nullptr;
     }
 
-    const auto Keys = ComputeShaderKeys({Mem + Vs.Address, Vs.Size}, {Mem + Ps.Address, Ps.Size}, S.Regs, Attrs,
-                                        S.CurVsAttribs, Rect, Points);
+    const auto Keys = Renderer::Gx2::ComputeShaderKeys({Mem + Vs.Address, Vs.Size}, {Mem + Ps.Address, Ps.Size}, S.Regs,
+                                                       Attrs, S.CurVsAttribs, Rect, Points);
     if (Program* Hit = LookupProgramMru(Keys.ExactKey)) {
-        if (Program* Out = EnsureProgramCompiled(Hit)) {
+        if (Program* Out = TryUseExisting(Hit, "ensure_exact", ShouldFallback)) {
             RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Out);
             StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Out);
             return Out;
         }
-        if (!Hit->VsSource.empty()) return Finish(Hit, "ensure_exact");
+        if (!ShouldFallback) return nullptr;
     }
     if (Program* CachedCanon = FindCachedProgram(Keys.CanonKey)) {
-        if (Program* Hit = EnsureProgramCompiled(CachedCanon)) {
-            StoreCachedProgram(Keys.ExactKey, Hit);
-            RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Hit);
-            StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Hit);
-            return Hit;
+        if (Program* Out = TryUseExisting(CachedCanon, "ensure_canon", ShouldFallback)) {
+            StoreCachedProgram(Keys.ExactKey, Out);
+            RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Out);
+            StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Out);
+            return Out;
         }
-        if (!CachedCanon->VsSource.empty()) return Finish(CachedCanon, "ensure_canon");
+        if (!ShouldFallback) return nullptr;
+    }
+    if (ShouldFallback) {
+        InvalidateProgramMru(Keys.ExactKey);
+        std::lock_guard Lock(LinkerDetail::LinkerMutex());
+        LinkerDetail::ProgCache().erase(Keys.ExactKey);
+        if (Keys.CanonKey) LinkerDetail::ProgCache().erase(Keys.CanonKey);
+    }
+
+    if (AllowAsync) {
+        bool Reused = false;
+        Program* Queued = EnqueueProgramAsync(S, Mem, Vs, Ps, Attrs, Rect, Points, Keys, Reused);
+        if (Queued && !Reused) WarmRecordProgram(Keys.ExactKey, Rect, Points);
+        if (Program* Out = EnsureProgramCompiled(Queued, true)) {
+            RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Out);
+            StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Out);
+            return Out;
+        }
+        ::SplatPortEngine::Renderer::Vulkan::RecordAsyncSkippedDraw();
+        return nullptr;
     }
 
     std::string VsGlsl, PsGlsl;
-    std::array<R700TranslationInfo, 2> Info{};
+    std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
     TranslationSpirvKeys SpirvKeys{};
     Program* Prog = nullptr;
     if (LoadTranslation(Keys.ExactKey, VsGlsl, PsGlsl, Info, &SpirvKeys) ||
@@ -273,11 +265,11 @@ Program* ResolveActiveProgram(uint8_t* Mem) {
     StoreCachedProgram(Keys.ExactKey, Prog);
     if (Keys.CanonKey) StoreCachedProgram(Keys.CanonKey, Prog);
     RecordProgramMemo(S, Mem, Vs.Address, Vs.Size, Ps.Address, Ps.Size, FetchRev, Rect, Points, Keys, Prog);
-    if (Program* Out = EnsureProgramCompiled(Prog)) {
+    if (Program* Out = EnsureProgramCompiled(Prog, false)) {
         StoreQuickProgramHit(S, Mem, Prim, Vs.Address, Vs.Size, Ps.Address, Ps.Size, Epoch, Out);
         return Out;
     }
-    return Prog;
+    return nullptr;
 }
 
 void EnsureProgramPixelGlsl(uint8_t* Mem, Program& Prog) {
@@ -298,9 +290,11 @@ void EnsureProgramPixelGlsl(uint8_t* Mem, Program& Prog) {
 
 void ShutdownLinkerAndQueues() {
     ResetProgramKeyMemo();
+    ShutdownProgramAsync();
     LinkerDetail::QueueSlot().reset();
     LinkerDetail::ProgCache().clear();
     LinkerDetail::ProgramsBySource().clear();
+    LinkerDetail::OwnedPrograms().clear();
     LinkerDetail::ProgramLayoutCache().clear();
 }
 

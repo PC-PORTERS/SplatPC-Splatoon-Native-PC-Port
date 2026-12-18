@@ -51,6 +51,7 @@ struct Values {
     bool FpsOverlay{false};
     bool SimpleOverlay{false};
     float ImGuiScale{1.0f};
+    bool AsyncShaderCompile{true};
     bool ConfirmQuit{true};
     int AnisotropicFiltering{0};
     bool Gyro{true};

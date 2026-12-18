@@ -1,5 +1,6 @@
 #include "Gx2/RenderApi.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
+#include "Backends/Vulkan/Gx2/VkProgramAsync.hpp"
 #include "Backends/Vulkan/Gx2/VkProgramLinkerDetail.hpp"
 #include "Backends/Vulkan/Gx2/VkShaderWarmupTypes.hpp"
 #include "Utils.hpp"
@@ -231,14 +232,14 @@ static void LinkProgramList(std::vector<WarmDetail::WarmProgRec> Programs, std::
             for (size_t I; (I = Next.fetch_add(1, std::memory_order_relaxed)) < Programs.size();) {
                 const auto& P = Programs[I];
                 std::string Vs, Ps;
-                std::array<R700TranslationInfo, 2> Info{};
+                std::array<Renderer::Gx2::R700TranslationInfo, 2> Info{};
                 TranslationSpirvKeys SpirvKeys{};
                 if (LoadTranslation(P.Key, Vs, Ps, Info, &SpirvKeys) && !FindCachedProgram(P.Key)) {
                     bool Reused = false;
                     if (Program* Prog = LinkProgram(Vs.c_str(), Ps.c_str(), Info, P.Rect, P.Points, false, Reused, true,
                                                     &SpirvKeys)) {
                         if (!Prog->WarmKey) Prog->WarmKey = P.Key;
-                        StoreCachedProgram(P.Key, Prog);
+                        (void)StoreCachedProgramIfAbsent(P.Key, Prog);
                     }
                 }
                 if (Done) Done->fetch_add(1, std::memory_order_relaxed);

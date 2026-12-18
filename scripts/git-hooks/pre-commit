@@ -29,8 +29,7 @@ fi
 FORMATTED_COUNT=0
 for FILE in $STAGED_FILES; do
     # Ignore third-party and build/generated directories
-    if [[ "$FILE" =~ ^recompiler/port/third_party/ ]] || \
-       [[ "$FILE" =~ ^recompiler/third_party/ ]] || \
+    if [[ "$FILE" =~ ^SplatPortEngine/External/ ]] || \
        [[ "$FILE" =~ ^build/ ]] || \
        [[ "$FILE" =~ ^Game/ ]]; then
         continue

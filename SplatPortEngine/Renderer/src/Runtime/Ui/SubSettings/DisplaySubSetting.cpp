@@ -74,6 +74,15 @@ static bool DrawFrameRateSection(DisplayConfig& Cfg) {
         Cfg.Fps180.store(Fps180, std::memory_order_relaxed);
         Dirty = true;
     }
+    bool AsyncCompile = Cfg.AsyncShaderCompile.load(std::memory_order_relaxed);
+    if (ImGui::Checkbox("Async shader & pipeline compile", &AsyncCompile)) {
+        Cfg.AsyncShaderCompile.store(AsyncCompile, std::memory_order_relaxed);
+        Dirty = true;
+    }
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Loads and compiles shaders/pipelines on background threads, skipping draws until ready "
+                          "to eliminate stutters.");
+    }
     return Dirty;
 }
 

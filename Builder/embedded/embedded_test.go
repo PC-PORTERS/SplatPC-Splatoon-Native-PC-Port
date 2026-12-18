@@ -33,7 +33,6 @@ func TestExtractEmbeddedAssets(t *testing.T) {
 	assert.True(t, IsRepoRoot(tmpDir), "Extracted directory must be recognized as valid repo root")
 	assert.FileExists(t, filepath.Join(tmpDir, "Manifest", "Gambit_v16.manifest"))
 	assert.FileExists(t, filepath.Join(tmpDir, "SplatPortEngine", "CMakeLists.txt"))
-	assert.FileExists(t, filepath.Join(tmpDir, "scripts", "hd_textures.py"))
 	assert.FileExists(t, filepath.Join(tmpDir, ".assets_hash"))
 
 	// Second extraction should succeed without re-writing everything

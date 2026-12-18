@@ -33,7 +33,12 @@ struct OverlayState {
 
     uint64_t ShaderCompiles{0};
     uint64_t ShaderHits{0};
+    uint64_t PendingCompiles{0};
+    uint64_t SkippedDraws{0};
+    uint64_t SkippedDrawsPerFrame{0};
     double ShaderLastChange{-1.0e9};
+    std::chrono::steady_clock::time_point LastCompileActiveTime{};
+    bool HasCompileActivity{false};
     bool ShaderCompiling{false};
 
     std::mutex EventMutex;
@@ -103,6 +108,8 @@ void DestroyModTexture(uint64_t TexId);
 void ClearModTextures();
 
 void UpdateShaderActivity(OverlayState& S);
+bool ShouldShowCompileToast(const OverlayState& S);
+void BuildCompileToastOverlay(const OverlayState& S, bool PerfOverlayVisible);
 void RecordFrameInterval(OverlayState& S);
 void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t Height);
 void BuildSimpleFpsOverlay(OverlayState& S);

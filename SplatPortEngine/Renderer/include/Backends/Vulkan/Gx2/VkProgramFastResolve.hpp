@@ -148,13 +148,13 @@ inline Program* TryFastResolveLookup(FastResolveKey& Fast, const RenderState& S,
         if (!Fast.TexReadsValid) return nullptr;
         for (uint32_t M = Fast.PsTexMask; M != 0u; M &= M - 1u) {
             const unsigned Slot = static_cast<unsigned>(std::countr_zero(M));
-            const unsigned Base = TranslatorTextureBases[0] + Slot * 7u;
+            const unsigned Base = Renderer::Gx2::TranslatorTextureBases[0] + Slot * 7u;
             const uint8_t Bits = uint8_t((S.Regs[Base] & 7u) | (((S.Regs[Base + 4u] >> 8) & 3u) << 3));
             if (Bits != Fast.MaskedTexBits[Slot]) return nullptr;
         }
         for (uint32_t M = Fast.VsTexMask; M != 0u; M &= M - 1u) {
             const unsigned Slot = static_cast<unsigned>(std::countr_zero(M));
-            const unsigned Base = TranslatorTextureBases[1] + Slot * 7u;
+            const unsigned Base = Renderer::Gx2::TranslatorTextureBases[1] + Slot * 7u;
             const uint8_t Bits = uint8_t((S.Regs[Base] & 7u) | (((S.Regs[Base + 4u] >> 8) & 3u) << 3));
             if (Bits != Fast.MaskedTexBits[18u + Slot]) return nullptr;
         }

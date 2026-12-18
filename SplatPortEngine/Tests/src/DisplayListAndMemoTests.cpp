@@ -212,7 +212,7 @@ TEST_CASE("Vulkan vertex cache preserves touched slices and invalidates fast mem
     REQUIRE(Vk::FinishCommands());
 
     std::vector<uint8_t> Guest(0x80000u, 0x3Cu);
-    const uint64_t BaseEpoch = FrameEpoch.load(std::memory_order_relaxed);
+    const uint64_t BaseEpoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
     const auto KeepSlice = CachedVertexBufferSlice(Guest.data(), 0x100u, 64u, Renderer::Gx2::WriteUntracked, 16u);
     for (uint32_t I = 1u; I < 2060u; ++I) {
         const auto S = CachedVertexBufferSlice(Guest.data(), 0x100u + I * 64u, 64u, Renderer::Gx2::WriteUntracked, 16u);
@@ -222,7 +222,7 @@ TEST_CASE("Vulkan vertex cache preserves touched slices and invalidates fast mem
     TouchVertexBufferSlice(Guest.data(), 0x100u, 64u, LaterEpoch, Vk::GetRecordingSerial());
 
     const uint64_t GenBefore = State().VertexInvalidationGen;
-    FrameEpoch.store(LaterEpoch, std::memory_order_relaxed);
+    Renderer::Gx2::FrameEpoch.store(LaterEpoch, std::memory_order_relaxed);
     const auto Trigger = CachedVertexBufferSlice(Guest.data(), 0x70000u, 64u, Renderer::Gx2::WriteUntracked, 16u);
     REQUIRE(Trigger.Buffer != VK_NULL_HANDLE);
     REQUIRE(State().VertexInvalidationGen > GenBefore);
@@ -234,7 +234,7 @@ TEST_CASE("Vulkan vertex cache preserves touched slices and invalidates fast mem
     ResetVertexBufferCache();
     REQUIRE(Vk::GetCommandBuffer() != VK_NULL_HANDLE);
     REQUIRE(Vk::FinishCommands());
-    FrameEpoch.store(BaseEpoch, std::memory_order_relaxed);
+    Renderer::Gx2::FrameEpoch.store(BaseEpoch, std::memory_order_relaxed);
 }
 
 } // namespace SplatPortEngine::Tests

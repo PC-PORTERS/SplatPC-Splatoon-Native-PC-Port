@@ -54,15 +54,17 @@ bool CopyColorViewSlice(ColorTarget& Src, ::SplatPortEngine::Renderer::Vulkan::I
 }
 
 static bool TextureViewMatches(const ColorImageKey& Key, const uint8_t* Data, bool SizeFormatOnly = false) {
-    const uint32_t Fmt = ReadDescriptorWord(Data, SurfaceOffset::Format);
-    return Key[0] == ReadDescriptorWord(Data, SurfaceOffset::Image) && (SizeFormatOnly || Key[1] == Fmt) &&
-           Key[2] == ReadDescriptorWord(Data, SurfaceOffset::Width) &&
-           Key[3] == ReadDescriptorWord(Data, SurfaceOffset::Height) &&
-           Key[4] == ReadDescriptorWord(Data, SurfaceOffset::Pitch) &&
-           Key[5] == ReadDescriptorWord(Data, TextureOffset::ViewMip) &&
-           Key[6] == ReadDescriptorWord(Data, TextureOffset::ViewFirstSlice) &&
-           std::max(1u, Key[7]) == std::max(1u, ReadDescriptorWord(Data, TextureOffset::ViewNumSlices)) &&
-           Key[8] == ReadDescriptorWord(Data, SurfaceOffset::Aa);
+    const uint32_t Fmt = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Format);
+    return Key[0] == ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Image) &&
+           (SizeFormatOnly || Key[1] == Fmt) &&
+           Key[2] == ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Width) &&
+           Key[3] == ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Height) &&
+           Key[4] == ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Pitch) &&
+           Key[5] == ReadDescriptorWord(Data, Renderer::Gx2::TextureOffset::ViewMip) &&
+           Key[6] == ReadDescriptorWord(Data, Renderer::Gx2::TextureOffset::ViewFirstSlice) &&
+           std::max(1u, Key[7]) ==
+               std::max(1u, ReadDescriptorWord(Data, Renderer::Gx2::TextureOffset::ViewNumSlices)) &&
+           Key[8] == ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Aa);
 }
 
 bool TryBindDepthArrayAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* Data, uint32_t ImgPtr,
@@ -78,8 +80,8 @@ bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t
     Entry.DirectColorTarget = nullptr;
     Entry.DirectDepthTarget = nullptr;
     Entry.DirectAliasTex = nullptr;
-    const uint32_t ImgPtr = ReadDescriptorWord(Data, SurfaceOffset::Image);
-    const uint32_t FirstSlice = ReadDescriptorWord(Data, TextureOffset::ViewFirstSlice);
+    const uint32_t ImgPtr = ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Image);
+    const uint32_t FirstSlice = ReadDescriptorWord(Data, Renderer::Gx2::TextureOffset::ViewFirstSlice);
     const uint64_t EffDepthRev = S.EffectiveDepthRevision();
     const DepthAddrBucket* DBucket =
         (Entry.DepthRevision == EffDepthRev && Entry.NoDepthAlias) ? nullptr : S.FindDepthBucket(ImgPtr);

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <memory>
 #include <set>
 
 namespace SplatPortEngine::Tools::CachePrepare {
@@ -122,7 +123,8 @@ void ExtractFresShaders(std::span<const uint8_t> Data, AotCollector& Collector) 
                     if (VsBcOff == 0u || PsBcOff == 0u || VsBcOff + VsSz > Data.size() || PsBcOff + PsSz > Data.size())
                         continue;
 
-                    std::array<uint32_t, 0x10000> Regs{};
+                    auto RegsPtr = std::make_unique<std::array<uint32_t, 0x10000>>();
+                    auto& Regs = *RegsPtr;
                     std::fill(Regs.begin() + 0xA0E0u, Regs.begin() + 0xA100u, 0xFFu);
                     Regs[0xA206u] = 0x43Fu;
                     InitDefaultTextureRegisters(Regs);
@@ -198,7 +200,8 @@ void ExtractFresShaders(std::span<const uint8_t> Data, AotCollector& Collector) 
                     if (!UserArrayPsUnits.empty() && !Layouts.empty()) {
                         const auto& Attrs = (PrimaryLayout ? *PrimaryLayout : Layouts.front()).Attrs;
                         PretranslatedVs CachedVs{};
-                        auto UserRegs = Regs;
+                        auto UserRegsPtr = std::make_unique<std::array<uint32_t, 0x10000>>(Regs);
+                        auto& UserRegs = *UserRegsPtr;
                         for (uint8_t Pu : UserArrayPsUnits) SetSamplerRegisters(UserRegs, 0xE000u, Pu, 1u);
                         UserRegs[0xA104u] = 0u;
                         Collector.SubmitProgram(VsBc, PsBc, UserRegs, Attrs, static_cast<uint32_t>(Attrs.size()), 0u,

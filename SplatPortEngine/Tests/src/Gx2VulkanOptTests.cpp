@@ -9,6 +9,7 @@
 #include "Gx2/Surface.hpp"
 #include "Gx2/SurfaceLayout.hpp"
 #include "Gx2/WriteWatch.hpp"
+#include "Ui/DisplaySettings.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -143,6 +144,11 @@ TEST_CASE("Vulkan kept-depth framebuffer merges passes across depth test toggles
     if (!Renderer::Vulkan::IsDeviceReady() && !Renderer::Vulkan::InitDevice(nullptr, true))
         SKIP("No Vulkan ICD available");
     InitRenderer();
+    const bool PrevAsync = Renderer::Ui::GetDisplayConfig().AsyncShaderCompile.exchange(false);
+    struct RestoreAsyncGuard {
+        bool Prev;
+        ~RestoreAsyncGuard() { Renderer::Ui::GetDisplayConfig().AsyncShaderCompile.store(Prev); }
+    } RestoreAsync{PrevAsync};
     Renderer::Gx2::WriteWatchEndBatch();
 
     std::vector<uint8_t> Mem(0x40000u, 0u);

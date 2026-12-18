@@ -1,7 +1,6 @@
 # Splatoon 1 🦑 PC Port
 
 [![contributions - welcome](https://img.shields.io/badge/contributions-welcome-blue)](/CODE_OF_CONDUCT.md "Go to contributions doc")  [![OS - Linux](https://img.shields.io/badge/OS-Linux-blue?logo=linux&logoColor=white)](https://www.linux.org/ "Go to Linux homepage") [![OS - Windows](https://img.shields.io/badge/OS-Windows-blue?logo=windows&logoColor=white)](https://www.microsoft.com/ "Go to Microsoft homepage") [![Licence - Mozilla Public License 2.0](https://img.shields.io/badge/Licence-Mozilla_Public_License_2.0-2ea44f)](https://) [![CodeFactor](https://www.codefactor.io/repository/github/pc-porters/splatpc-splatoon-native-pc-port/badge/main)](https://www.codefactor.io/repository/github/pc-porters/splatpc-splatoon-native-pc-port/overview/main) [![Youtube - Demo](https://img.shields.io/badge/Youtube-Demo-FF0000?logo=youtube)](https://www.youtube.com/watch?v=TY3kYmz3RQM) [![Discord](https://img.shields.io/badge/Join-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/a3HkVuuufx)
-## The original repo is https://github.com/ApfelTeeSaft/RebrewU , Our Splatoon 1 PC Port is simply a continuation of ApfelTeeSaft's RebrewU Project
 
 > IF YOU WANT TO HELP US DM `sussy_0897` IN DISCORD OR START A FORK (PREFERABLY DM ME ON DISCORD SINCE U MIGHT GET ADDED TO OUR TEAM), **Follow Code of conduct.md**
 > IF YOU POST ANYTHING RELATED TO OUR PORT ON TIKTOK TAG @nevesboy67 @77emul AND @splatoon1multiplayer
@@ -21,7 +20,6 @@ SplatPC is intentionally kept simple and faithful to the original Wii U game for
 - **Display & frame rate:** 30 / 60 / 120 / 180 FPS, optional 60 FPS Inkopolis Plaza, fullscreen/borderless, and VRR (G-Sync / FreeSync).
 - **Online multiplayer:** Built-in `SplatPcServer` backend (plus offline mode) and in-game friends menu (`F4`).
 - **Modding API & mod loader:** Standalone C/C++ plugin API (`SplatPortModSdk`) for external mods.
-- **Optional local HD textures:** Real-ESRGAN upscaling via **SplatPC Builder** into `Game/textures` (built locally from textures dumped while playing).
 - **Windows & Linux Builder:** Standalone graphical wizard (`SplatPC-Builder-Windows-x64.zip` / `SplatPC-Builder-x86_64.AppImage`) to compile the port locally from your own Wii U dump.
 
 ## Requirements
@@ -59,13 +57,6 @@ SplatPC is intentionally kept simple and faithful to the original Wii U game for
 > **Updating:** When a new release comes out, simply download the new builder from Releases and run it again. Your saves (`save/`) and shader cache are always preserved.
 
 > **RecompLauncher:** Started from [RecompLauncher](https://recomplauncher.com), the game, its saves, `settings.ini` and caches are kept in the launcher's data folder for it (`recompdata/Game` in the game's folder), on Windows and Linux.
-
----
-
-### Optional: HD textures
-
-Upscales textures captured during gameplay using Real-ESRGAN into `textures/`.
-- **SplatPC Builder** detects compatible NVIDIA GPUs and automatically activates HD texturing (CUDA acceleration). Play the game to capture textures into `texture-dump/`, then click **"Upscale Dumped Textures to HD (Real-ESRGAN)"** in the builder.
 
 ---
 
@@ -126,7 +117,7 @@ Do not share your game files or the generated `build` folder. This explanation i
 ```mermaid
 graph LR
 
-GAMEORIGINAL[Original game ROM] --> STATIC(Static Recompilation, fork of RebrewU in C++) --> TARGET[Final, native build]
+GAMEORIGINAL[Original game ROM] --> STATIC(Static Recompilation via SplatPortRecompiler in C++) --> TARGET[Final, native build]
 
 CustomRuntime[Native Cafe OS runtime.] --> STATIC
 
@@ -142,6 +133,8 @@ CemuShader --> ShaderCache
 
 ## Credits and licenses
 
-Built with RebrewU (static recompiler), a Latte shader decompiler adapted from [Cemu](https://github.com/cemu-project/Cemu) (MPL-2.0), SDL3, glslang, volk, Vulkan-Headers, zlib, curl, miniaudio and nlohmann/json. Automatic replacement fonts are Noto Sans JP/SC/KR/TC Medium by Adobe, distributed with Cemu under SIL OFL 1.1. License texts are in `LICENSES/` and next to their sources.
+Built with SplatPortEngine (`SplatPortRecompiler` static recompiler, `SplatPortRuntime` Cafe OS runtime, `SplatPortRenderer` Vulkan GX2 renderer), a Latte shader decompiler adapted from [Cemu](https://github.com/cemu-project/Cemu) (MPL-2.0), SDL3, glslang, volk, Vulkan-Headers, zlib, curl, miniaudio and nlohmann/json. Automatic replacement fonts are Noto Sans JP/SC/KR/TC Medium by Adobe, distributed with Cemu under SIL OFL 1.1. License texts are in `LICENSES/` and next to their sources.
+
+> Based on ApfelTeeSaft's RebrewU Project (https://github.com/ApfelTeeSaft/RebrewU), but with a complete rewrite of the engine (Take into account that this project is a hard fork, with a very different architecture)
 
 *Splatoon is a trademark of Nintendo. This project is not affiliated with or endorsed by Nintendo.*

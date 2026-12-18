@@ -24,17 +24,18 @@ std::array<uint8_t, 1024> FastInputVictim{};
 
 bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* OutAttrsBytes,
                       std::array<VkBuffer, 32>& OutBuffers, std::array<VkDeviceSize, 32>& OutOffsets) {
-    PerfScope Scope(PerfSlot::Vertex);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Vertex);
     OutCount = 0;
     const auto& S = State();
     auto* OutAttrs = static_cast<VertexAttrInput*>(OutAttrsBytes);
     const auto* Fs = S.FindFetchInfo(S.ActiveFetch);
     const uint64_t Rev = Fs ? Fs->Revision : 0;
-    const uint64_t Epoch = FrameEpoch.load(std::memory_order_relaxed);
+    const uint64_t Epoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
     const uint64_t Serial = ::SplatPortEngine::Renderer::Vulkan::GetRecordingSerial();
 
-    const std::span<const R700FetchAttribute> Attributes =
-        Fs ? std::span<const R700FetchAttribute>(Fs->Attributes) : std::span<const R700FetchAttribute>{};
+    const std::span<const Renderer::Gx2::R700FetchAttribute> Attributes =
+        Fs ? std::span<const Renderer::Gx2::R700FetchAttribute>(Fs->Attributes)
+           : std::span<const Renderer::Gx2::R700FetchAttribute>{};
     const auto& Mapping = Prog.Info[0].AttributeLocations;
 
     auto& Plan = Prog.VertexFetch;
@@ -61,7 +62,7 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
                 continue;
             }
             if (Imported[Attr.Semantic]) Plan.UsedSlots |= 1u << Attr.Buffer;
-            const auto Native = GetNativeAttribute(Attr.Format);
+            const auto Native = Renderer::Gx2::GetNativeAttribute(Attr.Format);
             Plan.Attributes.push_back(
                 {uint32_t(Mapping[Attr.Semantic]), Attr.Buffer, Attr.Offset, Attr.Divisor, Attr.Format,
                  Native.Components ? AttributeFormatToVk(Native.Type, Native.Components) : VK_FORMAT_UNDEFINED,
@@ -89,7 +90,7 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
     VertexDetail::FastInputVictim[Bucket] = Victim ^ 1u;
     auto& Fast = Set[Victim];
 
-    std::array<WriteRange, 32> Checks{};
+    std::array<Renderer::Gx2::WriteRange, 32> Checks{};
     std::array<unsigned, 32> CheckedSlots{};
     unsigned CheckCount = 0;
     for (uint32_t M = Plan.UsedSlots; M != 0u; M &= M - 1u) {
@@ -99,10 +100,10 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
         Checks[CheckCount] = {Ab.GuestAddr, Ab.Size};
         CheckedSlots[CheckCount++] = Slot;
     }
-    WriteGenerations(Mem, Checks.data(), CheckCount);
+    Renderer::Gx2::WriteGenerations(Mem, Checks.data(), CheckCount);
     bool AllUntracked = true;
     for (unsigned I = 0; I < CheckCount; ++I) {
-        if (Checks[I].Generation != WriteUntracked) {
+        if (Checks[I].Generation != Renderer::Gx2::WriteUntracked) {
             AllUntracked = false;
             break;
         }
@@ -122,8 +123,8 @@ bool BindVertexInputs(uint8_t* Mem, Program& Prog, uint32_t& OutCount, void* Out
         } else {
             if (HasPendingStreamouts() && OverlapsPendingStreamout(Checks[I].Address, Checks[I].Size)) {
                 FlushStreamouts(Mem);
-                Checks[I].Generation = WriteGeneration(Mem, Checks[I].Address, Checks[I].Size);
-                if (Checks[I].Generation != WriteUntracked) {
+                Checks[I].Generation = Renderer::Gx2::WriteGeneration(Mem, Checks[I].Address, Checks[I].Size);
+                if (Checks[I].Generation != Renderer::Gx2::WriteUntracked) {
                     AllUntracked = false;
                     AllStaticTrusted = false;
                 }

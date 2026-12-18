@@ -72,7 +72,7 @@ static void RememberBindings(VkPipelineLayout Layout, const VkWriteDescriptorSet
 }
 
 bool BindStageDescriptors(VkCommandBuffer Cb, Program& Prog, const StageDescriptors& D) {
-    PerfScope Scope(PerfSlot::Stage);
+    Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Stage);
     const VkWriteDescriptorSet* Writes = D.Writes.data();
     const uint32_t WriteCount = D.WriteCount;
     if (!WriteCount) {

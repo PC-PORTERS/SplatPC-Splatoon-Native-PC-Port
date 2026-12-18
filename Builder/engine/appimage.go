@@ -31,12 +31,6 @@ func CreateAppImage(gameFolder, repoRoot string, log func(string, ...interface{}
 		}
 	}
 
-	// Clean up any legacy Splatoon.AppDir in workspace if present
-	legacyAppDir := filepath.Join(filepath.Dir(gameFolder), "Splatoon.AppDir")
-	if _, statErr := os.Stat(legacyAppDir); statErr == nil {
-		_ = os.RemoveAll(legacyAppDir)
-	}
-
 	// Create a dedicated temporary directory in system tmp
 	tmpDir, err := os.MkdirTemp("", "splatpc_appimage_*")
 	if err != nil {
