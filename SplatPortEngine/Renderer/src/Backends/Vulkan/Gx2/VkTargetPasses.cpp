@@ -1,4 +1,5 @@
 #include "Gx2/RenderApi.hpp"
+#include <cmath>
 #include "Gx2/Detile.hpp"
 #include "Gx2/FrameInterp.hpp"
 #include "Gx2/Perf.hpp"
@@ -167,6 +168,46 @@ void ClearBoundTargets(bool Color, bool Depth, bool Stencil) {
                 S.DepthTargetPtr->Img, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
         }
     }
+}
+
+void RecordDrawTargetWrites(const std::array<VkPipelineColorBlendAttachmentState, 8>& Blend) {
+    auto& S = State();
+    const VkRect2D Area = GetRenderArea();
+    const auto Scale = FramebufferCoordinateScale();
+    const auto& G = S.Raster;
+    int32_t X0 = Area.offset.x, Y0 = Area.offset.y;
+    int32_t X1 = Area.offset.x + int32_t(Area.extent.width);
+    int32_t Y1 = Area.offset.y + int32_t(Area.extent.height);
+    if (G.ScissorTest) {
+        const VkRect2D Sc = Renderer::Gx2::ResolutionScissor(G.Scissor.data(), Area.extent, Scale);
+        X0 = std::max(X0, Sc.offset.x);
+        Y0 = std::max(Y0, Sc.offset.y);
+        X1 = std::min(X1, Sc.offset.x + int32_t(Sc.extent.width));
+        Y1 = std::min(Y1, Sc.offset.y + int32_t(Sc.extent.height));
+    }
+    const VkViewport Vp =
+        Renderer::Gx2::ResolutionViewport(G.Viewport.data(), G.ClipUpperLeft, G.DepthRange.data(), Scale);
+    const float VpTop = (Vp.height < 0.0f) ? (Vp.y + Vp.height) : Vp.y;
+    const float VpBot = (Vp.height < 0.0f) ? Vp.y : (Vp.y + Vp.height);
+    X0 = std::max(X0, int32_t(std::floor(Vp.x)) - 1);
+    Y0 = std::max(Y0, int32_t(std::floor(VpTop)) - 1);
+    X1 = std::min(X1, int32_t(std::ceil(Vp.x + Vp.width)) + 1);
+    Y1 = std::min(Y1, int32_t(std::ceil(VpBot)) + 1);
+    const VkRect2D DrawRect{{std::max(0, X0), std::max(0, Y0)},
+                            {uint32_t(std::max(0, X1 - std::max(0, X0))), uint32_t(std::max(0, Y1 - std::max(0, Y0)))}};
+
+    uint8_t ColorMask = 0u;
+    for (unsigned A = 0; A < 8u; ++A) {
+        if (ColorTarget* Cb = S.Framebuffer.Colors[A]; Cb && Blend[A].colorWriteMask) {
+            ColorMask |= static_cast<uint8_t>(1u << A);
+            const uint64_t Gen = ++Cb->Img.ContentGeneration;
+            Cb->DirtyWrites[Gen & (Cb->DirtyWrites.size() - 1u)] = {Gen, DrawRect};
+        }
+    }
+    const bool DepthWritten =
+        S.Framebuffer.Depth && ((S.Raster.DepthTest && S.Raster.DepthWrite) || S.Raster.StencilTest);
+    if (DepthWritten) ++S.Framebuffer.Depth->Img.ContentGeneration;
+    NoteActiveRenderPassWrite(ColorMask, DepthWritten);
 }
 } // namespace Internal
 

@@ -15,6 +15,9 @@
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
 bool CopyColorViewSlice(ColorTarget& Src, ::SplatPortEngine::Renderer::Vulkan::Image& Dst, const VkImageCopy& Region);
+void BuildColorAliasCopyRegion(const ColorTarget& Cb, const ::SplatPortEngine::Renderer::Vulkan::Image& Dst, uint32_t W,
+                               uint32_t H, uint32_t Mip, uint32_t DstSlice, bool HasPrevGen, uint64_t PrevGen,
+                               bool ForceFull, VkImageCopy& OutRegion, bool& OutSkipCopy);
 bool TryBindTargetTextureAlias(TextureEntry& Entry, uint32_t Slot, const uint8_t* Data, TexTarget Target, uint32_t W,
                                uint32_t H, uint32_t Layers, uint32_t MipLevels, uint32_t Fmt, uint32_t Word4);
 void UploadTextureStorageAndMips(TextureEntry& Entry, uint8_t* Mem, const uint8_t* Data, TexTarget Target, uint32_t Dim,
@@ -123,6 +126,8 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
         if (!Upload && Entry.HashValid && Written != Renderer::Gx2::WriteUntracked && Written <= Entry.Written) {
             Entry.Verify = false;
         } else {
+            const uint64_t GuestSeq = Renderer::Gx2::GuestWriteSequence();
+            const uint64_t GuestGen = Internal::TextureRegionGuestWriteGen(ImgPtr, ImgSz, MipPtr, MipSz);
             uint64_t Hash = 0;
             const bool Valid = Internal::TextureContentHash(Mem, Data, Hash);
             Upload = Upload || !Entry.HashValid || !Valid || Hash != Entry.ContentHash;
@@ -130,6 +135,10 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
             Entry.HashValid = Valid;
             Entry.Verify = !Valid;
             Entry.Written = (Written == Renderer::Gx2::WriteUntracked) ? 0 : Written;
+            Entry.GuestWriteTracked =
+                Valid && Written == Renderer::Gx2::WriteUntracked && Renderer::Gx2::GuestWriteTrackingEnabled();
+            Entry.GuestWriteSeq = Entry.GuestWriteTracked ? GuestSeq : 0u;
+            Entry.GuestWriteGen = Entry.GuestWriteTracked ? GuestGen : 0u;
         }
         if (!Entry.Verify) {
             Entry.MipAddr = MipPtr;
@@ -172,7 +181,8 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
                 Entry.AliasSliceColors.clear();
                 Entry.CopiedDestination = Entry.Img.ContentGeneration;
             }
-            bool Copied = false;
+            static thread_local std::vector<uint32_t> DirtySubresources;
+            DirtySubresources.clear();
             for (const auto* Pair : CBucket->Entries) {
                 const auto& Key = Pair->first;
                 const uint32_t LayerLim = (Dim == 2u) ? std::max(1u, Layers >> Key[5]) : Layers;
@@ -185,30 +195,35 @@ void UploadTexture(uint32_t TexAddr, uint32_t Slot, uint8_t* Mem, const uint8_t*
                 auto& Cb = const_cast<ColorTarget&>(Pair->second);
                 Internal::FlushPendingColorClear(Cb);
                 Internal::WatchAliasColorTarget(Entry, Cb);
+                const uint32_t DstSlice = Key[6] - FirstSlice;
                 if (Entry.Img.Desc.Type != VK_IMAGE_TYPE_3D && Key[5] == 0u) {
-                    const uint32_t SliceIdx = Key[6] - FirstSlice;
-                    if (SliceIdx >= Entry.AliasSliceColors.size())
-                        Entry.AliasSliceColors.resize(SliceIdx + 1u, nullptr);
-                    Entry.AliasSliceColors[SliceIdx] = &Cb;
+                    if (DstSlice >= Entry.AliasSliceColors.size())
+                        Entry.AliasSliceColors.resize(DstSlice + 1u, nullptr);
+                    Entry.AliasSliceColors[DstSlice] = &Cb;
                 }
-                // Once an earlier view mutates the destination, later overlapping views must re-restore their bytes.
+                const uint32_t SubKey = (Key[5] << 16u) | (DstSlice & 0xFFFFu);
+                const bool OverlapSub =
+                    std::find(DirtySubresources.begin(), DirtySubresources.end(), SubKey) != DirtySubresources.end();
                 const auto PrevIt = Entry.CopiedSources.find(Cb.Id);
-                if (!Copied && PrevIt != Entry.CopiedSources.end() && PrevIt->second == Cb.Img.ContentGeneration)
+                const bool HasPrev = (PrevIt != Entry.CopiedSources.end());
+                if (!OverlapSub && HasPrev && PrevIt->second == Cb.Img.ContentGeneration) continue;
+                DirtySubresources.push_back(SubKey);
+
+                VkImageCopy Region{};
+                bool SkipCopy = false;
+                Internal::BuildColorAliasCopyRegion(Cb, Entry.Img, W, H, Key[5], DstSlice, HasPrev,
+                                                    HasPrev ? PrevIt->second : 0u, OverlapSub, Region, SkipCopy);
+                if (SkipCopy) {
+                    Entry.CopiedSources[Cb.Id] = Cb.Img.ContentGeneration;
+                    Internal::WatchAliasColorTarget(Entry, Cb);
                     continue;
+                }
                 Internal::EndRendering();
-                const bool Is3d = (Entry.Img.Desc.Type == VK_IMAGE_TYPE_3D);
-                const VkImageCopy Region{
-                    {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                    {0, 0, 0},
-                    {VK_IMAGE_ASPECT_COLOR_BIT, Key[5], Is3d ? 0u : (Key[6] - FirstSlice), 1},
-                    {0, 0, Is3d ? int32_t(Key[6] - FirstSlice) : 0},
-                    {std::min(Cb.Width, std::max(1u, W >> Key[5])), std::min(Cb.Height, std::max(1u, H >> Key[5])), 1}};
                 if (Internal::CopyColorViewSlice(Cb, Entry.Img, Region)) {
                     ::SplatPortEngine::Renderer::Vulkan::NoteImageTransferWrite(Entry.Img);
                     Entry.CopiedDestination = Entry.Img.ContentGeneration;
                     Entry.CopiedSources[Cb.Id] = Cb.Img.ContentGeneration;
                     Internal::WatchAliasColorTarget(Entry, Cb);
-                    Copied = true;
                 }
             }
         }

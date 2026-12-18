@@ -105,6 +105,7 @@ void WriteIni(const Values& V) {
         << "fps_overlay=" << V.FpsOverlay << "\n"
         << "simple_overlay=" << V.SimpleOverlay << "\n"
         << "imgui_scale=" << V.ImGuiScale << "\n"
+        << "async_shader_compile=" << V.AsyncShaderCompile << "\n"
         << "confirm_quit=" << V.ConfirmQuit << "\n"
         << "anisotropic_filtering=" << V.AnisotropicFiltering << "\n"
         << "gyro=" << V.Gyro << "\n"
@@ -161,6 +162,10 @@ static bool ApplyDisplayIniKey(Values& V, const std::string& Key, const std::str
     }
     if (Key == "anisotropic_filtering") {
         V.AnisotropicFiltering = Num;
+        return true;
+    }
+    if (Key == "async_shader_compile") {
+        V.AsyncShaderCompile = Num != 0;
         return true;
     }
     return false;
@@ -234,6 +239,9 @@ static void ApplyGraphicsEnvOverrides(Values& V) {
     }
     if (const std::string AfEnv = Utils::GetEnv("SPLATPORT_ANISOTROPIC_FILTERING"); !AfEnv.empty()) {
         V.AnisotropicFiltering = std::atoi(AfEnv.c_str());
+    }
+    if (const std::string AsyncEnv = Utils::GetEnv("SPLATPORT_ASYNC_SHADER_COMPILE"); !AsyncEnv.empty()) {
+        V.AsyncShaderCompile = AsyncEnv[0] != '0';
     }
 }
 

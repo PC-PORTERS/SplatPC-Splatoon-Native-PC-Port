@@ -7,6 +7,7 @@
 #include "Backends/Vulkan/VkShader.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -35,6 +36,8 @@ struct Program {
     std::vector<VkDescriptorSetLayoutBinding> Bindings;
     bool Push{false};
     bool Valid{false};
+    bool AsyncAttempted{false};
+    std::atomic<uint8_t> DemandState{0};
     std::vector<uint8_t> DynamicUniformBindings;
     std::array<int8_t, 64> DynamicOffsetIndex{};
     std::array<uint32_t, 2> LiveBanks{};
@@ -42,6 +45,7 @@ struct Program {
     std::array<uint32_t, 2> TexScaleMask{};
     std::vector<uint8_t> AttributeSemantics;
     ::SplatPortEngine::Renderer::Vulkan::ResolvedCompileJob<bool> Compiled;
+    ::SplatPortEngine::Renderer::Vulkan::ResolvedCompileJob<bool> PsGlslJob;
 
     std::array<std::string, 2> UfBlockScratch;
     std::array<std::array<CachedUfSlot, 4>, 2> UfBlockSlots;

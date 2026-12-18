@@ -6,6 +6,7 @@
 #include "Gx2/Surface.hpp"
 #include "Gx2/SurfaceLayout.hpp"
 #include "Gx2/WriteWatch.hpp"
+#include "Ui/DisplaySettings.hpp"
 #include "Utils/Binary.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -124,6 +125,11 @@ TEST_CASE("Vulkan GX2 clears and draws real shaders with VBO and UBO readback", 
         SKIP("No Vulkan ICD available");
     }
     InitRenderer();
+    const bool PrevAsync = Renderer::Ui::GetDisplayConfig().AsyncShaderCompile.exchange(false);
+    struct RestoreAsyncGuard {
+        bool Prev;
+        ~RestoreAsyncGuard() { Renderer::Ui::GetDisplayConfig().AsyncShaderCompile.store(Prev); }
+    } RestoreAsync{PrevAsync};
     Renderer::Gx2::WriteWatchEndBatch();
 
     constexpr uint32_t Size = 16u;

@@ -28,4 +28,16 @@ uint64_t GetShaderCompileCount() {
     return 0;
 }
 
+void AdjustPendingShaderCompileCount(int64_t) {}
+
+uint64_t GetPendingShaderCompileCount() {
+    return 0;
+}
+
+void RecordAsyncSkippedDraw() {}
+
+uint64_t GetAsyncSkippedDrawCount() {
+    return 0;
+}
+
 } // namespace SplatPortEngine::Renderer::Vulkan

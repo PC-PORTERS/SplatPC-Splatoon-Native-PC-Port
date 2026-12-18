@@ -1,4 +1,5 @@
 #include "Gx2/RenderApi.hpp"
+#include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Backends/Vulkan/Gx2/VkStageDescriptorCache.hpp"
 #include "Backends/Vulkan/VkDebugDiag.hpp"
@@ -59,8 +60,10 @@ void BuildStageTextures(uint8_t* Mem, RenderState& S, Program& Prog, unsigned St
         const uint32_t SIdx = (Stage == 0 ? 18u : 0u) + T;
         if (S.SamplerCompare[SIdx] != Info.TextureCompare[T]) SetSamplerComparison(Unit, Info.TextureCompare[T]);
         const auto* Ent = S.TextureEntries[Unit];
-        if (!Ent || Ent->Verify || !Ent->NoColorAlias || !Ent->NoDepthAlias || Ent->ColorRevision != EffColorRev ||
-            Ent->DepthRevision != EffDepthRev) {
+        const bool GuestDirty =
+            Ent && Ent->GuestWriteTracked && (Ent->GuestWriteSeq != Renderer::Gx2::GuestWriteSequence());
+        if (!Ent || Ent->Verify || Ent->InvalidateGen != S.TexInvalidationGen || GuestDirty || !Ent->NoColorAlias ||
+            !Ent->NoDepthAlias || Ent->ColorRevision != EffColorRev || Ent->DepthRevision != EffDepthRev) {
             RefreshBoundRenderTexture(Unit, Mem);
             Ent = S.TextureEntries[Unit];
         }

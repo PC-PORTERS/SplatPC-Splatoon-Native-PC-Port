@@ -58,9 +58,10 @@ static bool ConsumeGameSettingsSave(void*) {
     const bool Perf = Renderer::Ui::IsPerfOverlayVisible();
     const bool Simple = Renderer::Ui::IsSimpleOverlayVisible();
     const float ImGuiScale = std::clamp(Cfg.ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
+    const bool AsyncCompile = Cfg.AsyncShaderCompile.load(std::memory_order_relaxed);
     if (Cur.Fullscreen == Full && Cur.Borderless == Bord && Cur.Gsync == Gsync && Cur.FrameRate == Rate &&
         Cur.AnisotropicFiltering == Af && Cur.FpsOverlay == Perf && Cur.SimpleOverlay == Simple &&
-        std::abs(Cur.ImGuiScale - ImGuiScale) <= 0.001f) {
+        Cur.AsyncShaderCompile == AsyncCompile && std::abs(Cur.ImGuiScale - ImGuiScale) <= 0.001f) {
         return false;
     }
     Cur.Fullscreen = Full;
@@ -71,6 +72,7 @@ static bool ConsumeGameSettingsSave(void*) {
     Cur.FpsOverlay = Perf;
     Cur.SimpleOverlay = Simple;
     Cur.ImGuiScale = ImGuiScale;
+    Cur.AsyncShaderCompile = AsyncCompile;
     Settings::Set(Cur);
     return true;
 }

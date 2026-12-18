@@ -28,8 +28,12 @@ std::unordered_map<std::string, std::shared_ptr<ProgramLayouts>>& ProgramLayoutC
     static std::unordered_map<std::string, std::shared_ptr<ProgramLayouts>> M;
     return M;
 }
-std::unordered_map<uint64_t, std::unique_ptr<Program>>& ProgramsBySource() {
-    static std::unordered_map<uint64_t, std::unique_ptr<Program>> M;
+std::vector<std::unique_ptr<Program>>& OwnedPrograms() {
+    static std::vector<std::unique_ptr<Program>> V;
+    return V;
+}
+std::unordered_map<uint64_t, Program*>& ProgramsBySource() {
+    static std::unordered_map<uint64_t, Program*> M;
     return M;
 }
 std::unordered_map<uint64_t, Program*>& ProgCache() {

@@ -13,7 +13,7 @@ struct BlockInvalidationTable {
     uint32_t GlobalEpoch{1};
 
     void Invalidate(uint32_t Addr, uint32_t Size) {
-        if (!Addr || !Size) return;
+        if (!Size || (!Addr && Size < 0x40000000u)) return;
         if (Size >= 0x40000000u) {
             ++GlobalEpoch;
             return;

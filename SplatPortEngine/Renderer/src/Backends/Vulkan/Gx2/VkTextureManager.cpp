@@ -75,17 +75,36 @@ uint64_t TextureRegionInvalidateStamp(uint32_t ImgAddr, uint32_t ImgSize, uint32
     return Stamp;
 }
 
+uint64_t TextureRegionGuestWriteGen(uint32_t ImgAddr, uint32_t ImgSize, uint32_t MipAddr, uint32_t MipSize) {
+    if (!Renderer::Gx2::GuestWriteTrackingEnabled()) return 0u;
+    uint64_t Gen = (ImgAddr && ImgSize) ? Renderer::Gx2::GuestWriteGeneration(ImgAddr, ImgSize) : 0u;
+    if (MipAddr && MipSize) Gen ^= Renderer::Gx2::GuestWriteGeneration(MipAddr, MipSize) * 0x9E3779B97F4A7C15ull;
+    return Gen;
+}
+
 bool IsTextureVerifyDirty(const RenderState& S, TextureEntry& Entry, const uint8_t* Data) {
     if (Entry.Verify) return true;
-    if (Entry.InvalidateGen == S.TexInvalidationGen) return false;
     const uint32_t MipAddr = Data ? ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Mipmaps) : Entry.MipAddr;
     const uint32_t MipSize = Data ? ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::MipmapSize) : Entry.MipSize;
-    const uint64_t Stamp = TextureRegionInvalidateStamp(Entry.ImageAddr, Entry.ImageSize, MipAddr, MipSize);
-    if (Stamp != Entry.InvalidateStamp) {
-        Entry.Verify = true;
-        return true;
+    if (Entry.InvalidateGen != S.TexInvalidationGen) {
+        const uint64_t Stamp = TextureRegionInvalidateStamp(Entry.ImageAddr, Entry.ImageSize, MipAddr, MipSize);
+        if (Stamp != Entry.InvalidateStamp) {
+            Entry.Verify = true;
+            return true;
+        }
+        Entry.InvalidateGen = S.TexInvalidationGen;
     }
-    Entry.InvalidateGen = S.TexInvalidationGen;
+    if (Entry.GuestWriteTracked) {
+        const uint64_t Seq = Renderer::Gx2::GuestWriteSequence();
+        if (Seq != Entry.GuestWriteSeq) {
+            const uint64_t Gen = TextureRegionGuestWriteGen(Entry.ImageAddr, Entry.ImageSize, MipAddr, MipSize);
+            if (Gen != Entry.GuestWriteGen) {
+                Entry.Verify = true;
+                return true;
+            }
+            Entry.GuestWriteSeq = Seq;
+        }
+    }
     return false;
 }
 
@@ -166,14 +185,13 @@ namespace SplatPortEngine::Renderer::Backends::Gx2 {
 
 void InvalidateTextures(uint32_t Addr, uint32_t Size) {
     Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::Invalidate);
-    // Global blanket invalidation (0xFFFFFFFF) matches main/Cemu: real CPU writes flush their own range.
-    if (!Size || !Addr || Size == 0xFFFFFFFFu) return;
+    if (!Size || (!Addr && Size < 0x40000000u)) return;
     Internal::TextureManagerDetail::Invalidations.Invalidate(Addr, Size);
     ++Internal::State().TexInvalidationGen;
 }
 
 void Invalidate(uint32_t Mode, uint32_t Addr, uint32_t Size) {
-    if (!Addr || !Size) return;
+    if (!Size || (!Addr && Size < 0x40000000u)) return;
     if (Mode & (0x02u | 0x40u)) InvalidateTextures(Addr, Size);
     if (Mode & (0x01u | 0x40u | 0x80u)) {
         Internal::InvalidateVertexCache(Addr, Size);
