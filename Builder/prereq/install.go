@@ -18,13 +18,17 @@ const wingetFlags = "-e --accept-source-agreements --accept-package-agreements"
 // linuxPackages names the package that provides each check, per package manager.
 var linuxPackages = map[string]map[string]string{
 	"debian": {"cmake": "cmake", "git": "git", "python3": "python3", "compiler": "g++", "vulkan": "libvulkan-dev",
-		"zlib": "zlib1g-dev", "libcurl": "libcurl4-openssl-dev"},
+		"zlib": "zlib1g-dev", "libcurl": "libcurl4-openssl-dev",
+		"display_headers": "libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxrender-dev libxss-dev"},
 	"fedora": {"cmake": "cmake", "git": "git", "python3": "python3", "compiler": "gcc-c++", "vulkan": "vulkan-headers",
-		"zlib": "zlib-devel", "libcurl": "libcurl-devel"},
+		"zlib": "zlib-devel", "libcurl": "libcurl-devel",
+		"display_headers": "libX11-devel libXext-devel libXcursor-devel libXi-devel libXfixes-devel libXrandr-devel libXrender-devel libXScrnSaver-devel"},
 	"arch": {"cmake": "cmake", "git": "git", "python3": "python", "compiler": "gcc", "vulkan": "vulkan-headers",
-		"zlib": "zlib", "libcurl": "curl"},
+		"zlib": "zlib", "libcurl": "curl",
+		"display_headers": "libx11 libxext libxcursor libxi libxfixes libxrandr libxrender libxscrnsaver"},
 	"opensuse": {"cmake": "cmake", "git": "git", "python3": "python3", "compiler": "gcc-c++", "vulkan": "vulkan-headers",
-		"zlib": "zlib-devel", "libcurl": "libcurl-devel"},
+		"zlib": "zlib-devel", "libcurl": "libcurl-devel",
+		"display_headers": "libX11-devel libXext-devel libXcursor-devel libXi-devel libXfixes-devel libXrandr-devel libXrender-devel libXScrnSaver-devel"},
 }
 
 var linuxInstall = map[string]string{
@@ -102,7 +106,7 @@ func windowsInstallSteps(missing []string, partialVS *VisualStudio) []InstallSte
 
 // manualInstallHint is shown when no install command is known for this system.
 const manualInstallHint = "Install with your package manager: cmake, git, a C++ compiler (g++ or clang++), python3 (3.12 or newer), " +
-	"and the Vulkan headers, zlib and libcurl development packages"
+	"the Vulkan headers, zlib, libcurl, and X11/Wayland development packages"
 
 func installScript(steps []InstallStep, missing []string) string {
 	if len(steps) == 0 {

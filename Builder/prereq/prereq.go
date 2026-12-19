@@ -207,12 +207,13 @@ func linuxCheckItems(toolsRoot string) []CheckItem {
 
 	displayItem := CheckItem{
 		ID: "display_headers", Name: "X11 / Wayland development headers", Category: "Library",
-		Required: false,
+		Required: true,
 	}
-	if fileExists("/usr/include/X11/Xlib.h") || fileExists("/usr/include/wayland-client.h") {
+	if hasLinuxDisplayHeaders() {
 		displayItem.Found = true
+		displayItem.Version = "System Headers"
 	} else {
-		displayItem.ErrorMsg = "Missing X11/Wayland headers; SDL3 may build without a window backend"
+		displayItem.ErrorMsg = "Missing X11 or Wayland development headers (SDL3 cannot open a window without them; on immutable distros, build inside a distrobox/toolbox container)"
 	}
 
 	return []CheckItem{appImageItem, zlibItem, curlItem, displayItem}
@@ -440,6 +441,32 @@ func HasSystemCurl() bool {
 		return false
 	}
 	return fileExists("/usr/include/curl/curl.h") || fileExists("/usr/local/include/curl/curl.h") || pkgConfigExists("libcurl")
+}
+
+func hasLinuxDisplayHeaders() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	hasX11 := (hasIncludeFile("X11/Xlib.h") && hasIncludeFile("X11/extensions/Xext.h")) ||
+		(pkgConfigExists("x11") && pkgConfigExists("xext"))
+	hasWayland := (hasIncludeFile("wayland-client.h") && hasIncludeFile("xkbcommon/xkbcommon.h")) ||
+		(pkgConfigExists("wayland-client") && pkgConfigExists("xkbcommon"))
+	return hasX11 || hasWayland
+}
+
+func hasIncludeFile(rel string) bool {
+	dirs := []string{"/usr/include", "/usr/local/include"}
+	for _, envVar := range []string{"CPATH", "C_INCLUDE_PATH"} {
+		if val := os.Getenv(envVar); val != "" {
+			dirs = append(dirs, filepath.SplitList(val)...)
+		}
+	}
+	for _, dir := range dirs {
+		if dir != "" && fileExists(filepath.Join(dir, rel)) {
+			return true
+		}
+	}
+	return false
 }
 
 func checkVulkan(item *CheckItem) {
