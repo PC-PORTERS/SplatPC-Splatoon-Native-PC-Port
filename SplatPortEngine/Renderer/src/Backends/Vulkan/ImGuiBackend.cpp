@@ -250,7 +250,7 @@ static bool HasAnyActiveOverlay(const Detail::OverlayState& S, const OverlayVisi
 }
 
 static void RenderOverlayWindows(Detail::OverlayState& S, const OverlayVisibility& Vis, VkExtent2D Extent) {
-    const float BaseScale = Extent.height >= 2800u ? 4.0f : (Extent.height >= 1400u ? 2.0f : 1.0f);
+    const float BaseScale = std::clamp(static_cast<float>(Extent.height) / 720.0f, 1.15f, 4.0f);
     const float UserScale = std::clamp(GetDisplayConfig().ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
     ImGui::GetIO().FontGlobalScale = BaseScale * UserScale;
 
@@ -265,6 +265,7 @@ static void RenderOverlayWindows(Detail::OverlayState& S, const OverlayVisibilit
 
     Gx2::SetPerfLive(Vis.Perf);
     Gx2::SetSimplePerfLive(Vis.Simple);
+    ImGui::GetIO().FontGlobalScale = 1.0f;
     if (Vis.Perf) Detail::BuildPerformanceAndDebugWindows(S, Extent.width, Extent.height);
     if (Vis.Simple) Detail::BuildSimpleFpsOverlay(S);
     if (Vis.CompileToast) Detail::BuildCompileToastOverlay(S, Vis.Perf);

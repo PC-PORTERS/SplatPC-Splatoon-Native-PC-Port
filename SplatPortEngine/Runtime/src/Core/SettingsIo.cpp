@@ -80,13 +80,17 @@ static bool IsOwnedKey(const std::string& Key) {
 }
 
 static std::string ReadForeignLines() {
+    const bool KeepExplicitTarget =
+        Renderer::Ui::GetDisplayConfig().HasExplicitTargetSize.load(std::memory_order_relaxed);
     std::string Kept;
     std::ifstream In(ResolveSettingsPath());
     for (std::string Line; In && std::getline(In, Line);) {
         while (!Line.empty() && (Line.back() == '\r' || Line.back() == '\n')) Line.pop_back();
         const size_t Eq = Line.find('=');
         if (Line.empty() || Line[0] == '#' || Eq == std::string::npos) continue;
-        if (!IsOwnedKey(Line.substr(0, Eq))) Kept += Line + '\n';
+        const std::string Key = Line.substr(0, Eq);
+        if (!KeepExplicitTarget && (Key == "target_width" || Key == "target_height")) continue;
+        if (!IsOwnedKey(Key)) Kept += Line + '\n';
     }
     return Kept;
 }

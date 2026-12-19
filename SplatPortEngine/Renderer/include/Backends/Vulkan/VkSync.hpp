@@ -24,6 +24,9 @@ uint64_t GetKnownCompletedSerial();
 bool WaitSerial(uint64_t Serial, uint64_t TimeoutNs = UINT64_MAX);
 
 void DeferCleanup(std::function<void()> Fn);
+void QueueDeferredCleanup(std::function<void()> Fn);
+void FlushQueuedDeferredCleanups();
+void DrainDeferredCleanups();
 void RetainUntilCurrentSubmission(uint64_t SinceSerial);
 
 VkCommandBuffer GetCommandBuffer();

@@ -120,7 +120,7 @@ void StartRenderThread() {
 }
 
 void StopRenderThread() {
-    if (!AsyncDetail::RenderThread.joinable()) return;
+    if (!AsyncDetail::RenderThread.joinable() || std::this_thread::get_id() == AsyncDetail::RenderThreadId) return;
     {
         std::lock_guard Lock(AsyncDetail::QueueMutex);
         AsyncDetail::StopRequested = true;

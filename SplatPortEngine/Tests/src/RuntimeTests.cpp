@@ -9,6 +9,8 @@
 #include "Core/Reservations.hpp"
 #include "Core/Settings.hpp"
 #include "Hooks/CameraAutoPitch.hpp"
+#include "ModRenderBridge.hpp"
+#include "Mods/ModHookState.hpp"
 #include "Mods/ModLoader.hpp"
 #include "Ui/DisplaySettings.hpp"
 #include "Ui/ImGuiOverlay.hpp"
@@ -474,6 +476,120 @@ TEST_CASE("DisableAutoPitch setting persists and round-trips through settings.in
     REQUIRE(Settings::GDisableAutoPitch.load(std::memory_order_relaxed));
     REQUIRE(Settings::Get().ImGuiScale == 1.75f);
     REQUIRE(Renderer::Ui::GetDisplayConfig().ImGuiScale.load(std::memory_order_relaxed) == 1.75f);
+}
+
+TEST_CASE("Render hook unhook enforces owner isolation and preserves GPU teardown tracking",
+          "[runtime][mods][render_bridge]") {
+    using namespace Runtime;
+
+    Mods::UnloadModsForTest();
+    Renderer::ModRenderBridge::Clear();
+
+    static std::function<void()> DeferredCleanup;
+    DeferredCleanup = nullptr;
+    Renderer::ModRenderBridge::SetDeferCleanupHook([](std::function<void()> Fn) { DeferredCleanup = std::move(Fn); });
+    struct BridgeCleanup {
+        ~BridgeCleanup() {
+            DeferredCleanup = nullptr;
+            Renderer::ModRenderBridge::SetDeferCleanupHook(nullptr);
+            Renderer::ModRenderBridge::Clear();
+            Mods::UnloadModsForTest();
+        }
+    } CleanupGuard;
+
+    const SplatModHost* Host = Mods::HostApi();
+    REQUIRE(Host != nullptr);
+    REQUIRE(Host->set_render_hook != nullptr);
+    REQUIRE(Host->unhook_extension != nullptr);
+
+    SplatModRenderCallbacks Cb{};
+    Cb.on_present = [](const SplatModPresentInfo*, SplatModPresentOutput*, void*) -> bool { return false; };
+
+    SplatModHookHandle HandleA = 0u;
+    SplatModHookHandle HandleB = 0u;
+    {
+        Mods::ModDetail::ActiveModScope Scope("mod_a");
+        HandleA = Host->set_render_hook(&Cb, nullptr);
+    }
+    {
+        Mods::ModDetail::ActiveModScope Scope("mod_b");
+        HandleB = Host->set_render_hook(&Cb, nullptr);
+    }
+    REQUIRE(HandleA != 0u);
+    REQUIRE(HandleB != 0u);
+    REQUIRE(HandleA != HandleB);
+    REQUIRE(Renderer::ModRenderBridge::HasActiveCallbacks());
+
+    // mod_a must not be able to unhook mod_b's handle or clear mod_b's hook via set_render_hook(nullptr).
+    {
+        Mods::ModDetail::ActiveModScope Scope("mod_a");
+        REQUIRE_FALSE(Host->unhook_extension(HandleB));
+        REQUIRE(Renderer::ModRenderBridge::HasActiveCallbacks());
+        Host->set_render_hook(nullptr, nullptr);
+    }
+    REQUIRE(Renderer::ModRenderBridge::HasActiveCallbacks());
+
+    // mod_b can unhook its own handle, and teardown tracking stays pending until GPU drain completes.
+    {
+        Mods::ModDetail::ActiveModScope Scope("mod_b");
+        REQUIRE(Host->unhook_extension(HandleB));
+    }
+    REQUIRE_FALSE(Renderer::ModRenderBridge::HasActiveCallbacks());
+    REQUIRE(DeferredCleanup != nullptr);
+    REQUIRE(Mods::ModDetail::ResetExtensionsByOwner("mod_b"));
+
+    auto Fn = std::move(DeferredCleanup);
+    DeferredCleanup = nullptr;
+    Fn();
+    REQUIRE_FALSE(Mods::ModDetail::ResetExtensionsByOwner("mod_b"));
+
+    // Callback-time scope restoration: on_present runs under its registering owner's scope.
+    struct CallbackState {
+        const SplatModHost* Host{nullptr};
+        SplatModHookHandle ForeignHandle{0u};
+        SplatModHookHandle OwnHandle{0u};
+        SplatModHookHandle RegisteredFromCallback{0u};
+        bool ForeignUnhookResult{true};
+        bool OwnUnhookResult{false};
+    } CbState{Host};
+
+    SplatModRenderCallbacks CbOther{};
+    CbOther.on_present = [](const SplatModPresentInfo*, SplatModPresentOutput*, void*) -> bool { return false; };
+    {
+        Mods::ModDetail::ActiveModScope Scope("mod_other");
+        CbState.ForeignHandle = Host->set_render_hook(&CbOther, nullptr);
+    }
+    REQUIRE(CbState.ForeignHandle != 0u);
+
+    SplatModRenderCallbacks CbSelf{};
+    CbSelf.on_present = [](const SplatModPresentInfo*, SplatModPresentOutput*, void* User) -> bool {
+        auto* St = static_cast<CallbackState*>(User);
+        St->ForeignUnhookResult = St->Host->unhook_extension(St->ForeignHandle);
+        SplatModRenderCallbacks Inner{};
+        Inner.on_present = [](const SplatModPresentInfo*, SplatModPresentOutput*, void*) -> bool { return false; };
+        St->RegisteredFromCallback = St->Host->set_render_hook(&Inner, nullptr);
+        St->OwnUnhookResult = St->Host->unhook_extension(St->OwnHandle);
+        return false;
+    };
+    {
+        Mods::ModDetail::ActiveModScope Scope("mod_self");
+        CbState.OwnHandle = Host->set_render_hook(&CbSelf, &CbState);
+    }
+    REQUIRE(CbState.OwnHandle != 0u);
+
+    SplatModPresentInfo PresentInfo{};
+    SplatModPresentOutput PresentOut{};
+    REQUIRE_FALSE(Renderer::ModRenderBridge::NotifyPresent(PresentInfo, PresentOut));
+    REQUIRE_FALSE(CbState.ForeignUnhookResult);
+    REQUIRE(CbState.RegisteredFromCallback != 0u);
+    REQUIRE(CbState.OwnUnhookResult);
+    REQUIRE(Renderer::ModRenderBridge::HasActiveCallbacks());
+
+    // The hook registered from inside mod_self's on_present belongs to mod_self and is cleaned up by owner.
+    REQUIRE(Mods::ModDetail::ResetExtensionsByOwner("mod_self"));
+    REQUIRE(Renderer::ModRenderBridge::HasActiveCallbacks());
+    REQUIRE(Mods::ModDetail::ResetExtensionsByOwner("mod_other"));
+    REQUIRE_FALSE(Renderer::ModRenderBridge::HasActiveCallbacks());
 }
 
 } // namespace SplatPortEngine::Tests

@@ -1,2 +1,5 @@
 add_subdirectory(DiscordRpcMod)
 add_subdirectory(PlazaSixtyFpsMod)
+if(NOT SPLATPORT_RENDERER_BACKEND STREQUAL "Null")
+    add_subdirectory(PresentFxMod)
+endif()

@@ -108,7 +108,8 @@ bool PickPhysicalAndLogicalDevice(DeviceState& S, bool NativeDepth) {
         std::vector<VkQueueFamilyProperties> FamilyProps(Families);
         vkGetPhysicalDeviceQueueFamilyProperties(Candidate, &Families, FamilyProps.data());
         for (uint32_t F = 0u; F < Families; ++F) {
-            if ((FamilyProps[F].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0u) continue;
+            constexpr VkQueueFlags kRequiredQueueFlags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
+            if ((FamilyProps[F].queueFlags & kRequiredQueueFlags) != kRequiredQueueFlags) continue;
             VkBool32 Present = VK_TRUE;
             if (S.Surface != VK_NULL_HANDLE &&
                 vkGetPhysicalDeviceSurfaceSupportKHR(Candidate, F, S.Surface, &Present) != VK_SUCCESS) {

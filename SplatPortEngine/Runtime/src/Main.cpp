@@ -16,6 +16,8 @@
 #include "Core/RuntimeApi.hpp"
 #include "Core/Settings.hpp"
 #include "GameRevision.hpp"
+#include "Gx2/AsyncContext.hpp"
+#include "Gx2/RenderApi.hpp"
 #include "Hooks/Hooks.hpp"
 #include "Loader/ConsoleProfile.hpp"
 #include "Mods/ModLoader.hpp"
@@ -241,7 +243,10 @@ int main(int Argc, char** Argv) {
                                      SPLATPORT_GAME_REVISION);
     const int32_t Result = RunEntry(&Cpu, Manifest::Identity::EntryPoint, 0u, 0u);
 
+    Renderer::Gx2::StopRenderThread();
+    Renderer::Gx2::FinishGpuWork();
     Mods::ShutdownMods();
+    Renderer::Gx2::ShutdownRenderer();
     Cafe::SndCoreShutdown();
     Cafe::CoreInitAlarmShutdown();
     Online::OnlineManager::Shutdown();

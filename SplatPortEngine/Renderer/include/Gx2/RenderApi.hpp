@@ -19,6 +19,7 @@ HostMemoryStats QueryHostMemoryStats();
 
 bool SetDisplayResolution(uint32_t Width, uint32_t Height);
 void InitRenderer();
+void FinishGpuWork();
 void ShutdownRenderer();
 void StartupWarmup(void (*Progress)(double));
 void StartSplashWarmup();

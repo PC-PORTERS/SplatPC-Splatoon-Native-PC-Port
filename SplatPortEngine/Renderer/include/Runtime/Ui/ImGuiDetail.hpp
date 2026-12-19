@@ -20,6 +20,7 @@ struct ExtensionPage {
     SplatModMenuPageCallback Draw{nullptr};
     SplatModMenuStatusCallback Status{nullptr};
     void* User{nullptr};
+    std::string Owner;
 };
 
 struct OverlayState {

@@ -32,6 +32,29 @@ static bool DrawWindowSection(OverlayState& S, DisplayConfig& Cfg) {
     return Dirty;
 }
 
+static bool DrawResolutionSection(DisplayConfig& Cfg) {
+    bool Dirty = false;
+    ImGui::SeparatorText("Resolution");
+    static constexpr const char* ResLabels[] = {
+        "720p (1280x720)", "1080p (1920x1080)", "1440p (2560x1440)",
+        "4K (3840x2160)",  "8K (7680x4320)",    "Native (Monitor)",
+    };
+    int ResIdx = std::clamp(Cfg.ResolutionIndex.load(std::memory_order_relaxed), 0, 5);
+    if (ImGui::Combo("Render resolution", &ResIdx, ResLabels, 6)) {
+        Cfg.ResolutionIndex.store(ResIdx, std::memory_order_relaxed);
+        Cfg.HasExplicitTargetSize.store(false, std::memory_order_relaxed);
+        Dirty = true;
+    }
+    if (Cfg.HasExplicitTargetSize.load(std::memory_order_relaxed)) {
+        ImGui::TextDisabled("Custom target_width/target_height active in settings.ini; selecting a preset clears it.");
+    } else if (ResIdx != Cfg.ActiveResolutionIndex.load(std::memory_order_relaxed)) {
+        ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.35f, 1.0f), "Restart the game to apply the new render resolution.");
+    } else {
+        ImGui::TextDisabled("Changes take effect after restart.");
+    }
+    return Dirty;
+}
+
 static bool DrawFrameRateSection(DisplayConfig& Cfg) {
     bool Dirty = false;
     ImGui::SeparatorText("Frame Rate & Quality");
@@ -135,6 +158,7 @@ SubSettingAction DisplaySubSetting::Draw(const SubSettingContext&) {
     auto& Cfg = GetDisplayConfig();
     bool Dirty = false;
     Dirty |= DrawWindowSection(S, Cfg);
+    Dirty |= DrawResolutionSection(Cfg);
     Dirty |= DrawFrameRateSection(Cfg);
     Dirty |= DrawFilteringSection(Cfg);
     Dirty |= DrawOverlaySection();

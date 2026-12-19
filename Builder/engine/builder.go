@@ -25,6 +25,7 @@ var ReleaseTag string
 var firstPartyModTargets = []string{
 	"SplatPortDiscordRpcMod",
 	"SplatPortPlazaSixtyFpsMod",
+	"SplatPortPresentFxMod",
 }
 
 func versionDefines(releaseTag string) []string {
@@ -606,6 +607,30 @@ func engineBaseDefines(depsDir, volkDir, volkPrefix string, libs bundledLibrarie
 	}, libs.gameDefines...)
 }
 
+func syncModAssetDir(srcSub, dstSub string) error {
+	entries, err := os.ReadDir(srcSub)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dstSub, 0755); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		srcPath := filepath.Join(srcSub, entry.Name())
+		dstPath := filepath.Join(dstSub, entry.Name())
+		if entry.IsDir() {
+			if err := syncModAssetDir(srcPath, dstPath); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := copyFileIfDifferent(srcPath, dstPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func copyBuiltMods(srcDir, dstDir string, log logFunc) error {
 	modExt := ".so"
 	if runtime.GOOS == "windows" {
@@ -629,7 +654,13 @@ func copyBuiltMods(srcDir, dstDir string, log logFunc) error {
 	unchanged := 0
 	built := make(map[string]bool)
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), modExt) {
+		if entry.IsDir() {
+			if err := syncModAssetDir(filepath.Join(searchDir, entry.Name()), filepath.Join(dstDir, entry.Name())); err != nil {
+				return err
+			}
+			continue
+		}
+		if !strings.EqualFold(filepath.Ext(entry.Name()), modExt) {
 			continue
 		}
 		built[entry.Name()] = true

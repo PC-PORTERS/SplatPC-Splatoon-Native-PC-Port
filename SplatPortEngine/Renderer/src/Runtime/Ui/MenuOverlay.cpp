@@ -11,7 +11,8 @@ namespace Detail {
 
 static bool DrawNavItem(OverlayState& S, const char* Id, std::string_view Label, bool Active, float Width,
                         const char* Badge = nullptr) {
-    const float H = ImGui::GetFrameHeight() + 4.0f;
+    const float Scale = std::max(0.5f, ImGui::GetIO().FontGlobalScale);
+    const float H = ImGui::GetFrameHeight() + 4.0f * Scale;
     const ImVec2 P0 = ImGui::GetCursorScreenPos();
     const ImVec2 P1(P0.x + Width, P0.y + H);
     const bool Clicked = ImGui::InvisibleButton(Id, ImVec2(Width, H), ImGuiButtonFlags_EnableNav);
@@ -31,17 +32,18 @@ static bool DrawNavItem(OverlayState& S, const char* Id, std::string_view Label,
     ImDrawList* Dl = ImGui::GetWindowDrawList();
     if (Active || Ht > 0.02f) {
         const float BgAlpha = Active ? 0.55f : 0.35f * Ht;
-        Dl->AddRectFilled(P0, P1, ImGui::GetColorU32(ImVec4(BtnCol.x, BtnCol.y, BtnCol.z, BgAlpha)), 3.0f);
+        Dl->AddRectFilled(P0, P1, ImGui::GetColorU32(ImVec4(BtnCol.x, BtnCol.y, BtnCol.z, BgAlpha)), 3.0f * Scale);
     }
     if (Active || Ht > 0.05f) {
         const float BarH = H * (Active ? 0.62f : 0.42f * Ht);
         const float By0 = P0.y + (H - BarH) * 0.5f;
         const float BarAlpha = Active ? 1.0f : 0.78f * Ht;
-        Dl->AddRectFilled(ImVec2(P0.x + 2.0f, By0), ImVec2(P0.x + 5.0f, By0 + BarH),
-                          ImGui::GetColorU32(ImVec4(AccentCol.x, AccentCol.y, AccentCol.z, BarAlpha)), 1.5f);
+        Dl->AddRectFilled(ImVec2(P0.x + 2.0f * Scale, By0), ImVec2(P0.x + 5.0f * Scale, By0 + BarH),
+                          ImGui::GetColorU32(ImVec4(AccentCol.x, AccentCol.y, AccentCol.z, BarAlpha)), 1.5f * Scale);
     }
     if (Focused) {
-        Dl->AddRect(P0, P1, ImGui::GetColorU32(ImVec4(AccentCol.x, AccentCol.y, AccentCol.z, 0.90f)), 3.0f, 0, 1.5f);
+        Dl->AddRect(P0, P1, ImGui::GetColorU32(ImVec4(AccentCol.x, AccentCol.y, AccentCol.z, 0.90f)), 3.0f * Scale, 0,
+                    1.5f * Scale);
     }
 
     const char* LabelBegin = Label.empty() ? "" : Label.data();
@@ -49,13 +51,13 @@ static bool DrawNavItem(OverlayState& S, const char* Id, std::string_view Label,
     const ImVec2 Tsz = ImGui::CalcTextSize(LabelBegin, LabelEnd);
     const float Ty = P0.y + (H - Tsz.y) * 0.5f;
     const float TextAlpha = (Active || Hovered) ? 1.0f : 0.80f;
-    Dl->AddText(ImVec2(P0.x + 12.0f, Ty), ImGui::GetColorU32(ImVec4(TextCol.x, TextCol.y, TextCol.z, TextAlpha)),
-                LabelBegin, LabelEnd);
+    Dl->AddText(ImVec2(P0.x + 12.0f * Scale, Ty),
+                ImGui::GetColorU32(ImVec4(TextCol.x, TextCol.y, TextCol.z, TextAlpha)), LabelBegin, LabelEnd);
 
     if (Badge && *Badge) {
         const ImVec2 Bsz = ImGui::CalcTextSize(Badge);
-        const float Bx = P1.x - Bsz.x - 8.0f;
-        if (Bx > P0.x + 18.0f + Tsz.x) {
+        const float Bx = P1.x - Bsz.x - 8.0f * Scale;
+        if (Bx > P0.x + 18.0f * Scale + Tsz.x) {
             Dl->AddText(ImVec2(Bx, Ty), ImGui::GetColorU32(ImVec4(AccentCol.x, AccentCol.y, AccentCol.z, 0.90f)),
                         Badge);
         }
@@ -168,12 +170,12 @@ void BuildSettingsMenuWindow(OverlayState& S) {
     ScopedPauseStyle PauseStyle;
 
     const float UiScale = std::max(0.5f, ImGui::GetIO().FontGlobalScale);
+    const float MaxW = std::max(200.0f, Viewport->WorkSize.x - 24.0f);
+    const float MaxH = std::max(200.0f, Viewport->WorkSize.y - 24.0f);
     const float WinW =
-        std::clamp(Viewport->WorkSize.x * 0.74f, std::min(680.0f * UiScale, Viewport->WorkSize.x - 20.0f),
-                   std::min(1040.0f * UiScale, Viewport->WorkSize.x - 20.0f));
+        std::clamp(Viewport->WorkSize.x * 0.80f, std::min(720.0f * UiScale, MaxW), std::min(1160.0f * UiScale, MaxW));
     const float WinH =
-        std::clamp(Viewport->WorkSize.y * 0.78f, std::min(460.0f * UiScale, Viewport->WorkSize.y - 20.0f),
-                   std::min(680.0f * UiScale, Viewport->WorkSize.y - 20.0f));
+        std::clamp(Viewport->WorkSize.y * 0.82f, std::min(500.0f * UiScale, MaxH), std::min(760.0f * UiScale, MaxH));
     ImGui::SetNextWindowPos(Center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(WinW, WinH), ImGuiCond_Always);
 
@@ -187,7 +189,7 @@ void BuildSettingsMenuWindow(OverlayState& S) {
     }
 
     const float AvailW = ImGui::GetContentRegionAvail().x;
-    const float RailW = std::clamp(AvailW * 0.24f, 140.0f * UiScale, 210.0f * UiScale);
+    const float RailW = std::clamp(AvailW * 0.24f, 150.0f * UiScale, 230.0f * UiScale);
 
     bool ShouldClose = false;
     bool ShouldQuit = false;
@@ -205,7 +207,8 @@ void BuildSettingsMenuWindow(OverlayState& S) {
             ImGui::Separator();
             ImGui::Spacing();
 
-            const float BottomH = (ImGui::GetFrameHeight() + 4.0f) * 2.0f + ImGui::GetStyle().ItemSpacing.y * 3.0f;
+            const float BottomH =
+                (ImGui::GetFrameHeight() + 4.0f * UiScale) * 2.0f + ImGui::GetStyle().ItemSpacing.y * 3.0f;
             if (ImGui::BeginChild("##nav_scroll", ImVec2(0.0f, -BottomH), 0)) {
                 const float BtnW = ImGui::GetContentRegionAvail().x;
                 for (const auto& Item : Items) {

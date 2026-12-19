@@ -166,12 +166,16 @@ func TestCopyBuiltModsCopiesSharedLibraries(t *testing.T) {
 	}
 	writeDummy(t, filepath.Join(srcMods, "SplatPortDiscordRpcMod"+ext))
 	writeDummy(t, filepath.Join(srcMods, "SplatPortDiscordRpcMod.lib"))
+	writeDummy(t, filepath.Join(srcMods, "PresentFxShaders", "fxaa.comp"))
 
 	if err := copyBuiltMods(filepath.Join(dir, "src", "mods"), dstMods, nil); err != nil {
 		t.Fatalf("copyBuiltMods failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dstMods, "SplatPortDiscordRpcMod"+ext)); err != nil {
 		t.Errorf("expected SplatPortDiscordRpcMod%s to be copied: %v", ext, err)
+	}
+	if _, err := os.Stat(filepath.Join(dstMods, "PresentFxShaders", "fxaa.comp")); err != nil {
+		t.Errorf("expected PresentFxShaders/fxaa.comp to be copied: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dstMods, "SplatPortDiscordRpcMod.lib")); !os.IsNotExist(err) {
 		t.Errorf("expected non-mod .lib file not to be copied")

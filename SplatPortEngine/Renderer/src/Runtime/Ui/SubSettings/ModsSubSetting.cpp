@@ -1,11 +1,18 @@
 #include "Runtime/Ui/SubSettings/ModsSubSetting.hpp"
 #include "HostBridge.hpp"
+#include "ModRenderBridge.hpp"
 #include "Runtime/Ui/ImGuiDetail.hpp"
 
 #include <algorithm>
+#include <type_traits>
 #include <vector>
 
 namespace SplatPortEngine::Renderer::Ui::Detail {
+
+template <class Fn> static void InvokeWithOwner(const std::string& Owner, Fn&& Callback) {
+    ModRenderBridge::InvokeInOwnerScope(
+        Owner.c_str(), [](void* Ptr) { (*static_cast<std::remove_reference_t<Fn>*>(Ptr))(); }, &Callback);
+}
 
 static const ExtensionPage* FindModPage(const std::vector<ExtensionPage>& ModPages, SplatModHookHandle Handle) {
     for (const auto& P : ModPages) {
@@ -61,7 +68,8 @@ SubSettingAction ModsSubSetting::Draw(const SubSettingContext& Context) {
             EmbeddedModPage = 0u;
         } else {
             const SplatModUi* Ui = Context.ModUi ? Context.ModUi : &GetModUiAdapter();
-            const int Result = Active->Draw(Ui, Active->User);
+            int Result = SPLATMOD_MENU_STAY;
+            InvokeWithOwner(Active->Owner, [&]() { Result = Active->Draw(Ui, Active->User); });
             if (Result == SPLATMOD_MENU_QUIT) {
                 return SubSettingAction::RequestQuit;
             }
@@ -85,6 +93,11 @@ SubSettingAction ModsSubSetting::Draw(const SubSettingContext& Context) {
     }
 
     const auto& Host = GetHostCallbacks();
+    if (Host.ConsumeModError) {
+        std::string AsyncErr;
+        Host.ConsumeModError(AsyncErr, Host.User);
+        if (!AsyncErr.empty()) ModToggleError = std::move(AsyncErr);
+    }
     std::vector<HostModEntry> LoadedMods;
     if (Host.ListMods) Host.ListMods(LoadedMods, Host.User);
 
@@ -181,7 +194,9 @@ SubSettingAction ModsSubSetting::Draw(const SubSettingContext& Context) {
                 S.ModPageDirectOpen.store(false, std::memory_order_release);
             }
             if (P.Status) {
-                if (const char* St = P.Status(P.User); St && *St) {
+                const char* St = nullptr;
+                InvokeWithOwner(P.Owner, [&]() { St = P.Status(P.User); });
+                if (St && *St) {
                     ImGui::SameLine();
                     ImGui::TextDisabled("%s", St);
                 }
@@ -199,7 +214,9 @@ void DrawDirectModPageWindow(OverlayState& S, const std::vector<ExtensionPage>& 
     ImGui::GetBackgroundDrawList()->AddRectFilled(
         Viewport->Pos, ImVec2(Viewport->Pos.x + Viewport->Size.x, Viewport->Pos.y + Viewport->Size.y),
         IM_COL32(6, 8, 16, 185));
-    const ImVec2 WinSz(std::min(Viewport->WorkSize.x * 0.90f, 1120.0f), std::min(Viewport->WorkSize.y * 0.88f, 700.0f));
+    const float Scale = std::max(0.5f, ImGui::GetIO().FontGlobalScale);
+    const ImVec2 WinSz(std::min(Viewport->WorkSize.x * 0.90f, 1120.0f * Scale),
+                       std::min(Viewport->WorkSize.y * 0.88f, 700.0f * Scale));
     ImGui::SetNextWindowPos(Center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(WinSz, ImGuiCond_Always);
     if (S.FocusDirectCanvas) {
@@ -208,9 +225,9 @@ void DrawDirectModPageWindow(OverlayState& S, const std::vector<ExtensionPage>& 
     }
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.07f, 0.08f, 0.13f, 0.96f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.66f, 0.94f, 0.12f, 0.90f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f * Scale);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.5f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f, 20.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0f * Scale, 20.0f * Scale));
     if (ImGui::Begin("##mod_direct_canvas", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
@@ -221,7 +238,8 @@ void DrawDirectModPageWindow(OverlayState& S, const std::vector<ExtensionPage>& 
             S.ModBackPressed.store(false, std::memory_order_release);
             SetMenuOpen(false);
         } else {
-            const int Result = Active->Draw(&GetModUiAdapter(), Active->User);
+            int Result = SPLATMOD_MENU_STAY;
+            InvokeWithOwner(Active->Owner, [&]() { Result = Active->Draw(&GetModUiAdapter(), Active->User); });
             if (Result == SPLATMOD_MENU_QUIT) {
                 OpenQuitConfirmation();
             } else if (Result == SPLATMOD_MENU_CLOSE || Result == SPLATMOD_MENU_BACK) {

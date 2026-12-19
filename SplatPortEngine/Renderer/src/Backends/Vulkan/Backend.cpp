@@ -19,6 +19,10 @@ void Backend::InitRenderer() {
     InitDebugUi(Renderer::Gx2::GetAsyncWindow());
 }
 
+void Backend::FinishGpuWork() {
+    Backends::Gx2::FinishGpuWork();
+}
+
 void Backend::ShutdownRenderer() {
     ShutdownDebugUi();
     Backends::Gx2::ShutdownRenderer();

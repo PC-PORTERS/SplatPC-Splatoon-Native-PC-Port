@@ -40,7 +40,7 @@ void OpenQuitConfirmation();
 bool IsQuitConfirmationOpen();
 
 SplatModHookHandle RegisterMenuPage(const char* Title, SplatModMenuPageCallback Draw, SplatModMenuStatusCallback Status,
-                                    void* User);
+                                    void* User, const char* Owner = nullptr);
 bool UnregisterMenuPage(SplatModHookHandle Handle);
 
 SplatModHookHandle RegisterSettingsTab(const char* Title, SplatModMenuPageCallback Draw,

@@ -27,8 +27,9 @@ std::atomic<int>& CurrentScreenModeAtomic();
 std::atomic<bool>& QuitRequestedFlag();
 std::atomic<uint64_t>& OpenMenuPageReq();
 std::atomic<bool>& CloseMenuReq();
-uint64_t& RenderHookHandle();
-std::string& RenderHookOwner();
+std::vector<std::pair<uint64_t, std::string>>& RenderHooks();
+void UnregisterRenderHooksForOwner(const std::string& Owner);
+void EnsureOwnerScopeInvokerRegistered();
 
 } // namespace SplatPortEngine::Runtime::Mods::ModDetail
 
@@ -40,7 +41,10 @@ void Detail::DispatchVpadHooks(uint8_t* Mem) {
         std::lock_guard Lock(ModDetail::ExtMutex());
         Copy = ModDetail::VpadEntries();
     }
-    for (const auto& E : Copy) reinterpret_cast<SplatModVpadCallback>(E.Callback)(Mem, E.User);
+    for (const auto& E : Copy) {
+        ModDetail::ActiveModScope Scope(E.OwnerModId);
+        reinterpret_cast<SplatModVpadCallback>(E.Callback)(Mem, E.User);
+    }
 }
 
 bool Detail::DispatchKpadProvider(uint32_t Chan, SplatModProPad* OutPad) {
@@ -51,6 +55,7 @@ bool Detail::DispatchKpadProvider(uint32_t Chan, SplatModProPad* OutPad) {
         Copy = ModDetail::KpadEntries();
     }
     for (const auto& E : Copy) {
+        ModDetail::ActiveModScope Scope(E.OwnerModId);
         if (reinterpret_cast<SplatModKpadProvider>(E.Callback)(Chan, OutPad, E.User)) return true;
     }
     return false;
@@ -63,7 +68,10 @@ void Detail::DispatchAudioTaps(const float* StereoFrames, uint32_t FrameCount) {
         std::lock_guard Lock(ModDetail::ExtMutex());
         Copy = ModDetail::AudioEntries();
     }
-    for (const auto& E : Copy) reinterpret_cast<SplatModAudioCallback>(E.Callback)(StereoFrames, FrameCount, E.User);
+    for (const auto& E : Copy) {
+        ModDetail::ActiveModScope Scope(E.OwnerModId);
+        reinterpret_cast<SplatModAudioCallback>(E.Callback)(StereoFrames, FrameCount, E.User);
+    }
 }
 
 void Detail::DispatchFrameSwapHooks(uint8_t* Mem, uint64_t SwapCount) {
@@ -72,7 +80,10 @@ void Detail::DispatchFrameSwapHooks(uint8_t* Mem, uint64_t SwapCount) {
         std::lock_guard Lock(ModDetail::ExtMutex());
         Copy = ModDetail::FrameSwapEntries();
     }
-    for (const auto& E : Copy) reinterpret_cast<SplatModFrameSwapCallback>(E.Callback)(Mem, SwapCount, E.User);
+    for (const auto& E : Copy) {
+        ModDetail::ActiveModScope Scope(E.OwnerModId);
+        reinterpret_cast<SplatModFrameSwapCallback>(E.Callback)(Mem, SwapCount, E.User);
+    }
 }
 
 bool Detail::DispatchSdlEventHooks(const void* SdlEvent) {
@@ -83,6 +94,7 @@ bool Detail::DispatchSdlEventHooks(const void* SdlEvent) {
         Copy = ModDetail::SdlEventEntries();
     }
     for (const auto& E : Copy) {
+        ModDetail::ActiveModScope Scope(E.OwnerModId);
         if (reinterpret_cast<SplatModSdlEventCallback>(E.Callback)(SdlEvent, E.User)) return true;
     }
     return false;
@@ -101,6 +113,7 @@ bool QueryFrameCapture(uint32_t* OutView, uint32_t* OutWidth, uint32_t* OutHeigh
         Copy = ModDetail::CaptureEntry();
     }
     if (!Copy.Callback) return false;
+    ModDetail::ActiveModScope Scope(Copy.OwnerModId);
     return reinterpret_cast<SplatModCaptureQuery>(Copy.Callback)(OutView, OutWidth, OutHeight, Copy.User);
 }
 
@@ -111,7 +124,10 @@ void SubmitCapturedFrame(const uint8_t* Rgba, uint32_t Width, uint32_t Height) {
         std::lock_guard Lock(ModDetail::ExtMutex());
         Copy = ModDetail::CaptureEntry();
     }
-    if (Copy.Extra) reinterpret_cast<SplatModCaptureSubmit>(Copy.Extra)(Rgba, Width, Height, Copy.User);
+    if (Copy.Extra) {
+        ModDetail::ActiveModScope Scope(Copy.OwnerModId);
+        reinterpret_cast<SplatModCaptureSubmit>(Copy.Extra)(Rgba, Width, Height, Copy.User);
+    }
 }
 
 bool ConsumeRelativeMouseChanged() {
@@ -201,19 +217,17 @@ void ApiCloseMenu() {
 }
 SplatModHookHandle ApiSetRenderHook(const SplatModRenderCallbacks* Callbacks, void* User) {
     if (!Callbacks) {
-        Renderer::ModRenderBridge::Clear();
-        std::lock_guard Lock(ExtMutex());
-        RenderHookHandle() = 0;
-        RenderHookOwner().clear();
+        UnregisterRenderHooksForOwner(ActiveModId());
         return 0;
     }
-    const SplatModHookHandle H = Renderer::ModRenderBridge::RegisterCallbacks(*Callbacks, User);
-    if (H != 0) {
-        std::lock_guard Lock(ExtMutex());
-        RenderHookHandle() = H;
-        RenderHookOwner() = ActiveModId();
-    }
-    return H;
+    EnsureOwnerScopeInvokerRegistered();
+    const std::string Owner = ActiveModId();
+    return Renderer::ModRenderBridge::RegisterCallbacks(*Callbacks, User, Owner, [&](SplatModHookHandle Handle) {
+        if (Handle != 0) {
+            std::lock_guard Lock(ExtMutex());
+            RenderHooks().emplace_back(Handle, Owner);
+        }
+    });
 }
 
 } // namespace ModDetail

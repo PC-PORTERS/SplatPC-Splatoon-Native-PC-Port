@@ -11,8 +11,9 @@
 
 namespace SplatPortEngine::Runtime::Detail {
 void DrawBindingsTable(KeybindUiState& State, Settings::Values& Values, bool ControllerMode) {
+    const float Scale = std::max(0.5f, ImGui::GetIO().FontGlobalScale);
     const float FooterHeight = ImGui::GetFrameHeightWithSpacing() * 3.0f;
-    const float TableHeight = std::max(180.0f, ImGui::GetContentRegionAvail().y - FooterHeight);
+    const float TableHeight = std::max(180.0f * Scale, ImGui::GetContentRegionAvail().y - FooterHeight);
 
     const ImGuiTableFlags Flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY |
                                   ImGuiTableFlags_SizingFixedFit;
@@ -21,9 +22,20 @@ void DrawBindingsTable(KeybindUiState& State, Settings::Values& Values, bool Con
         return;
     }
 
+    const float AvailW = ImGui::GetContentRegionAvail().x;
+    float BindingW = 195.0f * Scale;
+    float ClearW = 56.0f * Scale;
+    const float MinActionW = std::min(AvailW * 0.40f, 160.0f * Scale);
+    const float MaxFixedW = std::max(0.0f, AvailW - MinActionW);
+    if (MaxFixedW > 0.0f && BindingW + ClearW > MaxFixedW) {
+        const float Ratio = MaxFixedW / (BindingW + ClearW);
+        BindingW *= Ratio;
+        ClearW *= Ratio;
+    }
+
     ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-    ImGui::TableSetupColumn("Binding", ImGuiTableColumnFlags_WidthFixed, 195.0f);
-    ImGui::TableSetupColumn("Clear", ImGuiTableColumnFlags_WidthFixed, 56.0f);
+    ImGui::TableSetupColumn("Binding", ImGuiTableColumnFlags_WidthFixed, BindingW);
+    ImGui::TableSetupColumn("Clear", ImGuiTableColumnFlags_WidthFixed, ClearW);
     ImGui::TableHeadersRow();
 
     const char* CurrentSection = nullptr;
