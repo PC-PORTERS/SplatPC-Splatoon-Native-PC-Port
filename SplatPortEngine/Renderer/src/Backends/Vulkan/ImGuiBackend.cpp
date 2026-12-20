@@ -203,6 +203,33 @@ static void DrainOverlayEvents(Detail::OverlayState& S) {
     for (const SDL_Event& Ev : Queued) ImGui_ImplSDL3_ProcessEvent(&Ev);
 }
 
+static void DiscardOverlayEvents(Detail::OverlayState& S) {
+    std::vector<SDL_Event> Dropped;
+    {
+        std::lock_guard Lock(S.EventMutex);
+        Dropped.swap(S.Events);
+    }
+    for (const SDL_Event& Ev : Dropped) {
+        if (!Detail::IsOverlayActionInputEvent(Ev.type)) ImGui_ImplSDL3_ProcessEvent(&Ev);
+    }
+}
+
+static void ClearImGuiInputs(const Detail::OverlayState& S, bool RestoreMousePos) {
+    ImGuiIO& Io = ImGui::GetIO();
+    Io.ClearEventsQueue();
+    Io.ClearInputKeys();
+    Io.ClearInputMouse();
+    if (RestoreMousePos && S.SdlWindowId != 0u) {
+        SDL_Window* Win = SDL_GetWindowFromID(S.SdlWindowId);
+        if (Win && SDL_GetMouseFocus() == Win && !SDL_GetWindowRelativeMouseMode(Win)) {
+            float Mx = 0.0f;
+            float My = 0.0f;
+            SDL_GetMouseState(&Mx, &My);
+            Io.AddMousePosEvent(Mx, My);
+        }
+    }
+}
+
 static void SyncOverlayMenuState(Detail::OverlayState& S, bool ShowMenu) {
     if (ShowMenu != S.PrevMenuOpen) {
         if (!ShowMenu) {
@@ -249,6 +276,22 @@ static bool HasAnyActiveOverlay(const Detail::OverlayState& S, const OverlayVisi
     return Vis.Menu || Vis.Perf || Vis.Simple || Vis.Startup || Vis.CompileToast || S.QuitConfirmRequested.load();
 }
 
+static bool IsInteractiveOverlay(const Detail::OverlayState& S, const OverlayVisibility& Vis) {
+    return Vis.Menu || Vis.Perf || Vis.Startup || S.QuitConfirmRequested.load(std::memory_order_relaxed) ||
+           S.QuitConfirmOpen.load(std::memory_order_relaxed);
+}
+
+static void SyncOverlayInputs(Detail::OverlayState& S, bool Interactive) {
+    const bool ResetRequested = S.InputResetRequested.exchange(false, std::memory_order_acq_rel);
+    if (!Interactive || !S.PrevInteractive || ResetRequested) {
+        DiscardOverlayEvents(S);
+        ClearImGuiInputs(S, Interactive);
+    } else {
+        DrainOverlayEvents(S);
+    }
+    S.PrevInteractive = Interactive;
+}
+
 static void RenderOverlayWindows(Detail::OverlayState& S, const OverlayVisibility& Vis, VkExtent2D Extent) {
     const float BaseScale = std::clamp(static_cast<float>(Extent.height) / 720.0f, 1.15f, 4.0f);
     const float UserScale = std::clamp(GetDisplayConfig().ImGuiScale.load(std::memory_order_relaxed), 0.5f, 3.0f);
@@ -275,10 +318,11 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     auto& S = Detail::GetOverlayState();
     if (!S.Ready) return nullptr;
     Detail::RecordFrameInterval(S);
-    DrainOverlayEvents(S);
 
     const OverlayVisibility Vis = CollectOverlayVisibility(S);
-    if (!HasAnyActiveOverlay(S, Vis)) {
+    const bool Active = HasAnyActiveOverlay(S, Vis);
+    SyncOverlayInputs(S, Active && IsInteractiveOverlay(S, Vis));
+    if (!Active) {
         if (S.PrevMenuOpen) {
             Detail::ResetMenuSessionState(S);
         } else {
@@ -353,6 +397,8 @@ void ShutdownOverlay() {
     ImGui::DestroyContext();
     Detail::ClearImGuiMappedRanges();
     S.Ready = false;
+    S.PrevInteractive = false;
+    S.InputResetRequested.store(false, std::memory_order_relaxed);
     S.Format = 0u;
     S.SdlWindowId = 0u;
     S.FrameHistory.clear();

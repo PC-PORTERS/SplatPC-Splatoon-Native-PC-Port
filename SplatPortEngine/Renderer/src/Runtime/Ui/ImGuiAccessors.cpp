@@ -11,10 +11,34 @@ OverlayState& GetOverlayState() {
     return State;
 }
 
+bool IsOverlayActionInputEvent(uint32_t Type) {
+    switch (Type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_TEXT_EDITING:
+    case SDL_EVENT_MOUSE_MOTION:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION: return true;
+    default: return false;
+    }
+}
+
 } // namespace Detail
+
+static bool IsInteractiveOverlayOpen(const Detail::OverlayState& S) {
+    return IsMenuOpen() || IsPerfOverlayVisible() || S.StartupModalOpen.load(std::memory_order_relaxed) ||
+           S.QuitConfirmRequested.load(std::memory_order_relaxed) || S.QuitConfirmOpen.load(std::memory_order_relaxed);
+}
 
 void ProcessSdlEvent(const SDL_Event& Event) {
     auto& S = Detail::GetOverlayState();
+    if (!IsInteractiveOverlayOpen(S) && Detail::IsOverlayActionInputEvent(Event.type)) {
+        return;
+    }
     if (S.InputCaptureActive.load(std::memory_order_acquire) && IsMenuOpen()) {
         if (Event.type == SDL_EVENT_KEY_DOWN || Event.type == SDL_EVENT_TEXT_INPUT ||
             Event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
@@ -190,6 +214,7 @@ void SetMenuOpen(bool Open) {
     if (!Open) SetInputCaptureActive(false);
     if (S.MenuOpen.exchange(Open, std::memory_order_relaxed) == Open) return;
     S.MenuChanged.store(true, std::memory_order_relaxed);
+    S.InputResetRequested.store(true, std::memory_order_release);
     if (!Open) S.BlockUntilReleased.store(true, std::memory_order_relaxed);
 }
 
@@ -246,7 +271,10 @@ void NoteBorderlessState(bool Borderless) {
 
 void SetPerfOverlayVisible(bool Visible) {
     auto& S = Detail::GetOverlayState();
-    if (S.PerfVisible.exchange(Visible, std::memory_order_relaxed) != Visible) S.PerfChanged.store(true);
+    if (S.PerfVisible.exchange(Visible, std::memory_order_relaxed) != Visible) {
+        S.PerfChanged.store(true);
+        if (!Visible) S.InputResetRequested.store(true, std::memory_order_release);
+    }
 }
 
 bool IsPerfOverlayVisible() {
