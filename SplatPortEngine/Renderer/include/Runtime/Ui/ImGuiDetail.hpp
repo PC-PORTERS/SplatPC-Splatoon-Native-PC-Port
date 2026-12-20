@@ -83,6 +83,7 @@ struct OverlayState {
     std::atomic<SplatModHookHandle> RequestedModPage{0};
     bool PrevMenuOpen{false};
     bool PrevInteractive{false};
+    std::atomic<bool> InputResetRequested{false};
     SplatModHookHandle DirectModPage{0};
     std::atomic<bool> ModPageDirectOpen{false};
     std::atomic<bool> ModBackPressed{false};
@@ -102,6 +103,7 @@ struct ScopedPauseStyle {
 };
 
 OverlayState& GetOverlayState();
+bool IsOverlayActionInputEvent(uint32_t Type);
 const SplatModUi& GetModUiAdapter();
 
 uint64_t CreateModRgbaTexture(const uint8_t* Rgba, uint32_t Width, uint32_t Height);

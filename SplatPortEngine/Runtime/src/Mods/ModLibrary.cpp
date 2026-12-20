@@ -74,7 +74,17 @@ bool TryLoadModLocked(const std::filesystem::path& FilePath, LoadedMod*& OutMod)
         return false;
     }
     const SplatModInfo* Info = InfoFn();
-    if (!Info || Info->abi_version != SPLATMOD_ABI_VERSION || !Info->id || !*Info->id || !Info->name || !*Info->name) {
+    if (!Info) {
+        CloseLib(Lib);
+        return false;
+    }
+    if (Info->abi_version != SPLATMOD_ABI_VERSION) {
+        Utils::TraceLog(Utils::LogLevel::Error, "mods", "Failed to load mod '%s': incompatible ABI v%u (expected v%u)",
+                        FilePath.filename().string().c_str(), Info->abi_version, SPLATMOD_ABI_VERSION);
+        CloseLib(Lib);
+        return false;
+    }
+    if (!Info->id || !*Info->id || !Info->name || !*Info->name) {
         CloseLib(Lib);
         return false;
     }
