@@ -4,6 +4,7 @@
 #include "Mods/ModLoader.hpp"
 #include "Gx2/RenderApi.hpp"
 #include "Ui/ImGuiOverlay.hpp"
+#include <algorithm>
 
 #include <mutex>
 #include <string>
