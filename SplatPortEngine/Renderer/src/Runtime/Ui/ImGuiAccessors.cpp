@@ -13,8 +13,33 @@ OverlayState& GetOverlayState() {
 
 } // namespace Detail
 
+static bool IsInteractiveOverlayOpen(const Detail::OverlayState& S) {
+    return IsMenuOpen() || S.StartupModalOpen.load(std::memory_order_relaxed) ||
+           S.QuitConfirmRequested.load(std::memory_order_relaxed) || S.QuitConfirmOpen.load(std::memory_order_relaxed);
+}
+
+static bool IsOverlayInputEvent(Uint32 Type) {
+    switch (Type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_TEXT_EDITING:
+    case SDL_EVENT_MOUSE_MOTION:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_BUTTON_UP:
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION: return true;
+    default: return false;
+    }
+}
+
 void ProcessSdlEvent(const SDL_Event& Event) {
     auto& S = Detail::GetOverlayState();
+    if (!IsInteractiveOverlayOpen(S) && IsOverlayInputEvent(Event.type)) {
+        return;
+    }
     if (S.InputCaptureActive.load(std::memory_order_acquire) && IsMenuOpen()) {
         if (Event.type == SDL_EVENT_KEY_DOWN || Event.type == SDL_EVENT_TEXT_INPUT ||
             Event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || Event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
