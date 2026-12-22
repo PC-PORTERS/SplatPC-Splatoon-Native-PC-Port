@@ -243,7 +243,11 @@ func runCleanupDeps(repoRoot string, standalone bool) int {
 }
 func runListMods() int {
 	for _, entry := range mods.CatalogWithExtras(mods.DefaultExtrasPath()) {
-		fmt.Printf("%s\t%s\t%s\t%s\n", entry.ID, entry.Name, entry.Version, entry.HomepageURL)
+		ver := entry.Version
+		if ver == "" {
+			ver = "latest"
+		}
+		fmt.Printf("%s\t%s\t%s\t%s\n", entry.ID, entry.Name, ver, entry.HomepageURL)
 	}
 	return 0
 }
@@ -268,7 +272,15 @@ func runInstallMod(repoRoot string, standalone bool, outputOverride, modID strin
 		return exitSetupFailed
 	}
 	binPath, _ := mods.BinaryPath(outDir, entry)
-	fmt.Printf("Installed %s (%s) to %s\n", entry.Name, entry.Version, binPath)
+	ver := mods.InstalledVersion(outDir, entry)
+	if ver == "" {
+		ver = entry.Version
+	}
+	if ver != "" {
+		fmt.Printf("Installed %s (%s) to %s\n", entry.Name, ver, binPath)
+	} else {
+		fmt.Printf("Installed %s to %s\n", entry.Name, binPath)
+	}
 	return 0
 }
 
