@@ -30,6 +30,8 @@ static thread_local WriteObserver CurrentWriteObserver{};
 struct OverlayAccessRegistry {
     std::mutex Mutex;
     std::unordered_set<const uint8_t*> Arenas;
+    std::atomic<size_t> Count{0};
+    std::atomic<const uint8_t*> SingleArena{nullptr};
 };
 
 static OverlayAccessRegistry& GetOverlayRegistry() {
@@ -79,6 +81,9 @@ static const bool StrictInitFromEnv = [] {
 bool OverlayAccessible(const uint8_t* Mem) {
     if (!Mem) return false;
     auto& Registry = Detail::GetOverlayRegistry();
+    const size_t Count = Registry.Count.load(std::memory_order_acquire);
+    if (Count == 0u) return false;
+    if (Count == 1u) return Registry.SingleArena.load(std::memory_order_acquire) == Mem;
     std::lock_guard Lock(Registry.Mutex);
     return Registry.Arenas.contains(Mem);
 }
@@ -91,6 +96,9 @@ void SetOverlayAccess(uint8_t* Mem, bool Enabled) {
         Registry.Arenas.insert(Mem);
     else
         Registry.Arenas.erase(Mem);
+    Registry.SingleArena.store(Registry.Arenas.size() == 1u ? *Registry.Arenas.begin() : nullptr,
+                               std::memory_order_release);
+    Registry.Count.store(Registry.Arenas.size(), std::memory_order_release);
 }
 
 WriteObserver SetWriteObserver(WriteObserver Observer) noexcept {

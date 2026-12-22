@@ -112,7 +112,11 @@ void PruneResidentLocked(DisplayListStoreState& S, uint8_t* Mem, uint32_t Exclud
         if (!StillAtOrigin) {
             if (IsTagged) {
                 // Copied display lists reuse staging buffers; archive into bounded cold storage.
-                if (!IsArchiveTokenLive(R->ArchiveOffset)) R->ArchiveOffset = ArchiveEntryPayload(*R, false);
+                const bool Live = IsArchiveTokenLive(R->ArchiveOffset);
+                if (!Live || !IsArchiveTokenCurrentGen(R->ArchiveOffset)) {
+                    const uint64_t NewToken = ArchiveEntryPayload(*R, false);
+                    if (NewToken != NotArchivedOffset() || !Live) R->ArchiveOffset = NewToken;
+                }
                 ReleaseEntryPayloadsLocked(S, OldId, *R, true);
                 ClearBufferMappingLocked(S, OldId, R->Buffer);
                 if (R->ArchiveOffset == NotArchivedOffset()) R->Flags |= RecordingEntry::FlagDead;
@@ -162,8 +166,12 @@ void PruneResidentLocked(DisplayListStoreState& S, uint8_t* Mem, uint32_t Exclud
             S.LiveBakedLru.push_back(OldId);
             continue;
         }
-        if (!IsArchiveTokenLive(R->ArchiveOffset) || (StillAtOrigin && !IsArchiveTokenPinned(R->ArchiveOffset))) {
-            R->ArchiveOffset = ArchiveEntryPayload(*R, StillAtOrigin);
+        const bool Live = IsArchiveTokenLive(R->ArchiveOffset);
+        const bool NeedPromote = !Live || !IsArchiveTokenCurrentGen(R->ArchiveOffset) ||
+                                 (StillAtOrigin && !IsArchiveTokenPinned(R->ArchiveOffset));
+        if (NeedPromote) {
+            const uint64_t NewToken = ArchiveEntryPayload(*R, StillAtOrigin);
+            if (NewToken != NotArchivedOffset() || !Live) R->ArchiveOffset = NewToken;
         }
         ReleaseEntryPayloadsLocked(S, OldId, *R, true);
         if (!StillAtOrigin) {

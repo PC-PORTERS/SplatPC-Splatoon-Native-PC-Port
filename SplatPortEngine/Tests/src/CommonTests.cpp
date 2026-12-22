@@ -118,6 +118,27 @@ TEST_CASE("Common hashing and byte swaps", "[common][hash]") {
     const uint16_t Crc = Crc16Ccitt(Padded);
     const uint8_t Signed[4] = {0x12u, 0x34u, static_cast<uint8_t>(Crc >> 8), static_cast<uint8_t>(Crc & 0xFFu)};
     REQUIRE(Crc16Ccitt(Signed) == 0u);
+
+    // HashBytes must stay deterministic, single-bit sensitive, and order-sensitive across all AVX2 branches.
+    for (size_t Size : {size_t(31), size_t(64), size_t(128), size_t(192), size_t(512), size_t(4096)}) {
+        std::vector<uint8_t> DataA(Size, 0u);
+        for (size_t I = 0u; I < Size; ++I) DataA[I] = static_cast<uint8_t>((I * 37u + 13u) & 0xFFu);
+        const uint64_t H0 = HashBytes(DataA.data(), Size);
+        REQUIRE(H0 == HashBytes(DataA.data(), Size));
+        std::vector<uint8_t> DataB = DataA;
+        DataB[Size / 2u] ^= 1u;
+        REQUIRE(HashBytes(DataB.data(), Size) != H0);
+    }
+    std::vector<uint8_t> SwapA(512u, 0u);
+    std::vector<uint8_t> SwapB(512u, 0u);
+    SwapA[0] = 0x5Au;
+    SwapB[128] = 0x5Au;
+    REQUIRE(HashBytes(SwapA.data(), SwapA.size()) != HashBytes(SwapB.data(), SwapB.size()));
+    std::vector<uint8_t> SwapShortA(128u, 0u);
+    std::vector<uint8_t> SwapShortB(128u, 0u);
+    SwapShortA[0] = 0x5Au;
+    SwapShortB[64] = 0x5Au;
+    REQUIRE(HashBytes(SwapShortA.data(), SwapShortA.size()) != HashBytes(SwapShortB.data(), SwapShortB.size()));
 }
 
 TEST_CASE("Common file write-if-changed and layout invariants", "[common][file][layout]") {

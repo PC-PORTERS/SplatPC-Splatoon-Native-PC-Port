@@ -152,18 +152,42 @@ static inline uint64_t HashBytesAvx2(const uint8_t* Ptr, size_t Bytes) {
 #else
 __attribute__((target("avx2"))) static uint64_t HashBytesAvx2(const uint8_t* Ptr, size_t Bytes) {
 #endif
-    const __m256i K0 = _mm256_set1_epi64x(0x9E3779B1u);
-    const __m256i K1 = _mm256_set1_epi64x(0x85EBCA77u);
+    const __m256i S0 =
+        _mm256_set_epi64x(0x9E3779B185EBCA87ull, 0xC2B2AE3D27D4EB4Full, 0x165667B19E3779F9ull, 0x85EBCA77C2B2AE63ull);
+    const __m256i S1 =
+        _mm256_set_epi64x(0x27D4EB2F165667C5ull, 0xBF58476D1CE4E5B9ull, 0x94D049BB133111EBull, 0x60EA27EEADC0B5D6ull);
     __m256i V0 = _mm256_set_epi64x(XxHash64InitLane3, 0, XxHash64Prime2, XxHash64InitLane0);
     __m256i V1 = _mm256_set_epi64x(XxHash64InitLane0 ^ 0x94D049BB133111EBull, XxHash64Prime2 ^ 0xBF58476D1CE4E5B9ull,
                                    GoldenRatio64, XxHash64InitLane3 ^ Fnv1a64Prime);
+    auto MixPair = [](__m256i& A, __m256i& B, const uint8_t* Src, const __m256i SA, const __m256i SB) {
+        // Compute data mixing independently of accumulators so vpmuludq overlaps across lanes; V*3 is bijective.
+        const __m256i DA = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(Src));
+        const __m256i DB = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(Src + 32));
+        const __m256i XA = _mm256_xor_si256(DA, SA);
+        const __m256i XB = _mm256_xor_si256(DB, SB);
+        const __m256i MA = _mm256_mul_epu32(XA, _mm256_srli_epi64(XA, 32));
+        const __m256i MB = _mm256_mul_epu32(XB, _mm256_srli_epi64(XB, 32));
+        A = _mm256_add_epi64(_mm256_add_epi64(A, _mm256_slli_epi64(A, 1)), _mm256_add_epi64(DB, MA));
+        B = _mm256_add_epi64(_mm256_add_epi64(B, _mm256_slli_epi64(B, 1)), _mm256_add_epi64(DA, MB));
+    };
+
     size_t Pos = 0;
-    for (; Pos + 64 <= Bytes; Pos += 64) {
-        const __m256i X0 = _mm256_xor_si256(V0, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(Ptr + Pos)));
-        const __m256i X1 = _mm256_xor_si256(V1, _mm256_loadu_si256(reinterpret_cast<const __m256i*>(Ptr + Pos + 32)));
-        V0 = _mm256_add_epi64(_mm256_mul_epu32(X0, K0), _mm256_mul_epu32(_mm256_srli_epi64(X0, 32), K1));
-        V1 = _mm256_add_epi64(_mm256_mul_epu32(X1, K1), _mm256_mul_epu32(_mm256_srli_epi64(X1, 32), K0));
+    if (Bytes >= 256) {
+        const __m256i S2 = _mm256_set_epi64x(0x61C8864E7A143579ull, 0x9E3779B97F4A7C15ull, 0xFF51AFD7ED558CCDull,
+                                             0xC4CEB9FE1A85EC53ull);
+        const __m256i S3 = _mm256_set_epi64x(0xD6E8FEB86659FD93ull, 0xA0761D6478BD642Full, 0xE7037ED1A0B428DBull,
+                                             0x8EBC6AF09C88C6E3ull);
+        __m256i V2 = _mm256_xor_si256(V0, S2);
+        __m256i V3 = _mm256_xor_si256(V1, S3);
+        for (; Pos + 128 <= Bytes; Pos += 128) {
+            MixPair(V0, V1, Ptr + Pos, S0, S1);
+            MixPair(V2, V3, Ptr + Pos + 64, S2, S3);
+        }
+        V0 = _mm256_xor_si256(V0, _mm256_xor_si256(_mm256_slli_epi64(V2, 3), _mm256_srli_epi64(V2, 11)));
+        V1 = _mm256_xor_si256(V1, _mm256_xor_si256(_mm256_slli_epi64(V3, 5), _mm256_srli_epi64(V3, 7)));
     }
+    for (; Pos + 64 <= Bytes; Pos += 64) MixPair(V0, V1, Ptr + Pos, S0, S1);
+
     const __m256i Combined = _mm256_xor_si256(V0, _mm256_xor_si256(_mm256_slli_epi64(V1, 1), _mm256_srli_epi64(V1, 7)));
     alignas(32) uint64_t Lanes[4]{};
     _mm256_storeu_si256(reinterpret_cast<__m256i*>(Lanes), Combined);

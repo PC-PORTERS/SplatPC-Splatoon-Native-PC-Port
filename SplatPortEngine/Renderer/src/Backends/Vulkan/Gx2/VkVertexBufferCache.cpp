@@ -2,7 +2,7 @@
 #include "Gx2/RenderApi.hpp"
 #include "Gx2/WriteWatch.hpp"
 #include "Backends/Vulkan/Gx2/BlockInvalidationTable.hpp"
-#include "Backends/Vulkan/Gx2/GuestCachePrune.hpp"
+#include "Backends/Vulkan/Gx2/FlatVertexBufferTable.hpp"
 #include "Backends/Vulkan/Gx2/RenderInternal.hpp"
 #include "Utils/Binary.hpp"
 #include "Backends/Vulkan/VkBufferSlab.hpp"
@@ -13,38 +13,8 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <unordered_map>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
-
-struct VertexKey {
-    const uint8_t* Mem{nullptr};
-    uint32_t Addr{0};
-    uint32_t Size{0};
-    bool operator==(const VertexKey& Other) const = default;
-};
-
-struct VertexKeyHash {
-    size_t operator()(const VertexKey& K) const noexcept {
-        return size_t(Utils::Avalanche64((uint64_t(K.Addr) << 32) ^ K.Size ^ uintptr_t(K.Mem)));
-    }
-};
-
-struct CachedVertexBuffer {
-    ::SplatPortEngine::Renderer::Vulkan::SlabAlloc Slab{};
-    ::SplatPortEngine::Renderer::Vulkan::UploadSpan Span{};
-    uint64_t Written{0};
-    uint64_t Hash{0};
-    uint64_t Epoch{0};
-    uint64_t InvalidateStamp{0};
-    uint64_t WriteGen{0};
-    uint64_t LastUse{0};
-    uint64_t LastSerial{0};
-    uint8_t Reuploads{0};
-    uint8_t StableEpochs{0};
-    bool Valid{false};
-    bool UsesSpan{false};
-};
 
 namespace VertexCacheDetail {
 namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
@@ -54,25 +24,29 @@ struct VboMruSlot {
     CachedVertexBuffer* Entry{nullptr};
 };
 
-std::unordered_map<VertexKey, CachedVertexBuffer, VertexKeyHash> Buffers;
+FlatVertexBufferTable Buffers;
 std::array<VboMruSlot, 1024> Mru{};
 VertexKey LastKey{};
 CachedVertexBuffer* LastEntry{nullptr};
 uint64_t VertexClock{0};
 uint64_t PruneEpoch{0};
 BlockInvalidationTable Invalidations;
+
+inline void ResetLookupCaches() {
+    Mru.fill({});
+    LastKey = {};
+    LastEntry = nullptr;
+}
 } // namespace VertexCacheDetail
 
 VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uint64_t Written, uint32_t Stride) {
     namespace Vk = ::SplatPortEngine::Renderer::Vulkan;
     const uint64_t Epoch = Renderer::Gx2::FrameEpoch.load(std::memory_order_relaxed);
-    if (VertexCacheDetail::Buffers.size() > 2048u && Epoch >= VertexCacheDetail::PruneEpoch + 120u) {
+    if (VertexCacheDetail::Buffers.Size() > 2048u && Epoch >= VertexCacheDetail::PruneEpoch + 120u) {
         VertexCacheDetail::PruneEpoch = Epoch;
-        if (PruneStaleGuestBufferCache(VertexCacheDetail::Buffers, VertexCacheDetail::Mru, VertexCacheDetail::LastKey,
-                                       VertexCacheDetail::LastEntry, Epoch,
-                                       [](const CachedVertexBuffer& Entry) { return Entry.LastSerial; }) > 0u) {
-            ++State().VertexInvalidationGen;
-        }
+        const size_t Freed = VertexCacheDetail::Buffers.Prune(Epoch);
+        VertexCacheDetail::ResetLookupCaches();
+        if (Freed > 0u) ++State().VertexInvalidationGen;
     }
     const uint64_t Padding =
         std::max<uint64_t>(16u, std::min<uint64_t>(Stride, Vk::GetCaps().Limits.maxVertexInputBindingStride));
@@ -86,7 +60,11 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
         Entry = VertexCacheDetail::LastEntry;
         VertexCacheDetail::Mru[MruIdx] = {Key, Entry};
     } else {
-        Entry = &VertexCacheDetail::Buffers[Key];
+        const uint64_t KeyHash = FlatVertexBufferTable::HashKey(Key);
+        bool Rehashed = false;
+        Entry = VertexCacheDetail::Buffers.Find(Key, KeyHash);
+        if (!Entry) Entry = VertexCacheDetail::Buffers.FindOrInsert(Key, KeyHash, Rehashed);
+        if (Rehashed) VertexCacheDetail::ResetLookupCaches();
         VertexCacheDetail::LastKey = Key;
         VertexCacheDetail::LastEntry = Entry;
         VertexCacheDetail::Mru[MruIdx] = {Key, Entry};
@@ -186,8 +164,8 @@ void TouchVertexBufferSlice(const uint8_t* Mem, uint32_t Addr, uint32_t Size, ui
         Entry = VertexCacheDetail::Mru[MruIdx].Entry;
     } else if (VertexCacheDetail::LastEntry && VertexCacheDetail::LastKey == Key) {
         Entry = VertexCacheDetail::LastEntry;
-    } else if (const auto It = VertexCacheDetail::Buffers.find(Key); It != VertexCacheDetail::Buffers.end()) {
-        Entry = &It->second;
+    } else {
+        Entry = VertexCacheDetail::Buffers.Find(Key, FlatVertexBufferTable::HashKey(Key));
     }
     if (Entry && Entry->Valid) {
         Entry->Epoch = Epoch;
@@ -201,11 +179,8 @@ void InvalidateVertexCache(uint32_t Addr, uint32_t Size) {
 }
 
 void ResetVertexBufferCache() {
-    for (auto& [Key, B] : VertexCacheDetail::Buffers) VertexCacheDetail::Vk::FreeBufferSlab(B.Slab, B.LastSerial);
-    VertexCacheDetail::Buffers.clear();
-    VertexCacheDetail::Mru.fill({});
-    VertexCacheDetail::LastKey = {};
-    VertexCacheDetail::LastEntry = nullptr;
+    VertexCacheDetail::Buffers.Clear();
+    VertexCacheDetail::ResetLookupCaches();
     VertexCacheDetail::PruneEpoch = 0u;
     VertexCacheDetail::Invalidations.Reset();
 }

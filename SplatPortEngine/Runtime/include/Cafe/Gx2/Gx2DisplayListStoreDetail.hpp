@@ -82,7 +82,7 @@ struct DisplayListStoreState {
     RecordingChunkTable Recordings;
     std::unordered_map<uint32_t, uint32_t> ListByBuffer;
     std::array<ContentSlot, 16384> ContentSlots{};
-    std::array<uint32_t, 16> RecentTaggedBuffers{};
+    std::array<uint32_t, 256> RecentTaggedBuffers{};
     size_t RecentTaggedCursor{0};
     std::unordered_map<uint32_t, std::array<SnapshotEntry, 8>> SnapshotsByBuffer;
     std::deque<uint32_t> ResidentLru;

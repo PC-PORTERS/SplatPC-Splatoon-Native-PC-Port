@@ -10,6 +10,63 @@
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 
+#if defined(SPLATPORT_HAVE_ZLIB)
+namespace BakedZlibDetail {
+
+struct DeflateStream {
+    z_stream Stream{};
+    bool Ready{false};
+
+    ~DeflateStream() {
+        if (Ready) ::deflateEnd(&Stream);
+    }
+
+    bool Compress(const uint8_t* Src, size_t SrcSize, std::vector<uint8_t>& Dst) {
+        if (!Ready) {
+            // Reused stream with 32 KiB window and memLevel 6 keeps compression optimal without per-call allocs.
+            if (::deflateInit2(&Stream, Z_BEST_SPEED, Z_DEFLATED, 15, 6, Z_DEFAULT_STRATEGY) != Z_OK) return false;
+            Ready = true;
+        } else if (::deflateReset(&Stream) != Z_OK) {
+            return false;
+        }
+        const uLong Bound = ::deflateBound(&Stream, static_cast<uLong>(SrcSize));
+        Dst.resize(Bound);
+        Stream.next_in = const_cast<Bytef*>(Src);
+        Stream.avail_in = static_cast<uInt>(SrcSize);
+        Stream.next_out = Dst.data();
+        Stream.avail_out = static_cast<uInt>(Bound);
+        if (::deflate(&Stream, Z_FINISH) != Z_STREAM_END || Stream.total_out >= SrcSize) return false;
+        Dst.resize(Stream.total_out);
+        return true;
+    }
+};
+
+struct InflateStream {
+    z_stream Stream{};
+    bool Ready{false};
+
+    ~InflateStream() {
+        if (Ready) ::inflateEnd(&Stream);
+    }
+
+    bool Decompress(const uint8_t* Src, size_t SrcSize, uint8_t* Dst, size_t DstSize) {
+        if (!Ready) {
+            if (::inflateInit(&Stream) != Z_OK) return false;
+            Ready = true;
+        } else if (::inflateReset(&Stream) != Z_OK) {
+            return false;
+        }
+        Stream.next_in = const_cast<Bytef*>(Src);
+        Stream.avail_in = static_cast<uInt>(SrcSize);
+        Stream.next_out = Dst;
+        Stream.avail_out = static_cast<uInt>(DstSize);
+        return ::inflate(&Stream, Z_FINISH) == Z_STREAM_END && Stream.total_out == DstSize;
+    }
+};
+
+} // namespace BakedZlibDetail
+#endif
+
 static bool IsTransientOrSnapshot(const BakedList& Baked) {
     if (Baked.Ops.empty()) return false;
     if (Baked.Ops.size() == 1u && Baked.Ops[0].Kind == BakedOpKind::Descriptor && Baked.CallPool.size() == 1u &&
@@ -88,17 +145,35 @@ static bool DeserializeBakedList(const uint8_t* Ptr, size_t Bytes, BakedList& Ou
     return Ptr == End;
 }
 
-static bool ReadBakedRawFromFile(std::FILE* File, std::vector<uint8_t>& RawOut, std::vector<uint8_t>& CompScratch) {
+static bool ReadBakedRawFromFile(std::FILE* File, std::vector<uint8_t>& RawOut, std::vector<uint8_t>& CompScratch,
+                                 const char** OutReason = nullptr) {
     uint32_t Header[2]{};
-    if (!ArchiveDetail::ReadPod(File, Header)) return false;
+    if (!ArchiveDetail::ReadPod(File, Header)) {
+        if (OutReason) *OutReason = "read_hdr_fail";
+        return false;
+    }
     const uint32_t RawSize = Header[0], CompSize = Header[1];
-    if (CompSize == 0u) return ArchiveDetail::ReadVec(File, RawSize, RawOut);
+    if (CompSize == 0u) {
+        if (!ArchiveDetail::ReadVec(File, RawSize, RawOut)) {
+            if (OutReason) *OutReason = "read_body_fail";
+            return false;
+        }
+        return true;
+    }
 #if defined(SPLATPORT_HAVE_ZLIB)
-    if (!ArchiveDetail::ReadVec(File, CompSize, CompScratch)) return false;
+    if (!ArchiveDetail::ReadVec(File, CompSize, CompScratch)) {
+        if (OutReason) *OutReason = "read_body_fail";
+        return false;
+    }
     RawOut.resize(RawSize);
-    uLongf DestLen = RawSize;
-    return ::uncompress(RawOut.data(), &DestLen, CompScratch.data(), CompSize) == Z_OK && DestLen == RawSize;
+    static thread_local BakedZlibDetail::InflateStream Inflater;
+    if (!Inflater.Decompress(CompScratch.data(), CompSize, RawOut.data(), RawSize)) {
+        if (OutReason) *OutReason = "inflate_fail";
+        return false;
+    }
+    return true;
 #else
+    if (OutReason) *OutReason = "no_zlib";
     return false;
 #endif
 }
@@ -122,15 +197,9 @@ uint64_t ArchiveBaked(const BakedList& Baked, bool ExecutedAtOrigin, bool StillA
 
     bool UseComp = false;
 #if defined(SPLATPORT_HAVE_ZLIB)
-    if (EnableDedup && RawBuf.size() >= 128u) {
-        uLongf Bound = ::compressBound(static_cast<uLong>(RawBuf.size()));
-        CompBuf.resize(Bound);
-        if (::compress2(CompBuf.data(), &Bound, RawBuf.data(), static_cast<uLong>(RawBuf.size()), Z_BEST_SPEED) ==
-                Z_OK &&
-            Bound < RawBuf.size()) {
-            CompBuf.resize(Bound);
-            UseComp = true;
-        }
+    if (EnableDedup && RawBuf.size() >= 512u && RawBuf.size() <= static_cast<size_t>(UINT32_MAX)) {
+        static thread_local BakedZlibDetail::DeflateStream Deflater;
+        UseComp = Deflater.Compress(RawBuf.data(), RawBuf.size(), CompBuf);
     }
 #endif
     const std::vector<uint8_t>& Payload = UseComp ? CompBuf : RawBuf;
@@ -156,17 +225,21 @@ uint64_t ArchiveBaked(const BakedList& Baked, bool ExecutedAtOrigin, bool StillA
     return Token;
 }
 
-SharedBaked RestoreArchivedBaked(uint64_t Token) {
-    return ArchiveDetail::ReadPayload(Token, true, [](std::FILE* File) -> SharedBaked {
-        static thread_local std::vector<uint8_t> Raw;
-        static thread_local std::vector<uint8_t> Comp;
-        if (!ReadBakedRawFromFile(File, Raw, Comp)) return nullptr;
-        auto Out = std::make_shared<BakedList>();
-        const bool Ok = DeserializeBakedList(Raw.data(), Raw.size(), *Out);
-        if (Raw.capacity() > (1u << 20)) std::vector<uint8_t>{}.swap(Raw);
-        if (Comp.capacity() > (1u << 20)) std::vector<uint8_t>{}.swap(Comp);
-        return Ok ? Out : nullptr;
-    });
+SharedBaked RestoreArchivedBaked(uint64_t Token, const char** OutReason) {
+    return ArchiveDetail::ReadPayload(
+        Token, true,
+        [](std::FILE* File, const char** Reason) -> SharedBaked {
+            static thread_local std::vector<uint8_t> Raw;
+            static thread_local std::vector<uint8_t> Comp;
+            if (!ReadBakedRawFromFile(File, Raw, Comp, Reason)) return nullptr;
+            auto Out = std::make_shared<BakedList>();
+            const bool Ok = DeserializeBakedList(Raw.data(), Raw.size(), *Out);
+            if (!Ok && Reason) *Reason = "deserialize_fail";
+            if (Raw.capacity() > (1u << 20)) std::vector<uint8_t>{}.swap(Raw);
+            if (Comp.capacity() > (1u << 20)) std::vector<uint8_t>{}.swap(Comp);
+            return Ok ? Out : nullptr;
+        },
+        OutReason);
 }
 
 } // namespace SplatPortEngine::Runtime::Cafe::Gx2Detail

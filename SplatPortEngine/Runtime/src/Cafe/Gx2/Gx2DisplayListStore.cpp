@@ -17,8 +17,8 @@ bool ReadTagId(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, uint32_t& OutId) 
     if (Size < 12u || !MemoryAccessible(Mem, ListAddr, 12u)) return false;
     uint64_t Header = 0;
     std::memcpy(&Header, Mem + ListAddr, 8u);
-    constexpr uint64_t Expected = (uint64_t(DlTagNop) << 32) | uint64_t(DlTagMagic);
-    if (Bswap64(Header) != Expected) return false;
+    constexpr uint64_t ExpectedRaw = Utils::ByteSwap64((uint64_t(DlTagNop) << 32) | uint64_t(DlTagMagic));
+    if (Header != ExpectedRaw) return false;
     OutId = Bswap32(Load32Raw(Mem, ListAddr + 8u));
     return true;
 }
@@ -60,16 +60,26 @@ bool FindRecordedListWithTag(uint8_t* Mem, uint32_t ListAddr, uint32_t Size, boo
     RecordingEntry* E = S.Recordings.Find(Id);
     if (!E || (E->Flags & RecordingEntry::FlagDead)) return false;
     if (!E->Commands && !E->Baked && E->ArchiveOffset != NotArchivedOffset()) {
-        SharedBaked RestoredBaked = RestoreArchivedBaked(E->ArchiveOffset);
-        SharedCommands RestoredCmds = RestoredBaked ? nullptr : RestoreArchivedCommands(E->ArchiveOffset);
+        const char* Reason = "unknown";
+        SharedBaked RestoredBaked = RestoreArchivedBaked(E->ArchiveOffset, &Reason);
+        SharedCommands RestoredCmds = RestoredBaked ? nullptr : RestoreArchivedCommands(E->ArchiveOffset, &Reason);
         if (!RestoredBaked && !RestoredCmds) {
             static unsigned MissLogs = 0;
             if (MissLogs < 16u) {
                 ++MissLogs;
+                const auto St = InspectArchiveToken(E->ArchiveOffset);
                 Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg",
-                                "DL archive MISS id=%u token=0x%llx addr=0x%08X orig=0x%08X", Id,
-                                static_cast<unsigned long long>(E->ArchiveOffset), ListAddr, E->Buffer);
+                                "DL archive MISS id=%u token=0x%llx tier=%u gen=%llu min_gen=%llu cur_gen=%llu "
+                                "off=0x%llx reason=%s addr=0x%08X orig=0x%08X",
+                                Id, static_cast<unsigned long long>(E->ArchiveOffset), St.Tier,
+                                static_cast<unsigned long long>(St.Gen), static_cast<unsigned long long>(St.MinLiveGen),
+                                static_cast<unsigned long long>(St.LatestGen),
+                                static_cast<unsigned long long>(St.Offset), Reason, ListAddr, E->Buffer);
             }
+            E->ArchiveOffset = NotArchivedOffset();
+            E->Flags |= RecordingEntry::FlagDead;
+            ClearBufferMappingLocked(S, Id, E->Buffer);
+            RemoveListQueries(Id);
             return false;
         }
         const uint32_t OrigBuffer = E->Buffer;
@@ -147,10 +157,15 @@ uint32_t PublishRecording(uint8_t* Mem, uint32_t Buffer, bool Tagged, bool Reuse
         if (const auto PrevIt = S.ListByBuffer.find(Buffer); PrevIt != S.ListByBuffer.end() && PrevIt->second != Id) {
             const uint32_t PrevId = PrevIt->second;
             RecordingEntry* Prev = S.Recordings.Find(PrevId);
-            if (Prev && !(Prev->Flags & RecordingEntry::FlagDead) && !(Prev->Flags & RecordingEntry::FlagTagged)) {
-                Prev->Flags |= RecordingEntry::FlagDead;
-                ReleaseEntryPayloadsLocked(S, PrevId, *Prev, true);
-                S.UntaggedPruneEpoch.fetch_add(1u, std::memory_order_release);
+            if (Prev && !(Prev->Flags & RecordingEntry::FlagDead)) {
+                if (!(Prev->Flags & RecordingEntry::FlagTagged)) {
+                    Prev->Flags |= RecordingEntry::FlagDead;
+                    ReleaseEntryPayloadsLocked(S, PrevId, *Prev, true);
+                    S.UntaggedPruneEpoch.fetch_add(1u, std::memory_order_release);
+                } else if (Tagged) {
+                    // Overwriting a tagged buffer proves it is reused as a staging area even on the first reuse.
+                    Prev->Flags |= RecordingEntry::FlagStagingOrigin;
+                }
             }
         }
     }

@@ -200,6 +200,69 @@ TEST_CASE("TLS Baked cache hits preserve StillAtOrigin lists and PinnedOrigin su
     SetDisplayListLimitsForTest(0u, 0u);
 }
 
+TEST_CASE("Display list archive promotes overwritten tagged buffers and retires expired tokens", "[runtime][gx2][dl]") {
+    using namespace Runtime::Cafe::Gx2Detail;
+
+    ResetDisplayListStoreForTest();
+    SetDisplayListLimitsForTest(2u, 2048u);
+    SetArchiveGenerationLimitForTest(512u);
+
+    std::vector<uint8_t> Mem(0x80000u, 0u);
+    auto TagAt = [&](uint32_t Addr, uint32_t Id) {
+        Runtime::Write32(Mem.data(), Addr, DlTagNop);
+        Runtime::Write32(Mem.data(), Addr + 4u, DlTagMagic);
+        Runtime::Write32(Mem.data(), Addr + 8u, Id);
+    };
+
+    // First use of staging buffer 0x2000 copied to 0x30000 before being overwritten by another tagged list.
+    auto FirstBaked = std::make_shared<BakedList>();
+    for (uint32_t K = 0u; K < 12u; ++K) FirstBaked->Ops.push_back(BakedOp{BakedOpKind::SetShader, 0u, 0u, 0xF00Du + K});
+    const uint32_t FirstId = PublishRecording(Mem.data(), 0x2000u, true, false, 0u, 0ull, {}, FirstBaked);
+    TagAt(0x30000u, FirstId);
+
+    // Overwrite 0x2000 immediately with a second tagged list (marks FirstId as StagingOrigin on first reuse).
+    auto OverwriteBaked = std::make_shared<BakedList>();
+    OverwriteBaked->Ops.push_back(BakedOp{BakedOpKind::SetShader, 1u, 0u, 0xBEEFu});
+    const uint32_t SecondId = PublishRecording(Mem.data(), 0x2000u, true, false, 0u, 0ull, {}, OverwriteBaked);
+    TagAt(0x2000u, SecondId);
+
+    // Flood unique non-reused Static addresses past 4x256B rotations; FirstId must survive in Staging.
+    for (uint32_t I = 0u; I < 32u; ++I) {
+        auto StaticChurn = std::make_shared<BakedList>();
+        for (uint32_t K = 0u; K < 24u; ++K) {
+            StaticChurn->Ops.push_back(BakedOp{BakedOpKind::SetShader, 0u, 0u, (K + I * 53u) * 0x9E3779B1u});
+        }
+        const uint32_t Addr = 0x10000u + I * 0x100u;
+        const uint32_t Cid = PublishRecording(Mem.data(), Addr, true, false, 0u, 0ull, {}, StaticChurn);
+        Runtime::Write32(Mem.data(), Addr + 8u, Cid + 1u);
+    }
+
+    SharedCommands Cmds;
+    SharedBaked OutBaked;
+    REQUIRE(FindRecordedList(Mem.data(), 0x30000u, 32u, Cmds, OutBaked));
+    REQUIRE(OutBaked != nullptr);
+    REQUIRE(OutBaked->Ops.size() == 12u);
+    REQUIRE(OutBaked->Ops[0].Arg0 == 0xF00Du);
+
+    // Verify 4-slot rolling retention and expired_gen diagnostics.
+    const uint64_t ExpiredToken = ArchiveBaked(*FirstBaked, false, false, false);
+    REQUIRE(ExpiredToken != NotArchivedOffset());
+    for (uint32_t I = 0u; I < 20u; ++I) {
+        auto Churn = std::make_shared<BakedList>();
+        for (uint32_t K = 0u; K < 24u; ++K) {
+            Churn->Ops.push_back(BakedOp{BakedOpKind::SetShader, 0u, 0u, (K + I * 97u) * 0x85EBCA6Bu});
+        }
+        REQUIRE(ArchiveBaked(*Churn, false, false, false) != NotArchivedOffset());
+    }
+    const char* Reason = nullptr;
+    REQUIRE(RestoreArchivedBaked(ExpiredToken, &Reason) == nullptr);
+    REQUIRE(Reason != nullptr);
+    REQUIRE(std::string(Reason) == "expired_gen");
+
+    ResetDisplayListStoreForTest();
+    SetDisplayListLimitsForTest(0u, 0u);
+}
+
 TEST_CASE("Vulkan vertex cache preserves touched slices and invalidates fast memo generation on prune",
           "[renderer][vulkan][cache]") {
     using namespace Renderer::Backends::Gx2;

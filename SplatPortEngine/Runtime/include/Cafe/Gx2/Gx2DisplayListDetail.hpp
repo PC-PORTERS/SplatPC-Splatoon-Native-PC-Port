@@ -80,13 +80,22 @@ SharedBaked BakeCommandList(const std::vector<RecordedCommand>& Commands, const 
 
 uint64_t ArchiveCommands(const std::vector<RecordedCommand>& Commands, bool ExecutedAtOrigin = false,
                          bool StillAtOrigin = false, bool StagingOrigin = false);
-SharedCommands RestoreArchivedCommands(uint64_t Offset);
+SharedCommands RestoreArchivedCommands(uint64_t Offset, const char** OutReason = nullptr);
 uint64_t ArchiveBaked(const BakedList& Baked, bool ExecutedAtOrigin = false, bool StillAtOrigin = false,
                       bool StagingOrigin = false);
-SharedBaked RestoreArchivedBaked(uint64_t Offset);
+SharedBaked RestoreArchivedBaked(uint64_t Offset, const char** OutReason = nullptr);
 uint64_t NotArchivedOffset();
 bool IsArchiveTokenLive(uint64_t Token);
 bool IsArchiveTokenPinned(uint64_t Token);
+bool IsArchiveTokenCurrentGen(uint64_t Token);
+struct ArchiveTokenStatus {
+    uint32_t Tier{0};
+    uint64_t Gen{0};
+    uint64_t MinLiveGen{0};
+    uint64_t LatestGen{0};
+    uint64_t Offset{0};
+};
+ArchiveTokenStatus InspectArchiveToken(uint64_t Token);
 void SetArchiveGenerationLimitForTest(size_t MaxGenBytes);
 
 enum class DisplayListCallTarget : uint8_t { NotFound = 0, Baked, Commands };

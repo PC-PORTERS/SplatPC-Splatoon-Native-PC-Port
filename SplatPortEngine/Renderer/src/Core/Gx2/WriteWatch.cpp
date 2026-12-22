@@ -17,7 +17,9 @@ std::atomic<bool> GuestWriteActive{false};
 std::atomic<uint64_t> GlobalGuestWriteEpoch{0};
 std::atomic<uint64_t> GlobalGuestWriteSeq{0};
 std::atomic<uint32_t> NextGuestWriterTag{1};
-std::array<std::atomic<uint64_t>, 65536> PageGuestWriteSeq{};
+constexpr uint32_t GuestWritePageShift = 14u; // 16 KiB pages reduce false sharing vs 64 KiB (2 MiB table).
+constexpr size_t GuestWritePageCount = size_t(1u) << (32u - GuestWritePageShift);
+std::array<std::atomic<uint64_t>, GuestWritePageCount> PageGuestWriteSeq{};
 
 static uint64_t MixPageStamp(uint32_t Page, uint64_t Val) noexcept {
     uint64_t H = Val ^ (uint64_t(Page) * 0x9E3779B97F4A7C15ull);
@@ -45,9 +47,9 @@ void RecordGuestRegionWrite(uint32_t Address, uint32_t Size) noexcept {
                                      << 48;
     thread_local uint64_t LocalSeq = 0u;
     const uint64_t Stamp = LocalTag | (++LocalSeq & 0x0000FFFFFFFFFFFFull);
-    const uint32_t First = Address >> 16;
-    const uint32_t Last =
-        static_cast<uint32_t>(std::min<uint64_t>(uint64_t(Address) + Size - 1ull, 0xFFFFFFFFull) >> 16);
+    const uint32_t First = Address >> GuestWritePageShift;
+    const uint32_t Last = static_cast<uint32_t>(std::min<uint64_t>(uint64_t(Address) + Size - 1ull, 0xFFFFFFFFull) >>
+                                                GuestWritePageShift);
     for (uint32_t Page = First; Page <= Last; ++Page) PageGuestWriteSeq[Page].store(Stamp, std::memory_order_release);
 }
 
@@ -60,8 +62,9 @@ void EnableGuestWriteTracking(bool Enabled) noexcept {
 uint64_t GuestWriteGeneration(uint32_t Addr, uint32_t Size) noexcept {
     uint64_t H = Detail::GlobalGuestWriteEpoch.load(std::memory_order_acquire) * 0xBF58476D1CE4E5B9ull;
     if (!Size || Size >= 0x40000000u) return H;
-    const uint32_t First = Addr >> 16;
-    const uint32_t Last = static_cast<uint32_t>(std::min<uint64_t>(uint64_t(Addr) + Size - 1ull, 0xFFFFFFFFull) >> 16);
+    const uint32_t First = Addr >> Detail::GuestWritePageShift;
+    const uint32_t Last = static_cast<uint32_t>(std::min<uint64_t>(uint64_t(Addr) + Size - 1ull, 0xFFFFFFFFull) >>
+                                                Detail::GuestWritePageShift);
     for (uint32_t Page = First; Page <= Last; ++Page) {
         H ^= Detail::MixPageStamp(Page, Detail::PageGuestWriteSeq[Page].load(std::memory_order_acquire));
     }

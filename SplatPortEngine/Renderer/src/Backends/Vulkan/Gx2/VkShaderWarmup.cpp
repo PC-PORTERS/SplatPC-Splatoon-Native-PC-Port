@@ -103,15 +103,14 @@ void WarmPoll() {
     std::vector<WarmPipelineSpec> Ready;
     {
         std::lock_guard Lock(WarmDetail::WarmMutex);
-        for (auto It = WarmDetail::PendingPipelines.begin(); It != WarmDetail::PendingPipelines.end();) {
-            const auto& W = *It;
+        size_t Keep = 0u;
+        for (size_t I = 0u; I < WarmDetail::PendingPipelines.size(); ++I) {
+            const auto& W = WarmDetail::PendingPipelines[I];
             Program* Prog = FindCachedProgram(W.ProgramKey);
-            if (!Prog || !WarmDetail::FormatsSupported(W)) {
-                It = WarmDetail::PendingPipelines.erase(It);
-                continue;
-            }
+            if (!Prog || !WarmDetail::FormatsSupported(W)) continue;
             if (!Prog->Compiled.Ready()) {
-                ++It;
+                if (Keep != I) WarmDetail::PendingPipelines[Keep] = W;
+                ++Keep;
                 continue;
             }
             const bool Ok = Prog->Compiled.Get([](const auto& J) { return LinkerDetail::GetQueue().Get(J); });
@@ -128,8 +127,8 @@ void WarmPoll() {
                                                  W.Attrs,
                                                  {W.Discard != 0, W.HalfZ != 0, W.ZClip != 0, W.LogicOp}});
             }
-            It = WarmDetail::PendingPipelines.erase(It);
         }
+        WarmDetail::PendingPipelines.resize(Keep);
         WarmDetail::HasPending.store(!WarmDetail::PendingPipelines.empty(), std::memory_order_release);
     }
     for (const auto& Spec : Ready) EnqueueWarmPipeline(Spec);

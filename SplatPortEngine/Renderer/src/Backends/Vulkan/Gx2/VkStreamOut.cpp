@@ -136,6 +136,13 @@ bool DrawWithStreamout(VkCommandBuffer Cb, uint8_t* Mem, Program& Prog, VkPrimit
     if (CopiedAny) EmitStreamoutMirrorBarrier(Cb);
     Entry.SubmitSerial = Vk::GetRecordingSerial();
     Entry.Active = true;
+    R.ActiveMask |= (1ull << Idx);
+    for (unsigned I = 0u; I < Entry.Count; ++I) {
+        if ((Mask & (1u << I)) && Entry.Sizes[I]) {
+            R.MinAddr = std::min(R.MinAddr, Entry.Addresses[I]);
+            R.MaxEnd = std::max(R.MaxEnd, uint64_t(Entry.Addresses[I]) + Entry.Sizes[I]);
+        }
+    }
     ++R.ActiveCount;
     return true;
 }
@@ -145,6 +152,9 @@ void ShutdownStreamouts() {
     for (auto& E : R.Entries) StreamOutDetail::RetireEntry(E);
     R.NextSlot = 0u;
     R.ActiveCount = 0u;
+    R.ActiveMask = 0u;
+    R.MinAddr = UINT32_MAX;
+    R.MaxEnd = 0u;
     R.XfbCursor = StreamOutDetail::RingGuardBytes;
     ShutdownGpuStreamoutMirrors();
     ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(R.XfbRing);

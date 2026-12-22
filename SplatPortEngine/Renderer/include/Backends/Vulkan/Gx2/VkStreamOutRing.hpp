@@ -6,6 +6,8 @@
 #include "Backends/Vulkan/VkSync.hpp"
 
 #include <array>
+#include <bit>
+#include <cstdint>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal::StreamOutDetail {
 
@@ -37,6 +39,9 @@ struct StreamOutRingState {
     ::SplatPortEngine::Renderer::Vulkan::Buffer ReadbackScratch{};
     VkDeviceSize XfbCursor{RingGuardBytes};
     size_t ActiveCount{0};
+    uint64_t ActiveMask{0};
+    uint32_t MinAddr{UINT32_MAX};
+    uint64_t MaxEnd{0};
     size_t NextSlot{0};
     uint8_t* LastMem{nullptr};
     VkPhysicalDeviceTransformFeedbackPropertiesEXT TfLimits{};
@@ -48,25 +53,45 @@ inline StreamOutRingState& RingState() {
     return S;
 }
 
+inline void RebuildActiveBounds(StreamOutRingState& R) {
+    uint32_t MinA = UINT32_MAX;
+    uint64_t MaxE = 0u;
+    for (uint64_t M = R.ActiveMask; M != 0u; M &= M - 1u) {
+        const auto& E = R.Entries[static_cast<size_t>(std::countr_zero(M))];
+        for (unsigned I = 0u; I < E.Count; ++I) {
+            if ((E.Mask & (1u << I)) && E.Sizes[I]) {
+                MinA = std::min(MinA, E.Addresses[I]);
+                MaxE = std::max(MaxE, uint64_t(E.Addresses[I]) + E.Sizes[I]);
+            }
+        }
+    }
+    R.MinAddr = MinA;
+    R.MaxEnd = MaxE;
+}
+
 inline void RetireEntry(BatchEntry& E) {
     if (!E.Active) return;
     for (auto& B : E.Oversize) ::SplatPortEngine::Renderer::Vulkan::DestroyBuffer(B);
     E.Active = false;
     auto& R = RingState();
+    const size_t Idx = static_cast<size_t>(&E - R.Entries.data());
+    R.ActiveMask &= ~(1ull << Idx);
     if (R.ActiveCount > 0u) --R.ActiveCount;
+    RebuildActiveBounds(R);
 }
 
 inline void RetireBySerial(uint64_t Serial) {
     auto& R = RingState();
-    for (auto& E : R.Entries) {
-        if (E.Active && E.SubmitSerial <= Serial) RetireEntry(E);
+    for (uint64_t M = R.ActiveMask; M != 0u; M &= M - 1u) {
+        auto& E = R.Entries[static_cast<size_t>(std::countr_zero(M))];
+        if (E.SubmitSerial <= Serial) RetireEntry(E);
     }
 }
 
 inline bool RangeOverlapsActive(VkDeviceSize Begin, VkDeviceSize End) {
     const auto& R = RingState();
-    for (const auto& E : R.Entries) {
-        if (!E.Active) continue;
+    for (uint64_t M = R.ActiveMask; M != 0u; M &= M - 1u) {
+        const auto& E = R.Entries[static_cast<size_t>(std::countr_zero(M))];
         for (unsigned I = 0u; I < E.Count; ++I) {
             if ((E.Mask & (1u << I)) && E.RingBytes[I] && E.RingOffset[I] < End &&
                 E.RingOffset[I] + E.RingBytes[I] > Begin) {

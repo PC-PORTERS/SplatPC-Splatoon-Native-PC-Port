@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 
 namespace SplatPortEngine::Renderer::Backends::Gx2::Internal {
@@ -94,10 +95,11 @@ void FlushCompletedStreamouts(uint8_t* Mem) {
 
 bool OverlapsPendingStreamout(uint32_t Address, uint64_t Size) {
     const auto& R = StreamOutDetail::RingState();
-    if (!Address || !Size || R.ActiveCount == 0u) return false;
+    if (!Address || !Size || R.ActiveMask == 0u) return false;
     const uint64_t End = uint64_t(Address) + Size;
-    for (const auto& E : R.Entries) {
-        if (!E.Active) continue;
+    if (End <= R.MinAddr || Address >= R.MaxEnd) return false;
+    for (uint64_t M = R.ActiveMask; M != 0u; M &= M - 1u) {
+        const auto& E = R.Entries[static_cast<size_t>(std::countr_zero(M))];
         for (unsigned I = 0u; I < E.Count; ++I) {
             if ((E.Mask & (1u << I)) && E.Sizes[I] && uint64_t(E.Addresses[I]) < End &&
                 uint64_t(E.Addresses[I]) + E.Sizes[I] > Address) {

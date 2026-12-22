@@ -2,6 +2,7 @@
 
 #include "Cafe/Gx2/Gx2DisplayListDetail.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <memory>
@@ -33,6 +34,7 @@ inline constexpr uint64_t TierMask = 7ull;
 inline constexpr uint64_t BakedBit = 1ull << 62;
 inline constexpr size_t IoBufferBytes = 64u << 10;
 inline constexpr size_t RollingMaxEntryBytes = 64u << 10;
+inline constexpr size_t ArchiveSlotCount = 4u;
 inline constexpr size_t DedupSetCount = 16384u;
 inline constexpr size_t DedupWays = 8u;
 
@@ -47,13 +49,14 @@ struct DedupSet {
 
 struct ArchiveTier {
     std::mutex Mutex;
-    ArchiveSlot Current;
-    ArchiveSlot Previous;
+    std::array<ArchiveSlot, ArchiveSlotCount> Slots{};
+    size_t CurrentIdx{0};
     std::vector<DedupSet> Dedup;
     size_t MaxGenBytes{0};
     std::atomic<uint64_t> MinLiveGen{0};
     std::atomic<uint64_t> LatestGen{0};
     explicit ArchiveTier(size_t Limit) : MaxGenBytes(Limit) {}
+    ArchiveSlot& Current() { return Slots[CurrentIdx]; }
 };
 
 ArchiveTier& TierByKind(ArchiveKind Kind);
@@ -84,7 +87,10 @@ template <typename T> bool WriteSpan(std::FILE* File, const std::vector<T>& Vec)
     return Vec.empty() || std::fwrite(Vec.data(), sizeof(T), Vec.size(), File) == Vec.size();
 }
 template <typename T> bool ReadVec(std::FILE* File, uint32_t Count, std::vector<T>& Vec) {
-    if (!Count) return true;
+    if (!Count) {
+        Vec.clear();
+        return true;
+    }
     Vec.resize(Count);
     return std::fread(Vec.data(), sizeof(T), Count, File) == Count;
 }
@@ -99,32 +105,32 @@ uint64_t WritePayloadDedup(bool IsBaked, ArchiveKind Kind, uint64_t EstBytes, bo
     std::lock_guard Guard(T.Mutex);
     if (EstBytes > T.MaxGenBytes) return NotArchivedOffset();
 
+    auto& Cur = T.Current();
     const bool UseDedup = EnableDedup && (Kind == ArchiveKind::Static || Kind == ArchiveKind::PinnedOrigin ||
                                           Kind == ArchiveKind::Staging);
-    if (UseDedup && !T.Dedup.empty() && T.Current.File) {
+    if (UseDedup && !T.Dedup.empty() && Cur.File) {
         auto& Set = T.Dedup[ContentHash & (T.Dedup.size() - 1u)];
         for (size_t W = 0u; W < DedupWays; ++W) {
             const DedupSlot Entry = Set.Ways[W];
             if (Entry.Token == NotArchivedOffset() || Entry.Hash != ContentHash) continue;
-            if (((Entry.Token & BakedBit) != 0u) != IsBaked || ((Entry.Token >> 40) & GenMask) != T.Current.Gen)
-                continue;
-            if (std::fflush(T.Current.File.get()) == 0 && Seek(T.Current.File.get(), Entry.Token & OffsetMask)) {
-                T.Current.AtEnd = false;
-                if (VerifyMatch(T.Current.File.get())) {
+            if (((Entry.Token & BakedBit) != 0u) != IsBaked || ((Entry.Token >> 40) & GenMask) != Cur.Gen) continue;
+            if (std::fflush(Cur.File.get()) == 0 && Seek(Cur.File.get(), Entry.Token & OffsetMask)) {
+                Cur.AtEnd = false;
+                if (VerifyMatch(Cur.File.get())) {
                     for (size_t K = W; K > 0u; --K) Set.Ways[K] = Set.Ways[K - 1u];
                     Set.Ways[0] = Entry;
                     return Entry.Token;
                 }
-                std::clearerr(T.Current.File.get());
+                std::clearerr(Cur.File.get());
             }
         }
     }
 
-    if (T.Current.File && T.Current.EndOffset > 0u && T.Current.EndOffset + EstBytes > T.MaxGenBytes) {
+    if (T.Current().File && T.Current().EndOffset > 0u && T.Current().EndOffset + EstBytes > T.MaxGenBytes) {
         RotateGenerationLocked(T, Kind);
     }
-    if (!EnsureOpenLocked(T.Current)) return NotArchivedOffset();
-    auto& Slot = T.Current;
+    auto& Slot = T.Current();
+    if (!EnsureOpenLocked(Slot)) return NotArchivedOffset();
     if (!Slot.AtEnd && !Seek(Slot.File.get(), Slot.EndOffset)) return NotArchivedOffset();
     const uint64_t Start = Slot.EndOffset;
     if (Start > OffsetMask || !WriteBody(Slot.File.get())) {
@@ -161,20 +167,33 @@ uint64_t WritePayload(bool IsBaked, ArchiveKind Kind, uint64_t EstBytes, WriteBo
 }
 
 template <class ReadBodyFn>
-auto ReadPayload(uint64_t Token, bool ExpectBaked, ReadBodyFn&& ReadBody) -> decltype(ReadBody(nullptr)) {
-    using ResultT = decltype(ReadBody(nullptr));
+auto ReadPayload(uint64_t Token, bool ExpectBaked, ReadBodyFn&& ReadBody, const char** OutReason = nullptr)
+    -> decltype(ReadBody(nullptr, nullptr)) {
+    using ResultT = decltype(ReadBody(nullptr, nullptr));
     const uint64_t TierVal = (Token >> TierShift) & TierMask;
-    if (Token == NotArchivedOffset() || ((Token & BakedBit) != 0u) != ExpectBaked || TierVal > 4u) return ResultT{};
+    if (Token == NotArchivedOffset() || ((Token & BakedBit) != 0u) != ExpectBaked || TierVal > 4u) {
+        if (OutReason) *OutReason = "bad_token";
+        return ResultT{};
+    }
     auto& T = TierByKind(static_cast<ArchiveKind>(TierVal));
     const uint64_t Gen = (Token >> 40) & GenMask;
     const uint64_t Offset = Token & OffsetMask;
     std::lock_guard Guard(T.Mutex);
     ArchiveSlot* Slot = FindSlotLocked(T, Gen);
-    if (!Slot || !Slot->File || std::fflush(Slot->File.get()) != 0 || !Seek(Slot->File.get(), Offset)) {
+    if (!Slot || !Slot->File) {
+        if (OutReason) *OutReason = "expired_gen";
+        return ResultT{};
+    }
+    if (std::fflush(Slot->File.get()) != 0) {
+        if (OutReason) *OutReason = "fflush_fail";
+        return ResultT{};
+    }
+    if (!Seek(Slot->File.get(), Offset)) {
+        if (OutReason) *OutReason = "seek_fail";
         return ResultT{};
     }
     Slot->AtEnd = false;
-    ResultT Out = ReadBody(Slot->File.get());
+    ResultT Out = ReadBody(Slot->File.get(), OutReason);
     std::clearerr(Slot->File.get());
     return Out;
 }

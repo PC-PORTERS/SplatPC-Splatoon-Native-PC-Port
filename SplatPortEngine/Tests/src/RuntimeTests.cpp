@@ -4,6 +4,7 @@
 #include "Core/Dispatch.hpp"
 #include "Core/KeybindMenu.hpp"
 #include "Core/MemoryAccess.hpp"
+#include "Core/PairedSingles.hpp"
 #include "Core/Paths.hpp"
 #include "Core/PpcMath.hpp"
 #include "Core/Reservations.hpp"
@@ -17,6 +18,7 @@
 
 #include <SDL3/SDL.h>
 #include <array>
+#include <bit>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
@@ -590,6 +592,90 @@ TEST_CASE("Render hook unhook enforces owner isolation and preserves GPU teardow
     REQUIRE(Renderer::ModRenderBridge::HasActiveCallbacks());
     REQUIRE(Mods::ModDetail::ResetExtensionsByOwner("mod_other"));
     REQUIRE_FALSE(Renderer::ModRenderBridge::HasActiveCallbacks());
+}
+
+TEST_CASE("PairedSingles inline constant path matches PsMem and OverlayAccessible lock-free path",
+          "[runtime][paired]") {
+    using namespace Runtime;
+
+    std::vector<uint8_t> Mem(0x2000u, 0u);
+    std::vector<uint8_t> MemRef(0x2000u, 0u);
+
+    auto MakeState = [&](std::vector<uint8_t>& Arena) {
+        CPUState Cpu{};
+        Cpu.mem = Arena.data();
+        InitThreadGqrs(&Cpu);
+        Cpu.f[2] = -3.25;
+        Cpu.ps1[2] = 7.5;
+        Cpu.f[3] = 2.5;
+        Cpu.ps1[3] = -1.25;
+        Cpu.f[4] = 1.75;
+        Cpu.ps1[4] = 4.0;
+        Cpu.r[2] = 0x100u;
+        Cpu.r[3] = 0x20u;
+        Cpu.r[5] = 0x00040004u;
+        Cpu.fpscr = 0x90000000u;
+        WriteF32(Arena.data(), 0x120u, 5.5);
+        WriteF32(Arena.data(), 0x124u, -9.25);
+        return Cpu;
+    };
+
+    auto CheckParity = [&]<uint32_t Word>() {
+        MemRef = Mem;
+        CPUState Fast = MakeState(Mem);
+        CPUState Ref = MakeState(MemRef);
+        PsConstant<Word>(&Fast, Fast.mem);
+        PsMem(&Ref, Ref.mem, Word);
+        REQUIRE(std::bit_cast<uint64_t>(Fast.f[1]) == std::bit_cast<uint64_t>(Ref.f[1]));
+        REQUIRE(std::bit_cast<uint64_t>(Fast.ps1[1]) == std::bit_cast<uint64_t>(Ref.ps1[1]));
+        REQUIRE(Fast.r[2] == Ref.r[2]);
+        REQUIRE(Fast.r[6] == Ref.r[6]);
+        REQUIRE(std::memcmp(Fast.gqr, Ref.gqr, sizeof(Fast.gqr)) == 0);
+        REQUIRE(std::memcmp(Fast.cr, Ref.cr, sizeof(Fast.cr)) == 0);
+        REQUIRE(Fast.fpscr == Ref.fpscr);
+        REQUIRE(Mem == MemRef);
+    };
+
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (2u << 16) | (3u << 11) | (4u << 6) | (18u << 1) | 1u>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (2u << 16) | (3u << 11) | (4u << 6) | (23u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (3u << 11) | (24u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (3u << 11) | (26u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (2u << 16) | (3u << 11) | (4u << 6) | (30u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (2u << 16) | (3u << 11) | (4u << 6) | (31u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (3u << 23) | (2u << 16) | (3u << 11) | (0u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (4u << 23) | (2u << 16) | (3u << 11) | (32u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (5u << 23) | (2u << 16) | (3u << 11) | (64u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (6u << 23) | (2u << 16) | (3u << 11) | (96u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (3u << 11) | (72u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (3u << 11) | (40u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (3u << 11) | (264u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (3u << 11) | (136u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (2u << 16) | (3u << 11) | (528u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (2u << 16) | (3u << 11) | (560u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (2u << 16) | (3u << 11) | (592u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (2u << 16) | (3u << 11) | (624u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (2u << 16) | (3u << 11) | (6u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (1u << 21) | (2u << 16) | (3u << 11) | (1u << 10) | (38u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (2u << 21) | (2u << 16) | (3u << 11) | (7u << 1)>();
+    CheckParity.template operator()<(4u << 26) | (2u << 21) | (2u << 16) | (3u << 11) | (4u << 7) | (39u << 1)>();
+    CheckParity
+        .template operator()<(31u << 26) | (5u << 21) | ((914u & 31u) << 16) | ((914u >> 5) << 11) | (467u << 1)>();
+    CheckParity
+        .template operator()<(31u << 26) | (6u << 21) | ((914u & 31u) << 16) | ((914u >> 5) << 11) | (339u << 1)>();
+
+    uint8_t ArenaA = 0u, ArenaB = 0u;
+    REQUIRE_FALSE(OverlayAccessible(&ArenaA));
+    SetOverlayAccess(&ArenaA, true);
+    REQUIRE(OverlayAccessible(&ArenaA));
+    REQUIRE_FALSE(OverlayAccessible(&ArenaB));
+    SetOverlayAccess(&ArenaB, true);
+    REQUIRE(OverlayAccessible(&ArenaA));
+    REQUIRE(OverlayAccessible(&ArenaB));
+    SetOverlayAccess(&ArenaA, false);
+    REQUIRE_FALSE(OverlayAccessible(&ArenaA));
+    REQUIRE(OverlayAccessible(&ArenaB));
+    SetOverlayAccess(&ArenaB, false);
+    REQUIRE_FALSE(OverlayAccessible(&ArenaB));
 }
 
 } // namespace SplatPortEngine::Tests

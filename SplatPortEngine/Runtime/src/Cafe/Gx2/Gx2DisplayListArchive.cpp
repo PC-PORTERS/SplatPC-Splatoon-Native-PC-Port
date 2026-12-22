@@ -2,6 +2,7 @@
 #include "Utils.hpp"
 #include "Utils/Binary.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
@@ -9,16 +10,28 @@ namespace SplatPortEngine::Runtime::Cafe::Gx2Detail {
 namespace ArchiveDetail {
 
 ArchiveTier& TierByKind(ArchiveKind Kind) {
-    static ArchiveTier Static(64ull << 20);
-    static ArchiveTier Dynamic(16ull << 20);
-    static ArchiveTier Transient(24ull << 20);
-    static ArchiveTier PinnedOrigin(128ull << 20);
-    static ArchiveTier Staging(128ull << 20);
+    // 4 sub-generations keep the same total cap while raising worst-case retention from 50% to 75%.
+    static ArchiveTier Static(32ull << 20);
+    static ArchiveTier Dynamic(8ull << 20);
+    static ArchiveTier Transient(12ull << 20);
+    static ArchiveTier PinnedOrigin(64ull << 20);
+    static ArchiveTier Staging(64ull << 20);
     if (Kind == ArchiveKind::Dynamic) return Dynamic;
     if (Kind == ArchiveKind::Transient) return Transient;
     if (Kind == ArchiveKind::PinnedOrigin) return PinnedOrigin;
     if (Kind == ArchiveKind::Staging) return Staging;
     return Static;
+}
+
+static const char* TierName(ArchiveKind Kind) {
+    switch (Kind) {
+    case ArchiveKind::Static: return "Static";
+    case ArchiveKind::Dynamic: return "Dynamic";
+    case ArchiveKind::Transient: return "Transient";
+    case ArchiveKind::PinnedOrigin: return "PinnedOrigin";
+    case ArchiveKind::Staging: return "Staging";
+    }
+    return "Unknown";
 }
 
 bool Seek(std::FILE* File, uint64_t Offset) {
@@ -120,29 +133,40 @@ bool ReadPackedCommand(const uint8_t*& Ptr, const uint8_t* End, RecordedCommand&
 }
 
 void RotateGenerationLocked(ArchiveTier& T, ArchiveKind Kind) {
-    if (T.Current.Gen >= GenMask) {
-        T.Previous = {};
-        T.Current = {};
+    auto& Cur = T.Current();
+    if (Cur.Gen >= GenMask) {
+        T.Slots = {};
+        T.CurrentIdx = 0u;
         T.MinLiveGen.store(0u, std::memory_order_release);
         T.LatestGen.store(0u, std::memory_order_release);
         return;
     }
-    const uint64_t NextGen = T.Current.Gen + 1u;
-    if (T.Current.File) std::fflush(T.Current.File.get());
-    T.Previous = std::move(T.Current);
-    T.Current = {};
-    T.Current.Gen = NextGen;
-    T.LatestGen.store(T.Current.Gen, std::memory_order_release);
-    T.MinLiveGen.store(T.Previous.File ? T.Previous.Gen : T.Current.Gen, std::memory_order_release);
-    if (Kind == ArchiveKind::Staging) {
-        Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg", "Staging DL archive rotated to gen=%llu",
-                        static_cast<unsigned long long>(NextGen));
+    const uint64_t NextGen = Cur.Gen + 1u;
+    if (Cur.File) std::fflush(Cur.File.get());
+    T.CurrentIdx = (T.CurrentIdx + 1u) % ArchiveSlotCount;
+    const bool DroppedOld = T.Slots[T.CurrentIdx].File != nullptr;
+    const uint64_t DroppedGen = T.Slots[T.CurrentIdx].Gen;
+    T.Slots[T.CurrentIdx] = {};
+    T.Slots[T.CurrentIdx].Gen = NextGen;
+    uint64_t MinGen = NextGen;
+    for (const auto& Slot : T.Slots) {
+        if (Slot.File && Slot.Gen < MinGen) MinGen = Slot.Gen;
+    }
+    T.LatestGen.store(NextGen, std::memory_order_release);
+    T.MinLiveGen.store(MinGen, std::memory_order_release);
+    if (DroppedOld &&
+        (Kind == ArchiveKind::Static || Kind == ArchiveKind::Staging || Kind == ArchiveKind::PinnedOrigin)) {
+        Utils::TraceLog(Utils::LogLevel::Warning, "vkdbg",
+                        "%s DL archive rotated to gen=%llu (dropped gen=%llu min_gen=%llu)", TierName(Kind),
+                        static_cast<unsigned long long>(NextGen), static_cast<unsigned long long>(DroppedGen),
+                        static_cast<unsigned long long>(MinGen));
     }
 }
 
 ArchiveSlot* FindSlotLocked(ArchiveTier& T, uint64_t Gen) {
-    if (T.Current.File && T.Current.Gen == Gen) return &T.Current;
-    if (T.Previous.File && T.Previous.Gen == Gen) return &T.Previous;
+    for (auto& Slot : T.Slots) {
+        if (Slot.File && Slot.Gen == Gen) return &Slot;
+    }
     return nullptr;
 }
 
@@ -165,22 +189,47 @@ bool IsArchiveTokenPinned(uint64_t Token) {
                                                uint64_t(ArchiveDetail::ArchiveKind::PinnedOrigin);
 }
 
+bool IsArchiveTokenCurrentGen(uint64_t Token) {
+    const uint64_t TierVal = (Token >> ArchiveDetail::TierShift) & ArchiveDetail::TierMask;
+    if (Token == NotArchivedOffset() || TierVal > 4u) return false;
+    const auto& T = ArchiveDetail::TierByKind(static_cast<ArchiveDetail::ArchiveKind>(TierVal));
+    const uint64_t Gen = (Token >> 40) & ArchiveDetail::GenMask;
+    return Gen == T.LatestGen.load(std::memory_order_acquire);
+}
+
+ArchiveTokenStatus InspectArchiveToken(uint64_t Token) {
+    ArchiveTokenStatus Out{};
+    if (Token == NotArchivedOffset()) return Out;
+    Out.Tier = static_cast<uint32_t>((Token >> ArchiveDetail::TierShift) & ArchiveDetail::TierMask);
+    Out.Gen = (Token >> 40) & ArchiveDetail::GenMask;
+    Out.Offset = Token & ArchiveDetail::OffsetMask;
+    if (Out.Tier <= 4u) {
+        const auto& T = ArchiveDetail::TierByKind(static_cast<ArchiveDetail::ArchiveKind>(Out.Tier));
+        Out.MinLiveGen = T.MinLiveGen.load(std::memory_order_acquire);
+        Out.LatestGen = T.LatestGen.load(std::memory_order_acquire);
+    }
+    return Out;
+}
+
 void SetArchiveGenerationLimitForTest(size_t MaxGenBytes) {
+    // Keep total bounded tier capacity at 2 * MaxGenBytes across all 4 rolling sub-generation slots.
+    const size_t PerSlot =
+        MaxGenBytes ? std::max<size_t>(1u, MaxGenBytes / (ArchiveDetail::ArchiveSlotCount / 2u)) : 0u;
     auto ResetTier = [](ArchiveDetail::ArchiveKind Kind, size_t Limit) {
         auto& T = ArchiveDetail::TierByKind(Kind);
         std::lock_guard Guard(T.Mutex);
-        T.Current = {};
-        T.Previous = {};
+        T.Slots = {};
+        T.CurrentIdx = 0u;
         T.Dedup.clear();
         T.MaxGenBytes = Limit;
         T.MinLiveGen.store(0u, std::memory_order_release);
         T.LatestGen.store(0u, std::memory_order_release);
     };
-    ResetTier(ArchiveDetail::ArchiveKind::Static, MaxGenBytes ? MaxGenBytes : (64ull << 20));
-    ResetTier(ArchiveDetail::ArchiveKind::Dynamic, MaxGenBytes ? MaxGenBytes : (16ull << 20));
-    ResetTier(ArchiveDetail::ArchiveKind::Transient, MaxGenBytes ? MaxGenBytes : (24ull << 20));
-    ResetTier(ArchiveDetail::ArchiveKind::PinnedOrigin, MaxGenBytes ? MaxGenBytes : (128ull << 20));
-    ResetTier(ArchiveDetail::ArchiveKind::Staging, MaxGenBytes ? MaxGenBytes : (128ull << 20));
+    ResetTier(ArchiveDetail::ArchiveKind::Static, PerSlot ? PerSlot : (32ull << 20));
+    ResetTier(ArchiveDetail::ArchiveKind::Dynamic, PerSlot ? PerSlot : (8ull << 20));
+    ResetTier(ArchiveDetail::ArchiveKind::Transient, PerSlot ? PerSlot : (12ull << 20));
+    ResetTier(ArchiveDetail::ArchiveKind::PinnedOrigin, PerSlot ? PerSlot : (64ull << 20));
+    ResetTier(ArchiveDetail::ArchiveKind::Staging, PerSlot ? PerSlot : (64ull << 20));
 }
 
 uint64_t ArchiveCommands(const std::vector<RecordedCommand>& Commands, bool ExecutedAtOrigin, bool StillAtOrigin,
@@ -216,21 +265,37 @@ uint64_t ArchiveCommands(const std::vector<RecordedCommand>& Commands, bool Exec
     return Token;
 }
 
-SharedCommands RestoreArchivedCommands(uint64_t Token) {
-    return ArchiveDetail::ReadPayload(Token, false, [](std::FILE* File) -> SharedCommands {
-        uint32_t Len = 0u;
-        std::vector<uint8_t> Raw;
-        if (!ArchiveDetail::ReadPod(File, Len) || !ArchiveDetail::ReadVec(File, Len, Raw)) return nullptr;
-        const uint8_t* Ptr = Raw.data();
-        const uint8_t* const End = Ptr + Raw.size();
-        uint32_t Count = 0u;
-        if (!ArchiveDetail::ReadValue(Ptr, End, Count)) return nullptr;
-        auto Out = std::make_shared<std::vector<RecordedCommand>>(Count);
-        for (uint32_t I = 0u; I < Count; ++I) {
-            if (!ArchiveDetail::ReadPackedCommand(Ptr, End, (*Out)[I])) return nullptr;
-        }
-        return Out;
-    });
+SharedCommands RestoreArchivedCommands(uint64_t Token, const char** OutReason) {
+    return ArchiveDetail::ReadPayload(
+        Token, false,
+        [](std::FILE* File, const char** Reason) -> SharedCommands {
+            uint32_t Len = 0u;
+            std::vector<uint8_t> Raw;
+            if (!ArchiveDetail::ReadPod(File, Len)) {
+                if (Reason) *Reason = "read_hdr_fail";
+                return nullptr;
+            }
+            if (!ArchiveDetail::ReadVec(File, Len, Raw)) {
+                if (Reason) *Reason = "read_body_fail";
+                return nullptr;
+            }
+            const uint8_t* Ptr = Raw.data();
+            const uint8_t* const End = Ptr + Raw.size();
+            uint32_t Count = 0u;
+            if (!ArchiveDetail::ReadValue(Ptr, End, Count)) {
+                if (Reason) *Reason = "deserialize_fail";
+                return nullptr;
+            }
+            auto Out = std::make_shared<std::vector<RecordedCommand>>(Count);
+            for (uint32_t I = 0u; I < Count; ++I) {
+                if (!ArchiveDetail::ReadPackedCommand(Ptr, End, (*Out)[I])) {
+                    if (Reason) *Reason = "deserialize_fail";
+                    return nullptr;
+                }
+            }
+            return Out;
+        },
+        OutReason);
 }
 
 } // namespace SplatPortEngine::Runtime::Cafe::Gx2Detail
