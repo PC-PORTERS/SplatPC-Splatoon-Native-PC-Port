@@ -37,6 +37,10 @@ VkIndexType BoundIndexType{VK_INDEX_TYPE_MAX_ENUM};
 bool IsRenderingActive() {
     return InstanceDetail::Rendering;
 }
+bool ActiveRenderingMatches(const FramebufferState& Fb, bool StreamoutOnly) {
+    return InstanceDetail::Rendering && InstanceDetail::ActiveFb == Fb &&
+           InstanceDetail::StreamoutOnly == StreamoutOnly;
+}
 VkRect2D GetRenderArea() {
     return InstanceDetail::RenderArea;
 }
@@ -92,8 +96,7 @@ void BeforeSubmit() {
 bool EnsureRendering(bool StreamoutOnly) {
     const auto& S = State();
     if (!S.Framebuffer.Valid && !StreamoutOnly) return false;
-    if (InstanceDetail::Rendering && InstanceDetail::ActiveFb == S.Framebuffer &&
-        InstanceDetail::StreamoutOnly == StreamoutOnly) {
+    if (ActiveRenderingMatches(S.Framebuffer, StreamoutOnly)) {
         return true;
     }
     EndRendering();

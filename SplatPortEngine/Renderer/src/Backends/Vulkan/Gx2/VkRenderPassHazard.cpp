@@ -92,6 +92,9 @@ void SyncDrawTextureHazards(::SplatPortEngine::Renderer::Vulkan::Image* const* I
                             const VkPipelineStageFlags2* Stages, size_t Count, bool StreamoutOnly,
                             VkImageAspectFlags& OutFeedbackAspects) {
     OutFeedbackAspects = 0u;
+    auto& S = State();
+    // End a previous mismatched render pass first so its attachment writes are recorded before read hazard checks.
+    if (IsRenderingActive() && !ActiveRenderingMatches(S.Framebuffer, StreamoutOnly)) EndRendering();
     if (Count == 0u) {
         ::SplatPortEngine::Renderer::Vulkan::SyncPrologueIfDirty(
             VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
@@ -99,7 +102,6 @@ void SyncDrawTextureHazards(::SplatPortEngine::Renderer::Vulkan::Image* const* I
         return;
     }
 
-    auto& S = State();
     const bool HasDynamicFeedback = ::SplatPortEngine::Renderer::Vulkan::GetCaps().AttachmentFeedbackLoopDynamicState;
     bool NeedSplitForFeedback = false;
 

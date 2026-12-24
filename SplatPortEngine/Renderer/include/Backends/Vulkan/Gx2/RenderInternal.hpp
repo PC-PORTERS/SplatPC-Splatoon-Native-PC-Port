@@ -129,6 +129,7 @@ void ApplyNativeRasterRegisters(const Renderer::Gx2::RegisterWrite* Writes, size
 void CaptureColorAsDepthKey(const ColorImageKey& Key);
 
 bool IsRenderingActive();
+bool ActiveRenderingMatches(const FramebufferState& Fb, bool StreamoutOnly);
 VkRect2D GetRenderArea();
 bool EnsureRendering(bool StreamoutOnly = false);
 void EndRendering();
