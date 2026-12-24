@@ -367,16 +367,9 @@ func (w *Wizard) buildCatalogModRow(outDir string, entry mods.ModEntry, onChange
 		r.refreshFn()
 
 		info := r.updateInfo
-		if info.AssetURL == "" && info.LatestVersion == "" {
-			info = mods.UpdateInfo{
-				ModID:         entry.ID,
-				LatestVersion: entry.Version,
-				ReleaseURL:    entry.HomepageURL,
-			}
-		}
 
 		go func() {
-			err := mods.InstallUpdate(context.Background(), outDir, entry, info, func(downloaded, total int64) {
+			progressCb := func(downloaded, total int64) {
 				fyne.Do(func() {
 					if total > 0 {
 						r.progressBar.SetValue(float64(downloaded) / float64(total))
@@ -387,7 +380,13 @@ func (w *Wizard) buildCatalogModRow(outDir string, entry mods.ModEntry, onChange
 							engine.FormatBytes(downloaded)))
 					}
 				})
-			})
+			}
+			var err error
+			if info.AssetURL != "" {
+				err = mods.InstallUpdate(context.Background(), outDir, entry, info, progressCb)
+			} else {
+				err = mods.Install(context.Background(), outDir, entry, progressCb)
+			}
 			fyne.Do(func() {
 				r.busy = false
 				r.progressBar.Hide()
@@ -395,7 +394,9 @@ func (w *Wizard) buildCatalogModRow(outDir string, entry mods.ModEntry, onChange
 					r.statusLabel.SetText("Download failed")
 					dialog.ShowError(err, w.window)
 				} else {
-					if info.LatestVersion != "" {
+					if ver := mods.InstalledVersion(outDir, entry); ver != "" {
+						r.updateInfo.InstalledVersion = ver
+					} else if info.LatestVersion != "" {
 						r.updateInfo.InstalledVersion = info.LatestVersion
 					} else {
 						r.updateInfo.InstalledVersion = entry.Version
@@ -438,8 +439,12 @@ func (w *Wizard) buildCatalogModRow(outDir string, entry mods.ModEntry, onChange
 
 	r.refreshFn()
 
+	titleText := fmt.Sprintf("%s  (by %s)", entry.Name, entry.Author)
+	if entry.Version != "" {
+		titleText = fmt.Sprintf("%s  %s  (by %s)", entry.Name, entry.Version, entry.Author)
+	}
 	title := widget.NewLabelWithStyle(
-		fmt.Sprintf("%s  %s  (by %s)", entry.Name, entry.Version, entry.Author),
+		titleText,
 		fyne.TextAlignLeading,
 		fyne.TextStyle{Bold: true},
 	)

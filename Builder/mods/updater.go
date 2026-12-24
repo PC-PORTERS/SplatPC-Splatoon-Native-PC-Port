@@ -170,6 +170,14 @@ func matchReleaseAsset(rel githubRelease, fileName, goos string) string {
 			return a.BrowserDownloadURL
 		}
 	}
+	if goos == "windows" || goos == "linux" {
+		wantExt := pluginExtensionForOS(goos)
+		for _, a := range rel.Assets {
+			if a.BrowserDownloadURL != "" && strings.HasSuffix(strings.ToLower(a.Name), wantExt) {
+				return a.BrowserDownloadURL
+			}
+		}
+	}
 	for _, a := range rel.Assets {
 		lower := strings.ToLower(a.Name)
 		if a.BrowserDownloadURL == "" {

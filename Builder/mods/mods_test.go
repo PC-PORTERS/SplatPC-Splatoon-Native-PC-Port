@@ -25,11 +25,15 @@ func TestCatalogContainsOnlineCoop(t *testing.T) {
 	if !ok {
 		t.Fatal("expected splatpc.online_coop in Catalog()")
 	}
-	if coop.Version != "v1.0.1" {
-		t.Fatalf("expected Online Co-op version v1.0.1, got %q", coop.Version)
+	if coop.Version != "" {
+		t.Fatalf("expected Online Co-op version to be dynamic (empty), got %q", coop.Version)
 	}
-	if coop.HomepageURL != "https://github.com/Idostuffman/SplatPC-Online-Coop/releases/tag/v1.0.1" {
+	if coop.HomepageURL != "https://github.com/Idostuffman/SplatPC-Online-Coop/releases/latest" {
 		t.Fatalf("unexpected homepage URL: %q", coop.HomepageURL)
+	}
+	if coop.WindowsAssetURL != "https://github.com/Idostuffman/SplatPC-Online-Coop/releases/latest/download/online_coop.dll" ||
+		coop.LinuxAssetURL != "https://github.com/Idostuffman/SplatPC-Online-Coop/releases/latest/download/online_coop.so" {
+		t.Fatalf("unexpected Online Co-op asset URLs: win=%q linux=%q", coop.WindowsAssetURL, coop.LinuxAssetURL)
 	}
 	if coop.WindowsFileName != "online_coop.dll" || coop.LinuxFileName != "online_coop.so" {
 		t.Fatalf("unexpected filenames: win=%q linux=%q", coop.WindowsFileName, coop.LinuxFileName)
@@ -39,11 +43,15 @@ func TestCatalogContainsOnlineCoop(t *testing.T) {
 	if !ok {
 		t.Fatal("expected offline_battle in Catalog()")
 	}
-	if offline.Version != "v1.1.1" {
-		t.Fatalf("expected Offline Battle version v1.1.1, got %q", offline.Version)
+	if offline.Version != "" {
+		t.Fatalf("expected Offline Battle version to be dynamic (empty), got %q", offline.Version)
 	}
-	if offline.HomepageURL != "https://github.com/Idostuffman/SplatPC-Offline-Battle/releases/tag/v1.1.1" {
+	if offline.HomepageURL != "https://github.com/Idostuffman/SplatPC-Offline-Battle/releases/latest" {
 		t.Fatalf("unexpected Offline Battle homepage URL: %q", offline.HomepageURL)
+	}
+	if offline.WindowsAssetURL != "https://github.com/Idostuffman/SplatPC-Offline-Battle/releases/latest/download/offline_battle.dll" ||
+		offline.LinuxAssetURL != "https://github.com/Idostuffman/SplatPC-Offline-Battle/releases/latest/download/offline_battle.so" {
+		t.Fatalf("unexpected Offline Battle asset URLs: win=%q linux=%q", offline.WindowsAssetURL, offline.LinuxAssetURL)
 	}
 	if offline.WindowsFileName != "offline_battle.dll" || offline.LinuxFileName != "offline_battle.so" {
 		t.Fatalf("unexpected Offline Battle filenames: win=%q linux=%q", offline.WindowsFileName, offline.LinuxFileName)
@@ -53,11 +61,15 @@ func TestCatalogContainsOnlineCoop(t *testing.T) {
 	if !ok {
 		t.Fatal("expected character_customizer in Catalog()")
 	}
-	if customizer.Version != "v1.1.1" {
-		t.Fatalf("expected Character Customizer version v1.1.1, got %q", customizer.Version)
+	if customizer.Version != "" {
+		t.Fatalf("expected Character Customizer version to be dynamic (empty), got %q", customizer.Version)
 	}
-	if customizer.HomepageURL != "https://github.com/Idostuffman/SplatPC-Character-Customizer/releases/tag/v1.1.1" {
+	if customizer.HomepageURL != "https://github.com/Idostuffman/SplatPC-Character-Customizer/releases/latest" {
 		t.Fatalf("unexpected Character Customizer homepage URL: %q", customizer.HomepageURL)
+	}
+	if customizer.WindowsAssetURL != "https://github.com/Idostuffman/SplatPC-Character-Customizer/releases/latest/download/character_customizer.dll" ||
+		customizer.LinuxAssetURL != "https://github.com/Idostuffman/SplatPC-Character-Customizer/releases/latest/download/character_customizer.so" {
+		t.Fatalf("unexpected Character Customizer asset URLs: win=%q linux=%q", customizer.WindowsAssetURL, customizer.LinuxAssetURL)
 	}
 	if customizer.WindowsFileName != "character_customizer.dll" || customizer.LinuxFileName != "character_customizer.so" {
 		t.Fatalf("unexpected Character Customizer filenames: win=%q linux=%q", customizer.WindowsFileName, customizer.LinuxFileName)
@@ -431,5 +443,67 @@ func TestListInstalledFilesDeleteAndInstallLocal(t *testing.T) {
 	files, _ = ListInstalledFiles(outDir, Catalog())
 	if len(files) != 0 {
 		t.Fatalf("expected mods dir empty after DeleteFile, got %+v", files)
+	}
+}
+
+func TestInstallSelectsAssetByOS(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mod.dll":
+			_, _ = w.Write([]byte("win-dll-bytes"))
+		case "/mod.so":
+			_, _ = w.Write([]byte("linux-so-bytes"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	entry := ModEntry{
+		ID:              "test.osselect",
+		Name:            "OS Select Mod",
+		Version:         "v1.0.0",
+		WindowsAssetURL: srv.URL + "/mod.dll",
+		LinuxAssetURL:   srv.URL + "/mod.so",
+		WindowsFileName: "os_select.dll",
+		LinuxFileName:   "os_select.so",
+	}
+
+	winDir := t.TempDir()
+	if err := installForOS(context.Background(), winDir, entry, "windows", srv.Client(), nil); err != nil {
+		t.Fatalf("windows installForOS failed: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(ModsDir(winDir), "os_select.dll")); err != nil || string(got) != "win-dll-bytes" {
+		t.Fatalf("expected windows binary, got err=%v data=%q", err, string(got))
+	}
+
+	linuxDir := t.TempDir()
+	if err := installForOS(context.Background(), linuxDir, entry, "linux", srv.Client(), nil); err != nil {
+		t.Fatalf("linux installForOS failed: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(ModsDir(linuxDir), "os_select.so")); err != nil || string(got) != "linux-so-bytes" {
+		t.Fatalf("expected linux binary, got err=%v data=%q", err, string(got))
+	}
+
+	if err := installForOS(context.Background(), t.TempDir(), entry, "darwin", srv.Client(), nil); err == nil {
+		t.Fatal("expected error for unsupported OS")
+	}
+
+	rel := githubRelease{
+		Assets: []struct {
+			Name               string `json:"name"`
+			BrowserDownloadURL string `json:"browser_download_url"`
+		}{
+			{Name: "renamed-linux.so", BrowserDownloadURL: "https://example.com/renamed-linux.so"},
+			{Name: "renamed-win.dll", BrowserDownloadURL: "https://example.com/renamed-win.dll"},
+			{Name: "pkg-linux.tar.gz", BrowserDownloadURL: "https://example.com/pkg-linux.tar.gz"},
+			{Name: "pkg-win.zip", BrowserDownloadURL: "https://example.com/pkg-win.zip"},
+		},
+	}
+	if got := matchReleaseAsset(rel, "other.dll", "windows"); got != "https://example.com/renamed-win.dll" {
+		t.Fatalf("expected windows .dll fallback, got %q", got)
+	}
+	if got := matchReleaseAsset(rel, "other.so", "linux"); got != "https://example.com/renamed-linux.so" {
+		t.Fatalf("expected linux .so fallback, got %q", got)
 	}
 }

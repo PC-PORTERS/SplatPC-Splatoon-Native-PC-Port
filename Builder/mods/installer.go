@@ -108,6 +108,11 @@ func InstalledSummary(outputDir string, entries []ModEntry) string {
 
 // Install downloads and installs entry into <outputDir>/mods/.
 func Install(ctx context.Context, outputDir string, entry ModEntry, onProgress func(downloaded, total int64)) error {
+	if strings.TrimSpace(entry.Version) == "" && strings.TrimSpace(entry.GitHubRepo) != "" {
+		if info, err := CheckUpdate(ctx, outputDir, entry); err == nil && info.AssetURL != "" {
+			return InstallUpdate(ctx, outputDir, entry, info, onProgress)
+		}
+	}
 	return installForOS(ctx, outputDir, entry, runtime.GOOS, http.DefaultClient, onProgress)
 }
 
