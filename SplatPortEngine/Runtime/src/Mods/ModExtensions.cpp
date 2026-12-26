@@ -4,6 +4,7 @@
 #include "Mods/ModLoader.hpp"
 #include "Gx2/RenderApi.hpp"
 #include "Ui/ImGuiOverlay.hpp"
+#include "Utils.hpp"
 #include <algorithm>
 
 #include <mutex>
@@ -166,15 +167,25 @@ static void SyncExtFlagsLocked() {
     Detail::HasSdlEventHooksFlag.store(!SdlEventEntries().empty(), std::memory_order_relaxed);
 }
 
-SplatModHookHandle ApiAddMenuPage(const char* Title, SplatModMenuPageCallback Draw, SplatModMenuStatusCallback Status,
-                                  void* User) {
+SplatModHookHandle ApiSetMenuPage(const char* Title, SplatModMenuPageCallback Draw, void* User) {
     if (!Title || !*Title || !Draw) return 0;
+    const std::string Owner = ActiveModId();
+    {
+        std::lock_guard Lock(ExtMutex());
+        for (const auto& P : MenuPages()) {
+            if (P.OwnerModId == Owner) {
+                Utils::TraceLog(Utils::LogLevel::Warning, "mods",
+                                "Mod '%s' tried to register a second menu page '%s' (only one page per mod is allowed)",
+                                Owner.c_str(), Title);
+                return 0;
+            }
+        }
+    }
     EnsureOwnerScopeInvokerRegistered();
-    const SplatModHookHandle UiHandle =
-        Renderer::Ui::RegisterMenuPage(Title, Draw, Status, User, ActiveModId().c_str());
+    const SplatModHookHandle UiHandle = Renderer::Ui::RegisterMenuPage(Title, Draw, User, Owner.c_str());
     const uint64_t Handle = UiHandle ? UiHandle : AllocateHandle();
     std::lock_guard Lock(ExtMutex());
-    MenuPages().push_back({Handle, ActiveModId(), Title, Draw, Status, User});
+    MenuPages().push_back({Handle, Owner, Title, Draw, User});
     return Handle;
 }
 

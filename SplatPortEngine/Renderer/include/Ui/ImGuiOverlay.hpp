@@ -39,12 +39,14 @@ bool ConsumeSimpleOverlayChanged();
 void OpenQuitConfirmation();
 bool IsQuitConfirmationOpen();
 
-SplatModHookHandle RegisterMenuPage(const char* Title, SplatModMenuPageCallback Draw, SplatModMenuStatusCallback Status,
-                                    void* User, const char* Owner = nullptr);
+using SettingsTabStatusCallback = const char* (*)(void* User);
+
+SplatModHookHandle RegisterMenuPage(const char* Title, SplatModMenuPageCallback Draw, void* User,
+                                    const char* Owner = nullptr);
 bool UnregisterMenuPage(SplatModHookHandle Handle);
 
 SplatModHookHandle RegisterSettingsTab(const char* Title, SplatModMenuPageCallback Draw,
-                                       SplatModMenuStatusCallback Status, void* User);
+                                       SettingsTabStatusCallback Status, void* User);
 bool UnregisterSettingsTab(SplatModHookHandle Handle);
 void OpenSettingsTab(const char* Title);
 void ToggleSettingsTab(const char* Title);

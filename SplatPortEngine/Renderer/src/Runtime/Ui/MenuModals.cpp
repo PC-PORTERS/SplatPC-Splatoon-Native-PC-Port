@@ -75,12 +75,11 @@ void BuildStartupModalWindow(OverlayState& S) {
 
 } // namespace Detail
 
-SplatModHookHandle RegisterMenuPage(const char* Title, SplatModMenuPageCallback Draw, SplatModMenuStatusCallback Status,
-                                    void* User, const char* Owner) {
+SplatModHookHandle RegisterMenuPage(const char* Title, SplatModMenuPageCallback Draw, void* User, const char* Owner) {
     auto& S = Detail::GetOverlayState();
     const uint64_t Handle = S.NextHandle.fetch_add(1u, std::memory_order_relaxed);
     std::lock_guard Lock(S.ExtensionsMutex);
-    S.ModPages.push_back({Handle, Title ? Title : "Mod", Draw, Status, User, Owner ? Owner : ""});
+    S.ModPages.push_back({Handle, Title ? Title : "Mod", Draw, User, Owner ? Owner : ""});
     return Handle;
 }
 
@@ -97,7 +96,7 @@ bool UnregisterMenuPage(SplatModHookHandle Handle) {
 }
 
 SplatModHookHandle RegisterSettingsTab(const char* Title, SplatModMenuPageCallback Draw,
-                                       SplatModMenuStatusCallback Status, void* User) {
+                                       SettingsTabStatusCallback Status, void* User) {
     return GetSubSettingRegistry().Register<Detail::CallbackSubSetting>(Title ? Title : "Settings", Draw, Status, User);
 }
 

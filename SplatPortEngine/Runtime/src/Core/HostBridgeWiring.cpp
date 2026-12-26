@@ -115,7 +115,7 @@ static void ListModsCb(std::vector<Renderer::HostModEntry>& OutMods, void*) {
     OutMods.clear();
     OutMods.reserve(Loaded.size());
     for (const auto& M : Loaded) {
-        OutMods.push_back({M.Id, M.Name, M.Version, M.Author, M.FileName, M.Enabled, M.Initialized});
+        OutMods.push_back({M.Id, M.Name, M.Version, M.Author, M.FileName, M.Enabled, M.Initialized, M.MainPage});
     }
 }
 static bool SetModEnabledCb(const char* ModId, bool Enabled, std::string* OutError, void*) {

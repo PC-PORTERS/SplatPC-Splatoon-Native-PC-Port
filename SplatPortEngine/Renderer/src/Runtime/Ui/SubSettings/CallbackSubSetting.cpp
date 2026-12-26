@@ -6,7 +6,7 @@
 namespace SplatPortEngine::Renderer::Ui::Detail {
 
 CallbackSubSetting::CallbackSubSetting(std::string TitleValue, SplatModMenuPageCallback DrawCb,
-                                       SplatModMenuStatusCallback StatusCb, void* UserPtr, int Order)
+                                       SettingsTabStatusCallback StatusCb, void* UserPtr, int Order)
     : TitleValue(TitleValue.empty() ? "Settings" : std::move(TitleValue)), DrawCb(DrawCb), StatusCb(StatusCb),
       UserPtr(UserPtr), Order(Order) {}
 

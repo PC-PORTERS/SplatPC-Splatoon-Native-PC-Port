@@ -44,7 +44,7 @@ SPLATMOD_EXPORT bool splatmod_init(const SplatModHost* Host) {
     if (!Host || Host->abi_version != SPLATMOD_ABI_VERSION || Host->struct_size < sizeof(SplatModHost)) return false;
     HostPtr = Host;
     GuestHookHandle = Host->hook_guest(0x02000100u, &OnTestGuestCall, &GuestOriginal, SPLATMOD_PRIORITY_HIGH);
-    MenuHandle = Host->add_menu_page("TestModPage", &DrawTestPage, nullptr, nullptr);
+    MenuHandle = Host->set_menu_page("TestModPage", &DrawTestPage, nullptr);
     SwapHandle = Host->add_frame_swap_hook(&OnTestFrameSwap, nullptr);
     Host->log(SPLATMOD_LOG_INFO, "testmod", "initialized rev=%u", Host->game_revision);
     return GuestHookHandle != 0 && MenuHandle != 0 && SwapHandle != 0;

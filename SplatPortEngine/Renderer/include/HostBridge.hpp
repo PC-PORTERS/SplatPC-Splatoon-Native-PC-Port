@@ -15,6 +15,7 @@ struct HostModEntry {
     std::string FileName;
     bool Enabled{true};
     bool Initialized{false};
+    uint64_t MainPage{0};
 };
 
 // Callbacks supplied by Runtime so Renderer stays decoupled from OS, audio, and mod hosting.

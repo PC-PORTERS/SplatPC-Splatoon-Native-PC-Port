@@ -275,7 +275,7 @@ static SplatModHost HostInstance = {
     &ApiMemoryAccessible,
     &ApiWriteMemory,
     &ApiIsOnlineMode,
-    &ApiAddMenuPage,
+    &ApiSetMenuPage,
     &ApiAddVpadHook,
     &ApiAddKpadProvider,
     &ApiAddAudioTap,

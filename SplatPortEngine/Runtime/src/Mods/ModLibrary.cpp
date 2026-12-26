@@ -118,12 +118,24 @@ bool HasMods() {
     return !ModDetail::LoadedMods().empty();
 }
 std::vector<ModSummary> ListMods() {
-    std::lock_guard Lock(ModDetail::ModMutex());
     std::vector<ModSummary> Out;
-    Out.reserve(ModDetail::LoadedMods().size());
-    for (const auto& M : ModDetail::LoadedMods()) {
-        const std::string FileName = std::filesystem::path(M.Path).filename().string();
-        Out.push_back({M.Id, M.Name, M.Version, M.Author, FileName, M.Enabled, M.Initialized});
+    {
+        std::lock_guard Lock(ModDetail::ModMutex());
+        Out.reserve(ModDetail::LoadedMods().size());
+        for (const auto& M : ModDetail::LoadedMods()) {
+            const std::string FileName = std::filesystem::path(M.Path).filename().string();
+            Out.push_back({M.Id, M.Name, M.Version, M.Author, FileName, M.Enabled, M.Initialized, 0u});
+        }
+    }
+
+    const auto Pages = ListMenuPages();
+    for (auto& M : Out) {
+        for (const auto& P : Pages) {
+            if (P.OwnerModId == M.Id && P.Handle != 0u) {
+                M.MainPage = P.Handle;
+                break;
+            }
+        }
     }
     return Out;
 }

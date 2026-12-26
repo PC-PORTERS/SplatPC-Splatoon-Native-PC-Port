@@ -17,6 +17,7 @@ struct ModSummary {
     std::string FileName;
     bool Enabled{true};
     bool Initialized{false};
+    uint64_t MainPage{0};
 };
 
 struct ModMenuPageView {
@@ -24,7 +25,6 @@ struct ModMenuPageView {
     std::string OwnerModId;
     std::string Title;
     SplatModMenuPageCallback Draw{nullptr};
-    SplatModMenuStatusCallback Status{nullptr};
     void* User{nullptr};
 };
 

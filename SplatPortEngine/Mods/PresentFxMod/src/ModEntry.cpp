@@ -59,20 +59,6 @@ static int DrawMenuTab(const SplatModUi* Ui, void*) {
     return SPLATMOD_MENU_STAY;
 }
 
-static const char* MenuTabStatus(void*) {
-    const ModState& State = GetModState();
-    static constexpr const char* AaNames[3] = {"Off", "FXAA", "SMAA"};
-    static constexpr const char* UpNames[3] = {"", "+FSR", "+Anime4K"};
-    const int Aa = std::clamp(State.AaMode.load(std::memory_order_relaxed), 0, 2);
-    const int Up = std::clamp(State.Upscaler.load(std::memory_order_relaxed), 0, 2);
-    static char StatusBuf[32];
-    if (Aa == 0 && Up == 0) return "Off";
-    if (Aa == 0) return Up == 1 ? "FSR 1.0" : "Anime4K";
-    if (Up == 0) return AaNames[Aa];
-    std::snprintf(StatusBuf, sizeof(StatusBuf), "%s%s", AaNames[Aa], UpNames[Up]);
-    return StatusBuf;
-}
-
 } // namespace SplatPortEngine::Mods::PresentFx
 
 SPLATMOD_EXPORT const SplatModInfo* splatmod_info(void) {
@@ -90,8 +76,8 @@ SPLATMOD_EXPORT bool splatmod_init(const SplatModHost* Host) {
     State.Host = Host;
     LoadConfig();
 
-    if (Host->add_menu_page) {
-        State.MenuHandle = Host->add_menu_page("Present FX", &DrawMenuTab, &MenuTabStatus, nullptr);
+    if (Host->set_menu_page) {
+        State.MenuHandle = Host->set_menu_page("Present FX", &DrawMenuTab, nullptr);
     }
     if (Host->set_render_hook) {
         SplatModRenderCallbacks Callbacks{};

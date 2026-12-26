@@ -121,11 +121,12 @@ SubSettingAction ModsSubSetting::Draw(const SubSettingContext& Context) {
 
     if (LoadedMods.empty()) {
         ImGui::TextDisabled("No mods installed in mods/.");
-    } else if (ImGui::BeginTable("##mods_table", 2,
+    } else if (ImGui::BeginTable("##mods_table", 3,
                                  ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg |
                                      ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn("mod", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("actions", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("menu", ImGuiTableColumnFlags_WidthFixed);
 
         for (const auto& Mod : LoadedMods) {
             ImGui::TableNextRow();
@@ -155,6 +156,7 @@ SubSettingAction ModsSubSetting::Draw(const SubSettingContext& Context) {
             }
             ImGui::EndGroup();
 
+            // Delete button
             ImGui::TableSetColumnIndex(1);
             if (Host.DeleteMod) {
                 if (ConfirmDeleteModId == Mod.Id) {
@@ -175,6 +177,13 @@ SubSettingAction ModsSubSetting::Draw(const SubSettingContext& Context) {
                     ConfirmDeleteModId = Mod.Id;
                 }
             }
+            // Mod menu button
+            ImGui::TableSetColumnIndex(2);
+            if (Mod.MainPage != 0u && ImGui::SmallButton("Open Menu")) {
+                EmbeddedModPage = Mod.MainPage;
+                S.ModPageDirectOpen.store(false, std::memory_order_release);
+            }
+
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -185,24 +194,6 @@ SubSettingAction ModsSubSetting::Draw(const SubSettingContext& Context) {
         ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", ModToggleError.c_str());
     }
 
-    if (!ModPages.empty()) {
-        ImGui::Spacing();
-        ImGui::SeparatorText("Mod Menus");
-        for (const auto& P : ModPages) {
-            if (ImGui::Button(P.Title.c_str())) {
-                EmbeddedModPage = P.Handle;
-                S.ModPageDirectOpen.store(false, std::memory_order_release);
-            }
-            if (P.Status) {
-                const char* St = nullptr;
-                InvokeWithOwner(P.Owner, [&]() { St = P.Status(P.User); });
-                if (St && *St) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("%s", St);
-                }
-            }
-        }
-    }
     return SubSettingAction::Stay;
 }
 

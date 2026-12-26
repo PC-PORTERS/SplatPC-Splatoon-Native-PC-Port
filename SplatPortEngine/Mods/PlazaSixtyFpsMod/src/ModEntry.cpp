@@ -50,12 +50,6 @@ int DrawPlazaTab(const SplatModUi* Ui, void*) {
     return SPLATMOD_MENU_STAY;
 }
 
-const char* PlazaTabStatus(void*) {
-    const ModState& State = GetModState();
-    if (!State.Addrs.Supported) return "Unsupported (not v288)";
-    return State.Enabled.load(std::memory_order_relaxed) ? "On" : "Off";
-}
-
 } // namespace SplatPortEngine::Mods::PlazaSixtyFps
 
 SPLATMOD_EXPORT const SplatModInfo* splatmod_info(void) {
@@ -75,8 +69,8 @@ SPLATMOD_EXPORT bool splatmod_init(const SplatModHost* Host) {
     State.EnvMode = ReadEnvMode();
     State.Enabled.store(State.Addrs.Supported && State.EnvMode != 0, std::memory_order_relaxed);
 
-    if (Host->add_menu_page) {
-        State.MenuHandle = Host->add_menu_page("Plaza 60 FPS", &DrawPlazaTab, &PlazaTabStatus, nullptr);
+    if (Host->set_menu_page) {
+        State.MenuHandle = Host->set_menu_page("Plaza 60 FPS", &DrawPlazaTab, nullptr);
     }
 
     if (!State.Addrs.Supported) {

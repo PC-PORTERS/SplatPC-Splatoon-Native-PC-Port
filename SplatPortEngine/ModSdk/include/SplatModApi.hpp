@@ -7,7 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#define SPLATMOD_ABI_VERSION 3u
+#define SPLATMOD_ABI_VERSION 4u
 
 #ifdef __cplusplus
 #if defined(_WIN32)
@@ -263,7 +263,6 @@ typedef void (*SplatModAudioCallback)(const float* stereo_frames, uint32_t frame
 typedef bool (*SplatModCaptureQuery)(uint32_t* out_view, uint32_t* out_width, uint32_t* out_height, void* user);
 typedef void (*SplatModCaptureSubmit)(const uint8_t* rgba, uint32_t width, uint32_t height, void* user);
 typedef int (*SplatModMenuPageCallback)(const SplatModUi* ui, void* user);
-typedef const char* (*SplatModMenuStatusCallback)(void* user);
 typedef void (*SplatModFrameSwapCallback)(uint8_t* mem, uint64_t swap_count, void* user);
 typedef bool (*SplatModSdlEventCallback)(const void* sdl_event, void* user);
 
@@ -295,8 +294,7 @@ typedef struct SplatModHost {
     void (*write_memory)(uint8_t* mem, uint32_t addr, const void* bytes, uint32_t size);
     bool (*is_online_mode)(void);
 
-    SplatModHookHandle (*add_menu_page)(const char* title, SplatModMenuPageCallback draw,
-                                        SplatModMenuStatusCallback status, void* user);
+    SplatModHookHandle (*set_menu_page)(const char* title, SplatModMenuPageCallback draw, void* user);
     SplatModHookHandle (*add_vpad_hook)(SplatModVpadCallback cb, void* user);
     SplatModHookHandle (*add_kpad_provider)(SplatModKpadProvider provider, void* user);
     SplatModHookHandle (*add_audio_tap)(SplatModAudioCallback cb, void* user);

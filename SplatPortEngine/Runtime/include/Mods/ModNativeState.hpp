@@ -58,8 +58,7 @@ struct ExtensionEntry {
     std::string OwnerModId;
 };
 
-SplatModHookHandle ApiAddMenuPage(const char* Title, SplatModMenuPageCallback Draw, SplatModMenuStatusCallback Status,
-                                  void* User);
+SplatModHookHandle ApiSetMenuPage(const char* Title, SplatModMenuPageCallback Draw, void* User);
 SplatModHookHandle ApiAddVpadHook(SplatModVpadCallback Cb, void* User);
 SplatModHookHandle ApiAddKpadProvider(SplatModKpadProvider Provider, void* User);
 SplatModHookHandle ApiAddAudioTap(SplatModAudioCallback Cb, void* User);
