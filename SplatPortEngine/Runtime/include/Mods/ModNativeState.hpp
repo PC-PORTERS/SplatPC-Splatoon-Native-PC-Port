@@ -26,6 +26,7 @@ struct LoadedMod {
     SplatModShutdownFn Shutdown{nullptr};
     bool Enabled{true};
     bool Initialized{false};
+    ModMenuPageView MenuPage{};
 };
 
 std::mutex& ModMutex();

@@ -53,10 +53,6 @@ std::vector<ExtensionEntry>& SdlEventEntries() {
     static std::vector<ExtensionEntry> V;
     return V;
 }
-std::vector<ModMenuPageView>& MenuPages() {
-    static std::vector<ModMenuPageView> V;
-    return V;
-}
 ExtensionEntry& CaptureEntry() {
     static ExtensionEntry C;
     return C;
@@ -170,22 +166,46 @@ static void SyncExtFlagsLocked() {
 SplatModHookHandle ApiSetMenuPage(const char* Title, SplatModMenuPageCallback Draw, void* User) {
     if (!Title || !*Title || !Draw) return 0;
     const std::string Owner = ActiveModId();
+    uint64_t ReplacedHandle = 0;
     {
-        std::lock_guard Lock(ExtMutex());
-        for (const auto& P : MenuPages()) {
-            if (P.OwnerModId == Owner) {
-                Utils::TraceLog(Utils::LogLevel::Warning, "mods",
-                                "Mod '%s' tried to register a second menu page '%s' (only one page per mod is allowed)",
-                                Owner.c_str(), Title);
-                return 0;
+        std::lock_guard Lock(ModMutex());
+        LoadedMod* Target = nullptr;
+        for (auto& M : LoadedMods()) {
+            if (M.Id == Owner) {
+                Target = &M;
+                break;
             }
         }
+        if (!Target) {
+            Utils::TraceLog(Utils::LogLevel::Warning, "mods", "Cannot set menu page '%s' for unknown mod '%s'", Title,
+                            Owner.c_str());
+            return 0;
+        }
+        if (Target->MenuPage.Handle != 0u) {
+            ReplacedHandle = Target->MenuPage.Handle;
+            Target->MenuPage = {};
+        }
     }
+    if (ReplacedHandle != 0u) Renderer::Ui::UnregisterMenuPage(ReplacedHandle);
+
     EnsureOwnerScopeInvokerRegistered();
     const SplatModHookHandle UiHandle = Renderer::Ui::RegisterMenuPage(Title, Draw, User, Owner.c_str());
     const uint64_t Handle = UiHandle ? UiHandle : AllocateHandle();
-    std::lock_guard Lock(ExtMutex());
-    MenuPages().push_back({Handle, Owner, Title, Draw, User});
+    bool Stored = false;
+    {
+        std::lock_guard Lock(ModMutex());
+        for (auto& M : LoadedMods()) {
+            if (M.Id == Owner && M.MenuPage.Handle == 0u) {
+                M.MenuPage = ModMenuPageView{Handle, Owner, Title, Draw, User};
+                Stored = true;
+                break;
+            }
+        }
+    }
+    if (!Stored) {
+        if (UiHandle != 0u) Renderer::Ui::UnregisterMenuPage(UiHandle);
+        return 0;
+    }
     return Handle;
 }
 
@@ -268,14 +288,25 @@ bool ApiUnhookExtension(SplatModHookHandle Handle) {
         return true;
     }
     Renderer::Ui::UnregisterMenuPage(Handle);
+    bool Removed = false;
+    {
+        std::lock_guard Lock(ModMutex());
+        for (auto& M : LoadedMods()) {
+            if (M.MenuPage.Handle == Handle) {
+                M.MenuPage = {};
+                Removed = true;
+                break;
+            }
+        }
+    }
     std::lock_guard Lock(ExtMutex());
     auto Erase = [Handle](auto& Vec) {
         const size_t Old = Vec.size();
         std::erase_if(Vec, [Handle](const auto& E) { return E.Handle == Handle; });
         return Vec.size() != Old;
     };
-    bool Removed = Erase(VpadEntries()) | Erase(KpadEntries()) | Erase(AudioEntries()) | Erase(FrameSwapEntries()) |
-                   Erase(SdlEventEntries()) | Erase(MenuPages());
+    Removed = Removed | Erase(VpadEntries()) | Erase(KpadEntries()) | Erase(AudioEntries()) |
+              Erase(FrameSwapEntries()) | Erase(SdlEventEntries());
     if (CaptureEntry().Handle == Handle) {
         CaptureEntry() = {};
         Removed = true;
@@ -288,16 +319,22 @@ void ResetAllExtensions() {
     Renderer::ModRenderBridge::Clear();
     std::vector<uint64_t> RemovedPages;
     {
+        std::lock_guard Lock(ModMutex());
+        for (auto& M : LoadedMods()) {
+            if (M.MenuPage.Handle != 0u) {
+                RemovedPages.push_back(M.MenuPage.Handle);
+                M.MenuPage = {};
+            }
+        }
+    }
+    {
         std::lock_guard Lock(ExtMutex());
-        RemovedPages.reserve(MenuPages().size());
-        for (const auto& P : MenuPages()) RemovedPages.push_back(P.Handle);
         VpadEntries().clear();
         KpadEntries().clear();
         AudioEntries().clear();
         FrameSwapEntries().clear();
         SdlEventEntries().clear();
         CaptureEntry() = {};
-        MenuPages().clear();
         RenderHooks().clear();
         RenderHooksPendingGpu().clear();
         WindowTitleOverride().clear();
@@ -318,9 +355,19 @@ void ResetAllExtensions() {
 
 bool ResetExtensionsByOwner(const std::string& ModId) {
     if (ModId.empty()) return false;
-    std::vector<uint64_t> RemovedPages;
+    uint64_t RemovedPage = 0;
     std::vector<uint64_t> RenderHandles;
     bool HasPendingGpu = false;
+    {
+        std::lock_guard Lock(ModMutex());
+        for (auto& M : LoadedMods()) {
+            if (M.Id == ModId && M.MenuPage.Handle != 0u) {
+                RemovedPage = M.MenuPage.Handle;
+                M.MenuPage = {};
+                break;
+            }
+        }
+    }
     {
         std::lock_guard Lock(ExtMutex());
         auto EraseByOwner = [&ModId](auto& Vec) {
@@ -331,13 +378,6 @@ bool ResetExtensionsByOwner(const std::string& ModId) {
         EraseByOwner(AudioEntries());
         EraseByOwner(FrameSwapEntries());
         EraseByOwner(SdlEventEntries());
-        std::erase_if(MenuPages(), [&ModId, &RemovedPages](const ModMenuPageView& P) {
-            if (P.OwnerModId == ModId) {
-                RemovedPages.push_back(P.Handle);
-                return true;
-            }
-            return false;
-        });
         if (CaptureEntry().OwnerModId == ModId) CaptureEntry() = {};
         std::erase_if(RenderHooks(), [&ModId, &RenderHandles](const auto& Entry) {
             if (Entry.second == ModId) {
@@ -349,9 +389,9 @@ bool ResetExtensionsByOwner(const std::string& ModId) {
         HasPendingGpu = RenderHooksPendingGpu().contains(ModId);
         SyncExtFlagsLocked();
     }
-    for (uint64_t H : RemovedPages) {
-        Renderer::Ui::UnregisterMenuPage(H);
-        uint64_t Expected = H;
+    if (RemovedPage != 0) {
+        Renderer::Ui::UnregisterMenuPage(RemovedPage);
+        uint64_t Expected = RemovedPage;
         OpenMenuPageReq().compare_exchange_strong(Expected, 0, std::memory_order_acq_rel);
     }
     for (uint64_t H : RenderHandles) Renderer::ModRenderBridge::UnregisterCallbacks(H);

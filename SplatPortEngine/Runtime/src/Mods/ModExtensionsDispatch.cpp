@@ -16,7 +16,6 @@ std::vector<ExtensionEntry>& KpadEntries();
 std::vector<ExtensionEntry>& AudioEntries();
 std::vector<ExtensionEntry>& FrameSwapEntries();
 std::vector<ExtensionEntry>& SdlEventEntries();
-std::vector<ModMenuPageView>& MenuPages();
 ExtensionEntry& CaptureEntry();
 std::string& WindowTitleOverride();
 std::atomic<bool>& RelativeMouseChangedFlag();
@@ -101,8 +100,14 @@ bool Detail::DispatchSdlEventHooks(const void* SdlEvent) {
 }
 
 std::vector<ModMenuPageView> ListMenuPages() {
-    std::lock_guard Lock(ModDetail::ExtMutex());
-    return ModDetail::MenuPages();
+    std::lock_guard Lock(ModDetail::ModMutex());
+    std::vector<ModMenuPageView> Out;
+    for (const auto& M : ModDetail::LoadedMods()) {
+        if (M.MenuPage.Handle != 0u) {
+            Out.push_back(M.MenuPage);
+        }
+    }
+    return Out;
 }
 
 bool QueryFrameCapture(uint32_t* OutView, uint32_t* OutWidth, uint32_t* OutHeight) {
