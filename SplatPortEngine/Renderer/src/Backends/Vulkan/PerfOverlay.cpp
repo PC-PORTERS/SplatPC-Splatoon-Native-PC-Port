@@ -194,7 +194,8 @@ void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t H
 
     ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_FirstUseEver);
     bool Open = true;
-    if (ImGui::Begin("Performance", &Open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
+    if (ImGui::Begin("Performance", &Open,
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove)) {
         const float DisplayFps = AvgFps > 0.0f ? AvgFps : CurFps;
         ImGui::TextColored(FpsColor(DisplayFps), "%.0f FPS", DisplayFps);
         ImGui::SameLine();
@@ -260,6 +261,27 @@ void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t H
             ImGui::Text("  %-18s %5.2f ms (%llu)", Name ? Name : "fn", double(E.Ns) / 1e6,
                         static_cast<unsigned long long>(E.Calls));
         }
+
+        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+        if (ImGui::CollapsingHeader("Shader infos")) {
+            if (S.PendingCompiles > 0u) {
+                ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f), "Shaders compiling (%llu pending)",
+                                   static_cast<unsigned long long>(S.PendingCompiles));
+            } else if (S.ShaderCompiling) {
+                ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f), "Shaders compiling");
+            } else {
+                ImGui::TextDisabled("Shaders idle");
+            }
+            const uint64_t Modules = Vulkan::GetShaderModuleCount();
+            ImGui::Text("Shaders loaded %llu", static_cast<unsigned long long>(Modules));
+            ImGui::TextDisabled("  %llu compiled, %llu disk cache hits",
+                                static_cast<unsigned long long>(S.ShaderCompiles),
+                                static_cast<unsigned long long>(S.ShaderHits));
+            ImGui::Text("Skipped draws %llu (%llu/frame)", static_cast<unsigned long long>(S.SkippedDraws),
+                        static_cast<unsigned long long>(S.SkippedDrawsPerFrame));
+        }
+
+        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
         if (ImGui::CollapsingHeader("Backend")) {
             const auto& Caps = Vulkan::GetCaps();
             ImGui::Text("Device %s", Caps.DeviceName.c_str());
@@ -281,32 +303,6 @@ void BuildPerformanceAndDebugWindows(OverlayState& S, uint32_t Width, uint32_t H
     }
     ImGui::End();
     if (!Open) SetPerfOverlayVisible(false);
-
-    ImGui::SetNextWindowPos(ImVec2(12.0f, 340.0f), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Debug", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
-        if (S.PendingCompiles > 0u) {
-            ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f), "Shaders compiling (%llu pending)",
-                               static_cast<unsigned long long>(S.PendingCompiles));
-        } else if (S.ShaderCompiling) {
-            ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f), "Shaders compiling");
-        } else {
-            ImGui::TextDisabled("Shaders idle");
-        }
-        const uint64_t Modules = Vulkan::GetShaderModuleCount();
-        ImGui::Text("Shaders loaded %llu", static_cast<unsigned long long>(Modules));
-        ImGui::TextDisabled("  %llu compiled, %llu disk cache hits", static_cast<unsigned long long>(S.ShaderCompiles),
-                            static_cast<unsigned long long>(S.ShaderHits));
-        ImGui::Text("Skipped draws %llu (%llu/frame)", static_cast<unsigned long long>(S.SkippedDraws),
-                    static_cast<unsigned long long>(S.SkippedDrawsPerFrame));
-        auto& Cfg = GetDisplayConfig();
-        bool AsyncCompile = Cfg.AsyncShaderCompile.load(std::memory_order_relaxed);
-        if (ImGui::Checkbox("Async shader compile", &AsyncCompile)) {
-            Cfg.AsyncShaderCompile.store(AsyncCompile, std::memory_order_relaxed);
-        }
-        bool Simple = IsSimpleOverlayVisible();
-        if (ImGui::Checkbox("Simple FPS overlay", &Simple)) SetSimpleOverlayVisible(Simple);
-    }
-    ImGui::End();
 }
 
 void BuildSimpleFpsOverlay(OverlayState& S) {
