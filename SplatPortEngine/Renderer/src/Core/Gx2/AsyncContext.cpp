@@ -28,10 +28,9 @@ std::atomic<uint64_t> FlushCount{0};
 std::atomic<uint64_t> FinishCount{0};
 
 static void RecordRenderBusyNs(uint64_t BusyNs) {
-    if (!IsPerfEnabled()) return;
+    if (!IsRenderBusyEnabled()) return;
     constexpr size_t Idx = static_cast<size_t>(PerfSlot::RenderBusy);
     PerfNs[Idx].fetch_add(BusyNs, std::memory_order_relaxed);
-    PerfCalls[Idx].fetch_add(1u, std::memory_order_relaxed);
 }
 
 static bool PopBatch(std::vector<QueueEntry>& Batch) {

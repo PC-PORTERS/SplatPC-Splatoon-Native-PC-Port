@@ -306,8 +306,6 @@ static void RenderOverlayWindows(Detail::OverlayState& S, const OverlayVisibilit
         Detail::BuildSettingsMenuWindow(S);
     Detail::BuildQuitConfirmationPopup(S);
 
-    Gx2::SetPerfLive(Vis.Perf);
-    Gx2::SetSimplePerfLive(Vis.Simple);
     ImGui::GetIO().FontGlobalScale = 1.0f;
     if (Vis.Perf) Detail::BuildPerformanceAndDebugWindows(S, Extent.width, Extent.height);
     if (Vis.Simple) Detail::BuildSimpleFpsOverlay(S);
@@ -320,6 +318,8 @@ ImDrawData* BeginOverlayFrame(VkExtent2D Extent) {
     Detail::RecordFrameInterval(S);
 
     const OverlayVisibility Vis = CollectOverlayVisibility(S);
+    Gx2::SetPerfLive(Vis.Perf);
+    Gx2::SetSimplePerfLive(Vis.Simple);
     const bool Active = HasAnyActiveOverlay(S, Vis);
     SyncOverlayInputs(S, Active && IsInteractiveOverlay(S, Vis));
     if (!Active) {
@@ -390,6 +390,8 @@ bool RenderOverlayDrawDataInActivePass(ImDrawData* DrawData, VkCommandBuffer Cb)
 void ShutdownOverlay() {
     auto& S = Detail::GetOverlayState();
     if (!S.Ready) return;
+    Gx2::SetPerfLive(false);
+    Gx2::SetSimplePerfLive(false);
     Detail::ClearModTextures();
     Detail::ResetMenuSessionState(S);
     ImGui_ImplVulkan_Shutdown();

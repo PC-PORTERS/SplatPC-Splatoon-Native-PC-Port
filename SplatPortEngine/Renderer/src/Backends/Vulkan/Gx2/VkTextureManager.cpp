@@ -115,9 +115,6 @@ void ResetTextureInvalidations() {
 bool TextureContentHash(uint8_t* Mem, const uint8_t* Data, uint64_t& OutHash) {
     Renderer::Gx2::PerfScope Scope(Renderer::Gx2::PerfSlot::TexHash);
     ++Counters().TextureHashes;
-    const uint64_t Total = uint64_t(ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::ImageSize)) +
-                           ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::MipmapSize);
-    Renderer::Gx2::RecordPerfBytes(Renderer::Gx2::PerfBytes::TexHash, Total);
     const bool Compressed = GetVkFormat(ReadDescriptorWord(Data, Renderer::Gx2::SurfaceOffset::Format)).Compressed;
     uint64_t H0 = Utils::XxHash64InitLane0;
     uint64_t H1 = Utils::XxHash64Prime2;

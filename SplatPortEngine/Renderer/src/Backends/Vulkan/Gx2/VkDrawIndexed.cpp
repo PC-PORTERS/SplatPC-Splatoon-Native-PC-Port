@@ -183,7 +183,6 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
             if (Cached && Cached->Slab) Vk::FreeBufferSlab(Cached->Slab, Cached->ReservedSerial);
             Stream.Span = Vk::AllocateUpload(IdxBytes, 16);
             if (!Stream.Span.Data) return;
-            Renderer::Gx2::RecordPerfBytes(Renderer::Gx2::PerfBytes::Index, IdxBytes);
             if (NeedSwap)
                 Internal::CopySwappedIndices(Stream.Span.Data, Mem + IdxGuestAddr, Count, IsU32);
             else
@@ -224,7 +223,6 @@ void DrawIndexed(uint32_t PrimType, uint32_t Count, uint32_t IndexType, uint32_t
     Stream.Type = VK_INDEX_TYPE_UINT32;
     Stream.Span = ::SplatPortEngine::Renderer::Vulkan::AllocateUpload(Expanded.size() * 4u, 16);
     if (!Stream.Span.Data) return;
-    Renderer::Gx2::RecordPerfBytes(Renderer::Gx2::PerfBytes::Index, Expanded.size() * 4u);
     std::memcpy(Stream.Span.Data, Expanded.data(), Expanded.size() * 4u);
     IndexScope.Stop();
     IssueDrawProgram(Internal::ResolveActiveProgram(Mem), Mem, PrimType, Stream.Count, FirstVertex, Stream);

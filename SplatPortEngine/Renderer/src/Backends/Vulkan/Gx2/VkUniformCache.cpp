@@ -162,10 +162,7 @@ inline void ResetLookupCaches() {
     if (Cached && Cached->Slab) Vk::FreeBufferSlab(Cached->Slab, Cached->ReservedSerial);
     const Vk::UploadSpan Span = Vk::AllocateUpload(Bytes, Align);
     if (!Span.Data) return {};
-    if (!Unchanged) {
-        Renderer::Gx2::RecordPerfBytes(Renderer::Gx2::PerfBytes::UniformBlock, Size);
-        ++Counters().UniformBufferUploads;
-    }
+    if (!Unchanged) ++Counters().UniformBufferUploads;
     std::memcpy(Span.Data, Mem + Addr, Size);
     if (Bytes > Size) std::memset(Span.Data + Size, 0, Bytes - Size);
     if (Span.ChunkId) {

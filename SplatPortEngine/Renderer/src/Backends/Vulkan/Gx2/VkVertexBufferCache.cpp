@@ -112,7 +112,6 @@ VboSlice CachedVertexBufferSlice(uint8_t* Mem, uint32_t Addr, uint32_t Size, uin
                 B.UsesSpan ? B.Span.ChunkId : 0u, Trusted};
     }
 
-    Renderer::Gx2::RecordPerfBytes(Renderer::Gx2::PerfBytes::Vertex, Size);
     ++Counters().VertexUploads;
     if (Untracked && !HasHash) Content = Utils::HashBytes(Mem + Addr, Size);
     if (B.Valid && B.Reuploads < 255u) ++B.Reuploads;

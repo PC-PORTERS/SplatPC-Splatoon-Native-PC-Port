@@ -60,7 +60,6 @@ set SPLATPORT_LOG_LEVEL=debug && Splatoon.exe
 | `SPLATPORT_SLEEP_TRACE` | `<file>` | Writes per-call-chain total sleep time to the file. |
 | `SPLATPORT_NET_TRACE` | `<file>` | Writes the nsysnet socket trace and enables the revision-288 error probe hooks. |
 | `SPLATPORT_NET_PROBE` | comma-separated guest addresses | Guest functions probed into the net trace (requires `SPLATPORT_NET_TRACE`). |
-| `SPLAT_PERF` | `<file>` | Appends GX2 renderer performance samples to the file. |
 | `SPLATPORT_STOP_ON_UNHANDLED` | off | Any non-empty value stops on an unknown guest jump target instead of logging and continuing. |
 
 ## Display, renderer and GPU

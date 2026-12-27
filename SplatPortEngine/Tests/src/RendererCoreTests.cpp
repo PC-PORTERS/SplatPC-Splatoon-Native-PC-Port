@@ -233,6 +233,50 @@ TEST_CASE("GX2 Perf snapshots and resets GPU draw count per frame", "[renderer][
     REQUIRE(GpuDrawCount.load(std::memory_order_relaxed) == 0u);
 }
 
+TEST_CASE("GX2 Perf flushes RenderBusy when only simple overlay is live", "[renderer][perf]") {
+    using namespace Renderer::Gx2;
+
+    constexpr size_t BusyIdx = static_cast<size_t>(PerfSlot::RenderBusy);
+    constexpr size_t DrawIdx = static_cast<size_t>(PerfSlot::Draw);
+    PerfNs[BusyIdx].store(0u, std::memory_order_relaxed);
+    PerfNs[DrawIdx].store(0u, std::memory_order_relaxed);
+    PerfLastNs[BusyIdx].store(0u, std::memory_order_relaxed);
+    PerfLastNs[DrawIdx].store(0u, std::memory_order_relaxed);
+
+    SetPerfLive(false);
+    SetSimplePerfLive(true);
+    REQUIRE_FALSE(IsPerfEnabled());
+    REQUIRE(IsRenderBusyEnabled());
+
+    PerfNs[BusyIdx].store(1234u, std::memory_order_relaxed);
+    PerfNs[DrawIdx].store(5678u, std::memory_order_relaxed);
+    FlushPerfFrame();
+    REQUIRE(PerfLastNs[BusyIdx].load(std::memory_order_relaxed) == 1234u);
+    REQUIRE(PerfNs[BusyIdx].load(std::memory_order_relaxed) == 0u);
+    REQUIRE(PerfLastNs[DrawIdx].load(std::memory_order_relaxed) == 0u);
+    REQUIRE(PerfNs[DrawIdx].load(std::memory_order_relaxed) == 5678u);
+
+    SetPerfLive(true);
+    SetSimplePerfLive(false);
+    REQUIRE(IsPerfEnabled());
+    REQUIRE(IsRenderBusyEnabled());
+
+    PerfNs[BusyIdx].store(42u, std::memory_order_relaxed);
+    FlushPerfFrame();
+    REQUIRE(PerfLastNs[BusyIdx].load(std::memory_order_relaxed) == 42u);
+    REQUIRE(PerfLastNs[DrawIdx].load(std::memory_order_relaxed) == 5678u);
+    REQUIRE(PerfNs[DrawIdx].load(std::memory_order_relaxed) == 0u);
+
+    SetPerfLive(false);
+    SetSimplePerfLive(false);
+    REQUIRE_FALSE(IsPerfEnabled());
+    REQUIRE_FALSE(IsRenderBusyEnabled());
+    PerfNs[BusyIdx].store(999u, std::memory_order_relaxed);
+    FlushPerfFrame();
+    REQUIRE(PerfLastNs[BusyIdx].load(std::memory_order_relaxed) == 42u);
+    PerfNs[BusyIdx].store(0u, std::memory_order_relaxed);
+}
+
 TEST_CASE("GX2 8K target scaling and anisotropic filtering eligibility", "[renderer][resolution][anisotropy]") {
     using namespace Renderer::Gx2;
     using Renderer::Backends::Gx2::Anisotropy::EffectiveAnisotropy;
