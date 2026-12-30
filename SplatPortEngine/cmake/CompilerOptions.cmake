@@ -1,6 +1,7 @@
 include_guard(GLOBAL)
 
 option(SPLATPORT_NATIVE_MARCH "Optimize Release builds for host CPU (-march=native)" ON)
+option(SPLATPORT_ENABLE_AVX2 "Enable AVX2 code generation and runtime-dispatched AVX2 code paths" ON)
 set(SPLATPORT_MSVC_JOBS "" CACHE STRING "Optional /MP process limit per MSVC target")
 
 function(SplatPortSetCompilerOptions Target)
@@ -58,7 +59,9 @@ function(SplatPortSetCompilerOptions Target)
             $<$<CONFIG:RelWithDebInfo>:-DNDEBUG>
         )
         if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
-            if(SPLATPORT_NATIVE_MARCH)
+            if(NOT SPLATPORT_ENABLE_AVX2)
+                set(_SplatPortArchFlag "-march=x86-64")
+            elseif(SPLATPORT_NATIVE_MARCH)
                 set(_SplatPortArchFlag "-march=native")
             else()
                 set(_SplatPortArchFlag "-march=x86-64-v3")
@@ -74,6 +77,14 @@ function(SplatPortSetCompilerOptions Target)
             target_compile_options(${Target} PRIVATE -Wno-maybe-uninitialized)
         endif()
     endif()
+
+    set(_SplatPortCanAvx2Hash 0)
+    if(SPLATPORT_ENABLE_AVX2
+       AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"
+       AND CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
+        set(_SplatPortCanAvx2Hash 1)
+    endif()
+    target_compile_definitions(${Target} PRIVATE SPLAT_CAN_AVX2_HASH=${_SplatPortCanAvx2Hash})
 
     if(SPLATPORT_HOST_DEBUG_INFO AND NOT Target STREQUAL "SplatPortGambit")
         if(MSVC)

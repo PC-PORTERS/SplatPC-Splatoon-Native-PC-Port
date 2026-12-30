@@ -21,6 +21,8 @@ cmake --build build --parallel
 | `SPLATPORT_ENABLE_ASAN` | `OFF` | Compile and link with AddressSanitizer. |
 | `SPLATPORT_HOST_DEBUG_INFO` | `OFF` | Emit `-g`/`/Zi` for host targets in Release (skips `SplatPortGambit`). |
 | `SPLATPORT_RENDERER_BACKEND` | `Vulkan` | GX2 converter backend, `Vulkan` or `Null`. Validated by CMake, invalid values are a fatal error. |
+| `SPLATPORT_NATIVE_MARCH` | `ON` | x86-64 GCC/Clang only: Release and RelWithDebInfo builds use `-march=native`; when `OFF`, they use `-march=x86-64-v3`. Ignored when `SPLATPORT_ENABLE_AVX2=OFF`. |
+| `SPLATPORT_ENABLE_AVX2` | `ON` | Compile runtime-dispatched AVX2 code paths and allow AVX2-capable codegen. When `OFF`, x86-64 GCC/Clang Release and RelWithDebInfo builds use `-march=x86-64` and every target is compiled with `SPLAT_CAN_AVX2_HASH=0`. |
 
 `CMAKE_BUILD_TYPE` defaults to `Release` when unset (`Debug`, `Release`, `RelWithDebInfo`, `MinSizeRel`).
 
@@ -57,6 +59,7 @@ The `Splatoon` target is only added when `${SPLATPORT_GENERATED_DIR}/Gambit_data
 | `SPLATPORT_BACKEND_VULKAN=1` | `SplatPortRenderer` (PRIVATE) | Set when `SPLATPORT_RENDERER_BACKEND=Vulkan`. |
 | `SPLATPORT_BACKEND_NULL=1` | `SplatPortRenderer` (PRIVATE) | Set when `SPLATPORT_RENDERER_BACKEND=Null`; selects the headless backend. |
 | `SPLATPORT_TEST_MOD_PATH` | `SplatPortTests` (PRIVATE) | Path of the test mod binary used by the runtime tests. |
+| `SPLAT_CAN_AVX2_HASH` | All targets (PRIVATE) | Always defined by `SplatPortSetCompilerOptions`: `1` on x86-64 GCC/Clang with `SPLATPORT_ENABLE_AVX2=ON`, `0` otherwise (MSVC, non-x86-64, or AVX2 disabled). |
 
 ### Optional macros
 

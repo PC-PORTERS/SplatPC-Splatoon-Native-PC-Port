@@ -9,11 +9,11 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
-#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__GNUC__) || defined(__clang__))
-#define SPLAT_CAN_AVX2_HASH 1
+#ifndef SPLAT_CAN_AVX2_HASH
+#error "SPLAT_CAN_AVX2_HASH must be defined by the build system"
+#endif
+#if SPLAT_CAN_AVX2_HASH
 #include <immintrin.h>
-#else
-#define SPLAT_CAN_AVX2_HASH 0
 #endif
 
 namespace SplatPortEngine::Utils::Detail {
