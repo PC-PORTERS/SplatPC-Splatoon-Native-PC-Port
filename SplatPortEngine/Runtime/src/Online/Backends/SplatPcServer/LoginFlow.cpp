@@ -77,8 +77,8 @@ public:
         return true;
     }
 
-    bool Signup(uint32_t Pid, const std::string& Password, std::string& OutUuid, std::string& OutToken,
-                uint32_t& OutRmcError, std::string& OutError) override {
+    bool Signup(uint32_t Pid, const std::string& Password, const std::string& Pseudo, std::string& OutUuid,
+                std::string& OutToken, uint32_t& OutRmcError, std::string& OutError) override {
         OutUuid.clear();
         OutToken.clear();
         OutRmcError = 0u;
@@ -87,6 +87,7 @@ public:
         Net::NexStreamWriter Params;
         Params.WriteU32(Pid);
         Params.WriteText(Password);
+        Params.WriteText(Pseudo);
         std::vector<uint8_t> Body;
         if (!Client.Call(Net::NexProtoAuth, MethodSignup, Params.Bytes(), OutRmcError, Body, Timeout, OutError)) {
             return false;
@@ -103,12 +104,13 @@ public:
         return true;
     }
 
-    bool CheckAccount(uint32_t Pid, uint32_t& OutRmcError, std::string& OutError) override {
+    bool CheckAccount(uint32_t Pid, const std::string& Pseudo, uint32_t& OutRmcError, std::string& OutError) override {
         OutRmcError = 0u;
         if (!EnsureConnected(OutError)) return false;
 
         Net::NexStreamWriter Params;
         Params.WriteText(std::to_string(Pid));
+        Params.WriteText(Pseudo);
         std::vector<uint8_t> Body;
         return Client.Call(Net::NexProtoAuth, MethodLogin, Params.Bytes(), OutRmcError, Body, Timeout, OutError);
     }
@@ -125,12 +127,20 @@ private:
     Net::PrudpAuthClient Client;
 };
 
+std::string PseudoErrorMessage(uint32_t RmcErr) {
+    if (RmcErr == Net::RmcErrorPseudoTaken) return "This pseudo is already taken. Choose another one.";
+    if (RmcErr == Net::RmcErrorPseudoInvalid) return "This pseudo is invalid or reserved. Choose another one.";
+    return {};
+}
+
 bool RegisterAccount(AuthTransport& Transport, const ServerConfig& Config, const Identity& Id,
                      const std::filesystem::path& MarkerPath, SignInResult& Result) {
     uint32_t RmcErr = 0u;
-    if (!Transport.Signup(Id.Pid, Id.Password, Result.Uuid, Result.Token, RmcErr, Result.Error)) return false;
+    if (!Transport.Signup(Id.Pid, Id.Password, Config.Pseudo, Result.Uuid, Result.Token, RmcErr, Result.Error))
+        return false;
     if (RmcErr != Net::RmcResultOk) {
-        Result.Error = "Sign-up refused by the server.";
+        const std::string PseudoErr = PseudoErrorMessage(RmcErr);
+        Result.Error = !PseudoErr.empty() ? PseudoErr : "Sign-up refused by the server.";
         return false;
     }
     WriteMarker(MarkerPath, Config.Server, Result.Uuid, Result.Token);
@@ -172,19 +182,27 @@ SignInResult SignIn(AuthTransport& Transport, const ServerConfig& Config, const 
     const auto Marker = LoginDetail::ReadMarker(MarkerPath);
     if (!Marker.Server.empty() && Marker.Server == Utils::Trim(Config.Server)) {
         uint32_t AccountCode = 0u;
-        if (!Transport.CheckAccount(Id.Pid, AccountCode, Result.Error)) return Result;
+        if (!Transport.CheckAccount(Id.Pid, Config.Pseudo, AccountCode, Result.Error)) return Result;
         if (AccountCode == Net::RmcResultOk) {
             Result.Uuid = Marker.Uuid;
             Result.Token = Marker.Token;
             Result.Ok = true;
             return Result;
         }
+        if (const std::string PseudoErr = LoginDetail::PseudoErrorMessage(AccountCode); !PseudoErr.empty()) {
+            Result.Error = PseudoErr;
+            return Result;
+        }
         // Account missing from DB (e.g. server reset) or banned: attempt sign-up, then verify.
         if (!LoginDetail::RegisterAccount(Transport, Config, Id, MarkerPath, Result)) return Result;
         uint32_t RecheckCode = 0u;
-        if (!Transport.CheckAccount(Id.Pid, RecheckCode, Result.Error)) return Result;
+        if (!Transport.CheckAccount(Id.Pid, Config.Pseudo, RecheckCode, Result.Error)) return Result;
         if (RecheckCode == Net::RmcErrorBadUser) {
             Result.Error = "This account is banned from the server.";
+            return Result;
+        }
+        if (const std::string PseudoErr = LoginDetail::PseudoErrorMessage(RecheckCode); !PseudoErr.empty()) {
+            Result.Error = PseudoErr;
             return Result;
         }
         if (RecheckCode != Net::RmcResultOk) {

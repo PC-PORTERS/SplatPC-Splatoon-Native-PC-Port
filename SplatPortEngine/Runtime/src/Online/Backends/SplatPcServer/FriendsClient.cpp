@@ -264,6 +264,16 @@ bool FriendsClient::Login(std::string& Error) {
         Error = "server unreachable";
         return false;
     }
+    if (OutKind == FriendsDetail::KindError) {
+        const std::string Detail = FriendsDetail::ErrorText(Out);
+        if (!Detail.empty())
+            Error = Utils::CleanOneLine(Detail);
+        else if (Status == 401)
+            Error = "sign-in refused (unknown player or wrong password)";
+        else
+            Error = FriendsDetail::StatusMessage(Status, Out);
+        return false;
+    }
     if (OutKind != FriendsDetail::KindLoginOk || Out.size() != 32) {
         Error = "sign-in refused";
         return false;

@@ -15,9 +15,10 @@ public:
     virtual ~AuthTransport() = default;
 
     virtual bool CheckVersion(const std::string& Tag, bool& OutOk, std::string& OutDetail, std::string& OutError) = 0;
-    virtual bool Signup(uint32_t Pid, const std::string& Password, std::string& OutUuid, std::string& OutToken,
-                        uint32_t& OutRmcError, std::string& OutError) = 0;
-    virtual bool CheckAccount(uint32_t Pid, uint32_t& OutRmcError, std::string& OutError) = 0;
+    virtual bool Signup(uint32_t Pid, const std::string& Password, const std::string& Pseudo, std::string& OutUuid,
+                        std::string& OutToken, uint32_t& OutRmcError, std::string& OutError) = 0;
+    virtual bool CheckAccount(uint32_t Pid, const std::string& Pseudo, uint32_t& OutRmcError,
+                              std::string& OutError) = 0;
 };
 
 struct SignInResult {

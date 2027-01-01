@@ -52,6 +52,8 @@ public:
     int SignupCalls{0};
     int CheckAccountCalls{0};
     std::string LastTag;
+    std::string LastSignupPseudo;
+    std::string LastCheckPseudo;
 
     bool CheckVersion(const std::string& Tag, bool& OutOk, std::string& OutDetail, std::string&) override {
         ++CheckVersionCalls;
@@ -61,9 +63,10 @@ public:
         return true;
     }
 
-    bool Signup(uint32_t, const std::string&, std::string& OutUuid, std::string& OutToken, uint32_t& OutRmcError,
-                std::string&) override {
+    bool Signup(uint32_t, const std::string&, const std::string& Pseudo, std::string& OutUuid, std::string& OutToken,
+                uint32_t& OutRmcError, std::string&) override {
         ++SignupCalls;
+        LastSignupPseudo = Pseudo;
         SignupHappenedSinceCheck = true;
         OutRmcError = SignupRmc;
         OutUuid = SignupUuid;
@@ -71,8 +74,9 @@ public:
         return true;
     }
 
-    bool CheckAccount(uint32_t, uint32_t& OutRmcError, std::string&) override {
+    bool CheckAccount(uint32_t, const std::string& Pseudo, uint32_t& OutRmcError, std::string&) override {
         ++CheckAccountCalls;
+        LastCheckPseudo = Pseudo;
         OutRmcError = SignupHappenedSinceCheck ? AccountRmcAfterSignup : AccountRmc;
         SignupHappenedSinceCheck = false;
         return true;
@@ -142,6 +146,14 @@ TEST_CASE("SplatPcServer ServerConfig validates and saves Pseudo and Server", "[
 
     Custom.Server = "not_an_ip:60000";
     REQUIRE_FALSE(SplatPcTestsDetail::Server::ValidateConfig(Custom).empty());
+
+    Custom.Server = "127.0.0.1:60000";
+    Custom.Pseudo = "a ";
+    REQUIRE_FALSE(SplatPcTestsDetail::Server::ValidateConfig(Custom).empty());
+    Custom.Pseudo = "Player";
+    const auto ReservedProblems = SplatPcTestsDetail::Server::ValidateConfig(Custom);
+    REQUIRE(ReservedProblems.size() == 1);
+    REQUIRE(ReservedProblems.front().find("reserved") != std::string::npos);
 }
 
 TEST_CASE("SplatPcServer LoginFlow checks version, registers once, and recovers from DB wipe or detects bans",
@@ -187,6 +199,35 @@ TEST_CASE("SplatPcServer LoginFlow checks version, registers once, and recovers 
     const auto Banned = SplatPcTestsDetail::Server::SignIn(Auth, Cfg, Id, Dir.Root);
     REQUIRE_FALSE(Banned.Ok);
     REQUIRE(Banned.Error == "This account is banned from the server.");
+
+    // Returning account with a taken or invalid pseudo is refused without re-signing up.
+    const int SignupsBefore = Auth.SignupCalls;
+    Auth.AccountRmc = SplatPcTestsDetail::Net::RmcErrorPseudoTaken;
+    const auto LoginTaken = SplatPcTestsDetail::Server::SignIn(Auth, Cfg, Id, Dir.Root);
+    REQUIRE_FALSE(LoginTaken.Ok);
+    REQUIRE(LoginTaken.Error.find("already taken") != std::string::npos);
+    REQUIRE(Auth.LastCheckPseudo == "Inkling");
+    REQUIRE(Auth.SignupCalls == SignupsBefore);
+
+    Auth.AccountRmc = SplatPcTestsDetail::Net::RmcErrorPseudoInvalid;
+    const auto LoginInvalid = SplatPcTestsDetail::Server::SignIn(Auth, Cfg, Id, Dir.Root);
+    REQUIRE_FALSE(LoginInvalid.Ok);
+    REQUIRE(LoginInvalid.Error.find("invalid or reserved") != std::string::npos);
+    REQUIRE(Auth.SignupCalls == SignupsBefore);
+
+    // Fresh registration with a taken or invalid pseudo is refused and leaves no marker file.
+    std::filesystem::remove(Dir.Root / "online_registered.txt");
+    Auth.SignupRmc = SplatPcTestsDetail::Net::RmcErrorPseudoTaken;
+    const auto SignupTaken = SplatPcTestsDetail::Server::SignIn(Auth, Cfg, Id, Dir.Root);
+    REQUIRE_FALSE(SignupTaken.Ok);
+    REQUIRE(SignupTaken.Error.find("already taken") != std::string::npos);
+    REQUIRE(Auth.LastSignupPseudo == "Inkling");
+    REQUIRE_FALSE(std::filesystem::exists(Dir.Root / "online_registered.txt"));
+
+    Auth.SignupRmc = SplatPcTestsDetail::Net::RmcErrorPseudoInvalid;
+    const auto SignupInvalid = SplatPcTestsDetail::Server::SignIn(Auth, Cfg, Id, Dir.Root);
+    REQUIRE_FALSE(SignupInvalid.Ok);
+    REQUIRE(SignupInvalid.Error.find("invalid or reserved") != std::string::npos);
 }
 
 } // namespace SplatPortEngine::Tests

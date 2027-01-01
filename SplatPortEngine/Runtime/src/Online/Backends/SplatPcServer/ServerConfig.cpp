@@ -19,7 +19,20 @@ std::string Pick(const SettingMap& File, const char* EnvName, const char* Key, s
 std::string PickPseudo(const SettingMap& File) {
     std::string Pseudo = Pick(File, "SPLATPORT_PSEUDO", "pseudo", "");
     if (Pseudo.empty()) Pseudo = Pick(File, "SPLATPORT_PLAYER_NAME", "player_name", "");
+    Pseudo = Utils::Trim(Pseudo);
     return Pseudo == "default" ? std::string() : Pseudo;
+}
+
+bool IsReservedPseudo(const std::string& Pseudo) {
+    static constexpr std::string_view Reserved[] = {
+        "admin",    "administrator", "moderator", "mod",   "staff", "support", "server", "system",
+        "nintendo", "splatoon",      "official",  "owner", "root",  "console", "player",
+    };
+    const std::string Lower = Utils::ToLower(Utils::Trim(Pseudo));
+    for (std::string_view Name : Reserved) {
+        if (Lower == Name) return true;
+    }
+    return false;
 }
 
 } // namespace ConfigDetail
@@ -42,7 +55,7 @@ bool ParseServerAddress(const std::string& Text, ServerAddress& Out) {
 
 bool IsValidPseudo(const std::string& Pseudo) {
     static const std::regex PseudoRegex(R"(^[A-Za-z0-9 _.\-]{2,10}$)");
-    return std::regex_match(Pseudo, PseudoRegex);
+    return std::regex_match(Utils::Trim(Pseudo), PseudoRegex);
 }
 
 ServerConfig LoadServerConfig(const std::filesystem::path& SettingsPath) {
@@ -75,6 +88,8 @@ std::vector<std::string> ValidateConfig(const ServerConfig& Config) {
 
     if (!IsValidPseudo(Config.Pseudo))
         Problems.push_back("Pseudo must be 2 to 10 characters (letters, digits, space, _ - .).");
+    else if (ConfigDetail::IsReservedPseudo(Config.Pseudo))
+        Problems.push_back("This pseudo is reserved. Choose another one.");
     if (!ParseServerAddress(Config.Server, Address)) Problems.push_back("Server must be IPv4:port.");
     return Problems;
 }

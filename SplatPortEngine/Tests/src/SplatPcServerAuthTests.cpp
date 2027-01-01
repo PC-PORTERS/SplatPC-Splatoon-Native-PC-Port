@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -61,6 +62,10 @@ public:
     bool SawSignup() const { return SignedUp.load(); }
     bool SawRouter() const { return RouterRegistered.load(); }
     uint32_t RegisteredPid() const { return SignedUpPid.load(); }
+    std::string RegisteredPseudo() const {
+        std::lock_guard Lock(PseudoMutex);
+        return SignedUpPseudo;
+    }
 
 private:
     std::vector<uint8_t> SignAndEncode(uint8_t DstPort, uint8_t Type, uint16_t Flags, uint8_t Session, uint16_t Seq,
@@ -144,6 +149,11 @@ private:
             Body.WriteText(AllowVersion ? "0.2.0" : "outdated, latest is 0.2.0");
         } else if (Proto == Net::NexProtoAuth && Method == 10u) {
             SignedUpPid.store(In.ReadU32());
+            (void)In.ReadText();
+            {
+                std::lock_guard Lock(PseudoMutex);
+                SignedUpPseudo = In.ReadText();
+            }
             SignedUp.store(true);
             Body.WriteText("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
             Body.WriteText("tok_mock");
@@ -207,6 +217,8 @@ private:
     std::atomic<bool> SignedUp{false};
     std::atomic<bool> RouterRegistered{false};
     std::atomic<uint32_t> SignedUpPid{0};
+    mutable std::mutex PseudoMutex;
+    std::string SignedUpPseudo;
     std::thread Worker;
 };
 
@@ -253,6 +265,7 @@ TEST_CASE("SplatPcServerBackend completes UDP version check, signup, and SPRT ro
     REQUIRE(Mock.SawSignup());
     REQUIRE(Mock.SawRouter());
     REQUIRE(Mock.RegisteredPid() == Backend.GetPrincipalId());
+    REQUIRE(Mock.RegisteredPseudo() == "Inkling");
     REQUIRE(Token.Host == "127.0.0.1");
     REQUIRE(Token.Port == Mock.Port());
     REQUIRE(std::filesystem::exists(Dir.Root / "online_registered.txt"));

@@ -15,6 +15,8 @@ namespace SplatPortEngine::Runtime::Online::Backends::SplatPcServer::Net {
 
 inline constexpr uint32_t RmcResultOk = 0x00010001u;
 inline constexpr uint32_t RmcErrorBadUser = 0x80030064u;
+inline constexpr uint32_t RmcErrorPseudoTaken = 0x800300F0u;
+inline constexpr uint32_t RmcErrorPseudoInvalid = 0x800300F1u;
 inline constexpr uint16_t NexProtoAuth = 10u;
 inline constexpr uint16_t NexProtoVersion = 100u;
 
